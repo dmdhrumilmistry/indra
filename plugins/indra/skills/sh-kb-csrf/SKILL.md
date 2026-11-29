@@ -79,8 +79,8 @@ resource (profile edit exempt means email change may be too) and the GET twin of
 - A legitimately exempt route: signed webhook receivers (HMAC verified), Bearer/API-key-only APIs, endpoints that
   take no cookie auth. Confirm the handler really ignores session cookies before dismissing the exemption.
 - `SameSite=Lax` is not a full defense: same-site attackers (sibling subdomain, XSS elsewhere on the site), `GET`
-  mutations via top-level navigation, and the short post-login window some browsers allow for `Lax` defaults
-  still apply. Report with reduced severity, and say which condition is needed.
+  mutations via top-level navigation, and the brief Lax+POST allowance Chrome gives cookies with no explicit
+  `SameSite` still apply. Report with reduced severity, and say which condition is needed.
 - Real evidence of a finding: cookie-authenticated state change, no validated token or `Origin`/`Referer` check
   (or one with a bypass), a cookie policy that sends it cross-site, and no preflight requirement. Impact must be
   stated (what the forged request changes).
