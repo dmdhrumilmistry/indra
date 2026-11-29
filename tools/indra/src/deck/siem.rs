@@ -764,6 +764,37 @@ fn search_files(c: &SiemCfg, q: &Query, limit: usize) -> Vec<Event> {
     v
 }
 
+/// Each JSON object line of a files source in a window (Unix seconds),
+/// with its event shape; lines without a time are kept, as in a search.
+/// Returns how many lines were skipped as not JSON objects. For `indra
+/// detect backtest`, which runs Sigma rules over them locally.
+pub fn each_json_line(c: &SiemCfg, from: u64, to: u64, mut f: impl FnMut(&Value, &Event)) -> usize {
+    use std::io::BufRead;
+    let (from, to) = (from * 1000, to * 1000);
+    let mut skipped = 0;
+    for p in files_of(c) {
+        let Ok(file) = std::fs::File::open(&p) else {
+            continue;
+        };
+        for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(&line) {
+                Ok(v) if v.is_object() => {
+                    let ev = event_of(&c.name, "files", &c.time_field(), &v);
+                    if ev.ts != 0 && (ev.ts < from || ev.ts > to) {
+                        continue;
+                    }
+                    f(&v, &ev);
+                }
+                _ => skipped += 1,
+            }
+        }
+    }
+    skipped
+}
+
 /// Can the source be reached with its credentials? A one-hit search of
 /// the last hour.
 pub async fn check(src: &Source) -> Result<String, String> {

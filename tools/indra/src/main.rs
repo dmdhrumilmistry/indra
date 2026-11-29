@@ -93,6 +93,8 @@ enum Cmd {
     Siem(deck::cli::SiemArgs),
     /// What an engagement's recording proxy kept: list, show, verify findings' evidence, replay
     Traffic(deck::traffic::TrafficArgs),
+    /// Sigma detection rules as code: lint, test against fixtures or a log sample, convert, backtest on a data source, ATT&CK coverage
+    Detect(deck::sigma::DetectArgs),
     /// What earlier reviews of a codebase proved (from triage and retests), for its next run
     Lessons {
         /// The codebase (default: this folder)
@@ -152,6 +154,7 @@ fn main() -> ExitCode {
             | Cmd::Guard { .. }
             | Cmd::Lessons { .. }
             | Cmd::Traffic(_)
+            | Cmd::Detect(_)
             | Cmd::Siem(_)
             | Cmd::Dev { .. }
     ) {
@@ -176,6 +179,7 @@ fn main() -> ExitCode {
         Cmd::Mcp(a) => deck::cli::run_mcp(a),
         Cmd::Accounts(a) => deck::cli::run_accounts(a),
         Cmd::Siem(a) => deck::cli::run_siem(a),
+        Cmd::Detect(a) => deck::sigma::run(a),
         Cmd::User(a) => deck::users::run(a),
         Cmd::Publish(a) => publish::run(a),
         Cmd::Review(a) => review::run(a),

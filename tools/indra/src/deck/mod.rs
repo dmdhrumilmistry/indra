@@ -34,6 +34,7 @@ pub mod router;
 pub mod runs;
 pub mod secrets;
 pub mod siem;
+pub mod sigma;
 pub mod steer;
 pub mod surface;
 pub mod term;
