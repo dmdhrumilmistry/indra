@@ -184,6 +184,22 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
       drives yet: Codex's app server, Gemini's ACP mode)
 - [ ] Test the Codex PermissionRequest hook against a real request that needs approval
 
+## Detection engineering and SOC
+
+- [x] `indra detect`: lint, test against fixtures or a log sample, convert to Lucene or SPL,
+      backtest on a data source (read-only), ATT&CK coverage and a Navigator layer
+- [x] `indra ioc`: extract indicators from any text, sweep a data source for them (read-only)
+- [x] `indra siem summary`: a shift-handover summary with noisy rules flagged
+- [x] MCP tools `siem_summary`, `siem_ioc_sweep` and `ioc_extract`; alerts, summaries and sweeps
+      framed as untrusted data
+- [x] Skills `sh-incident-response` and `sh-detection-coverage`; `sh-detection-rules`,
+      `sh-log-triage` and `sh-hardening` updated; variant hunting and detection signals in all 15
+      `sh-kb-*` knowledge bases
+- [ ] A console page for detections and coverage
+- [ ] Aggregation and correlation rules in `indra detect`
+- [ ] Built-in field maps (ECS, Wazuh)
+- [ ] `indra detect backtest` on Splunk (it prints the SPL to run there today)
+
 ## Not planned yet (the docs say so)
 
 - [ ] OS keychain backend for secrets
