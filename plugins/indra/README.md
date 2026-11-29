@@ -108,11 +108,13 @@ the map, and `since:<ref>` reviews only what changed, so repeat reviews cost far
 
 ## Blue team
 
-- `sh-detection-rules`: drafts Sigma rules for activity a SIEM missed, with noise measured on your logs and a test for each. It never deploys them.
-- `sh-log-triage`: triages alerts and hunts in logs, read-only.
-- `sh-hardening`: an ordered, verifiable fix plan from findings, a threat model and detection gaps.
+- `sh-detection-rules`: detection as code. Drafts Sigma rules for activity a SIEM missed, each with fixtures, checked with `indra detect` (lint, test, backtest on your logs). It never deploys them.
+- `sh-log-triage`: triages alerts and hunts in logs. Opens with a summary, extracts and sweeps indicators, and feeds tuning notes back to the rules. Read-only.
+- `sh-incident-response`: scopes an incident, builds a timeline, plans containment, eradication and recovery, drafts status updates and the post-incident review, and writes playbooks. It plans and takes no action.
+- `sh-detection-coverage`: compares your rules with the ATT&CK techniques that matter, checks the logs exist, and writes a detection backlog and a Navigator layer.
+- `sh-hardening`: an ordered, verifiable fix plan from findings, a threat model and detection gaps, with the detection and response gaps included.
 
-With the indra console, Settings > MCP & tools gives agents any third-party MCP server and read-only Wazuh, Elastic, OpenSearch, Splunk or log-file data sources; `indra siem search` searches the data sources from a terminal.
+With the indra console, Settings > MCP & tools gives agents any third-party MCP server and read-only Wazuh, Elastic, OpenSearch, Splunk or log-file data sources; `indra siem search` and `indra siem summary` read the data sources from a terminal, `indra ioc` extracts and sweeps indicators, and `indra detect` lints, tests, converts and backtests Sigma rules.
 
 ## Knowledge bases
 

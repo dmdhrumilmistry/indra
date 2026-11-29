@@ -3,6 +3,35 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## v0.20.0
+
+- **Detection as code.** `indra detect` works on Sigma rules kept as files: `lint` checks them, `test`
+  runs them against `rule.match.jsonl` and `rule.nomatch.jsonl` fixtures or over a log sample for a
+  noise estimate, `convert` prints an untested Lucene or SPL draft, `backtest` counts matches on a
+  configured source (Elastic, OpenSearch, Wazuh, log files; Splunk is refused by design and the SPL
+  printed), and `coverage` reports ATT&CK coverage and writes a Navigator layer. `--map` renames fields.
+  No aggregations, timeframe or correlation rules yet.
+- **Indicators.** `indra ioc extract` pulls IPs, URLs, domains, hashes, e-mail addresses and CVE ids out
+  of any text, refangs defanged input, classifies IPs and can defang its output. `indra ioc sweep`
+  searches a data source for them: at most 200 indicators, one read-only search each.
+- **Shift summary.** `indra siem summary <source>` counts events by rule, host, ATT&CK technique, level
+  and hour, and flags rules that are 20% or more of the events as noisy.
+- **MCP tools and framing.** `indra siem mcp` gains `siem_summary`, `siem_ioc_sweep` and `ioc_extract`.
+  Results of `siem_alerts`, `siem_summary` and `siem_ioc_sweep` are framed as untrusted data, like
+  `siem_search`.
+- **New skills.** `sh-incident-response` (scope, timeline, containment, evidence, status updates,
+  post-incident review, playbooks) and `sh-detection-coverage` (rules against the techniques that
+  matter, telemetry check, backlog, Navigator layer).
+- **Updated blue-team skills.** `sh-detection-rules` is detection as code with fixtures and the
+  lint, test and backtest loop. `sh-log-triage` adds the summary, indicator extraction and sweep, a
+  triage method and tuning feedback. `sh-hardening` covers detection and response gaps.
+- **Knowledge bases.** All 15 `sh-kb-*` bases gain deeper detection method, a "Variant hunting"
+  section and a "Detection signals (for defenders)" section.
+- **Sharper hunting agents.** `sh-hunter` hunts in two directions and traces second-order flows;
+  `sh-verifier` checks the flow line by line and writes code-specific PoCs; `sh-recon` enumerates more
+  entry points and reads auth from middleware order; `sh-chainer` builds chains hop by hop. The
+  attack-surface checklist gains guard bypass classes, sibling diffing and a coverage self-check.
+
 ## v0.19.0
 
 - **Codex and Gemini CLI in engagements.** Run an agent in an engagement as Claude Code, Codex or

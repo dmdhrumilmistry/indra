@@ -79,8 +79,10 @@ indra/                           # this repository: a plugin marketplace + the i
 │   │   ├── sh-security-review   # the pipeline orchestrator (stages 0-6)
 │   │   ├── sh-pr-review         # review one pull request, post inline comments
 │   │   ├── sh-threat-model      # threat model: data flows, trust boundaries, STRIDE threats
-│   │   ├── sh-detection-rules   # blue team: Sigma rules for what the SIEM missed
+│   │   ├── sh-detection-rules   # blue team: Sigma rules as code, tested and backtested
 │   │   ├── sh-log-triage        # blue team: alert triage and threat hunting, read-only
+│   │   ├── sh-incident-response # blue team: scope, timeline, containment plan, playbooks
+│   │   ├── sh-detection-coverage # blue team: ATT&CK coverage, detection backlog, Navigator layer
 │   │   ├── sh-hardening         # blue team: an ordered, verifiable fix plan
 │   │   ├── sh-attack-surface    # what an attacker can reach; which CVEs and findings actually impact
 │   │   ├── sh-retest            # is a finding still there: reproducible, fixed or cannot confirm

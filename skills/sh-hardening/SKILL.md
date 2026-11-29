@@ -18,6 +18,11 @@ change nothing yourself unless the user asks for a specific fix.
   `design` threats become design changes.
 - **Engagement results:** the detection check (`detections.json`, which steps the SIEM missed) and the
   findings of the engagement.
+- **Detection coverage gaps:** `indra detect coverage detections --want <techniques>` (or a
+  `detections/coverage/<date>-coverage.md` from `sh-detection-coverage`): techniques wanted but missing
+  point at controls that would also prevent or limit the behaviour.
+- **Incident lessons:** the post-incident review of an `sh-incident-response` report: its root cause and
+  the hardening it names.
 - **The code and configuration themselves:** read them to make each step concrete (the file, the setting,
   the line).
 
@@ -51,7 +56,9 @@ change nothing yourself unless the user asks for a specific fix.
 1. **Summary:** the top five actions and what they close.
 2. **The plan:** a table with priority, change, closes, effort, risk and verify, then a short section per
    item with the details.
-3. **Accepted risks:** anything the user said not to fix, with the reason.
+3. **Accepted risks:** anything the user said not to fix, with the reason, and a **compensating
+   detection** for each (the behaviour that would show it being abused, the telemetry, the rule to ask
+   `sh-detection-rules` for), with an owner and a review date.
 4. **What would change the order:** facts you did not have (exposure, data sensitivity) that would move
    items up or down.
 

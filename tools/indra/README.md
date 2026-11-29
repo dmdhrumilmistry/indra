@@ -1415,6 +1415,9 @@ skills need no interpreter on any platform:
 | `indra review retest --run <run_dir> --finding <id> --verdict reproducible\|fixed\|cannot-confirm --why <text>` | Record a retest of one finding in the run's `retests.jsonl` (never its findings) and turn it into a lesson. The `sh-retest` skill calls it. |
 | `indra lessons [--target <repo>] [--class <c>] [--json]` | What earlier reviews of a codebase proved, from triage and retests, as a block a hunter reads: prior outcomes, not instructions. |
 | `indra traffic list\|show\|verify\|replay [--engagement <id>]` | An engagement's recorded traffic: list and search it, show an exchange (secret headers masked), check the `evidence_traffic` citations of a findings file, or send a recorded request again under the same scope, pacing and recording. |
+| `indra detect lint\|test\|convert\|backtest\|coverage <rules>` | Sigma rules as code: check them, run them against fixtures (`rule.match.jsonl`, `rule.nomatch.jsonl`) or a log sample, print an untested Lucene or SPL draft, count matches on a data source (read-only; Splunk is refused and the SPL printed), and report ATT&CK coverage or a Navigator layer. See [Blue team](../../docs/guides/blue-team.md). |
+| `indra ioc extract\|sweep` | Pull IPs, URLs, domains, hashes, e-mail addresses and CVE ids out of any text (defanged input is refanged), or search a data source read-only for them (at most 200 indicators). |
+| `indra siem summary <source>` | A shift-handover summary of a data source: events by rule, host, ATT&CK technique, level and hour, with rules that are 20% or more of the events flagged as noisy. |
 | `indra skills sync [--check]`, `indra skills install --to agents\|claude\|opencode` | Keep the repository's `skills/` mirror current, or install the skills where an agent looks for them. |
 
 Maintainer commands: `indra dev site` builds the website (`site/` plus the docs pages listed in

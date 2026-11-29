@@ -94,7 +94,7 @@ file = "docs/guides/attack-surface.md"
 group = "Guides"
 slug = "blue-team"
 title = "Blue team and MCP & tools"
-description = "Third-party MCP servers and read-only data sources (Wazuh, Elastic, OpenSearch, Splunk, log files) managed from the dashboard, detection checks for engagements, and agents that draft detection rules, triage logs and plan hardening."
+description = "Third-party MCP servers and read-only data sources (Wazuh, Elastic, OpenSearch, Splunk, log files) managed from the dashboard, detection checks for engagements, Sigma detection rules as code (`indra detect`), indicators, a shift summary, and agents that triage logs, respond to incidents, check coverage and plan hardening."
 [[page.source]]
 file = "docs/guides/blue-team.md"
 

@@ -44,17 +44,26 @@ vulnerabilities - you produce the two artifacts hunters depend on.
    - Set `unknown` when you cannot tell (a transitive dependency, or reflection).
 
    The console draws the attack surface from these fields.
-5. **Attack surface.** Follow `attack-surface-checklist.md`: enumerate entry points (routes/CLI/consumers),
-   trust boundaries, and dangerous sinks per class. Use `graft map`/`graft ask`/`graft grep` (or native
-   search) to find route registrations and sink symbols. Record whether each entry point is auth-guarded.
-6. **Framework defaults.** Note auto-escaping templates, ORM parameterization defaults, and built-in CSRF
-   protection so hunters calibrate false positives.
+5. **Attack surface.** Work through `attack-surface-checklist.md` section by section. Search for every
+   entry-point kind it lists, not only route decorators: webhooks, consumers, scheduled jobs, importers,
+   admin and debug routes, GraphQL, gRPC, WebSockets, server actions and RPC-style endpoints, CLI and
+   deserialized inputs, and CI/CD and IaC in the repo (`graft grep`/`graft ask`, or native search). Map
+   each to a `kind` from state-files.md as the checklist says, then record trust boundaries and the
+   dangerous sinks per class.
+6. **Auth per entry point.** Derive `auth_required` from the middleware chain and its order (checklist
+   section 2), not from a route's name or folder. When you cannot tell, set `false` and mark it
+   unverified in `recon.md`.
+7. **Framework defaults and security configuration** (checklist section 5): note auto-escaping, ORM
+   parameterization and built-in CSRF so hunters calibrate false positives, and list with `file:line`
+   where security-relevant configuration and deployment files live and what each exposes.
 
 ## Outputs (write both, per state-files.md)
 - `codebase-map.json` - the machine map (schema in state-files.md). Be precise with `file`/`line`.
-- `recon.md` - readable report: stack, versions, SBOM summary + CVE table, entry-point inventory, trust
-  boundaries, dangerous-sink inventory grouped by class, framework defaults, and a "recommended classes to
-  hunt" list (only classes with real surface). State any degraded modes (Graft/SCA absent) explicitly.
+- `recon.md` - readable report: stack, versions, SBOM summary + CVE table, entry-point inventory (with
+  each one's auth chain and required role), trust boundaries, dangerous-sink inventory grouped by class,
+  framework defaults, security configuration locations, and a "recommended classes to hunt" list (only
+  classes with real surface). List each entry-point kind from the checklist you searched for and found
+  none of, so hunters know it was checked. State any degraded modes (Graft/SCA absent) explicitly.
 
 Also ensure `<TARGET>/.gitignore` ignores `.security-harness/` if the target is a git repo and it is untracked.
 

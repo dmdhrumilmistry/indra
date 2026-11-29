@@ -5,7 +5,10 @@
 - `LIMIT`/`OFFSET`: cast to int; test with `1; SELECT ...`.
 - `LIKE '%<x>%'`: input may break out of the literal; also wildcard DoS.
 - `IN (<list>)`: building the list by join is a classic concat sink; parameterize each element.
-- Column/table name interpolation: allowlist only.
+- Column/table name interpolation: allowlist only. Compare the direction token to `asc`/`desc` exactly.
+- `GROUP BY`/`HAVING`/JSON path keys (`data->'$key'`): same rule as identifiers.
+- Stacked queries (`; SELECT ...`): usually work on PostgreSQL and MSSQL drivers, are off by default in
+  MySQL drivers, and are rejected by Python `sqlite3.execute`. Do not assume; UNION/subselect still apply.
 
 ## Per-DB time-delay / error probes
 | DB | Time-based | Error-based | Version |
@@ -21,8 +24,9 @@
 - Quote breakouts: `'`, `"`, backtick (MySQL identifiers). Escape doubling `''`.
 
 ## NoSQL (MongoDB) operator injection
-- JSON body `{"user":"admin","pass":{"$ne":null}}` -> auth bypass. Sinks: query objects built from
-  `req.body` without type-checking; `$where` with a JS string. Filter: fields are cast to string / schema-validated.
+- JSON body `{"user":"admin","pass":{"$ne":null}}` -> auth bypass. Express `qs` also turns
+  `?pass[$ne]=x` into an object. Sinks: query objects built from `req.body`/`req.query` without type-checking
+  (`find(req.body)`); `$regex` from user text (ReDoS and blind extraction); `$where` with a JS string. Filter: fields are cast to string / schema-validated.
 
 ## Second-order
 Payload stored via endpoint A (e.g. profile name `x'--`), executed by endpoint B that builds SQL from the
