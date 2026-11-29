@@ -107,6 +107,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Indicators of compromise: extract them from any text, or sweep a data source for them (read-only)
+    Ioc(deck::ioc::IocArgs),
     /// Accounts agents run with: what each used today and this month, and its limits
     Accounts(deck::cli::AccountsArgs),
     /// Console users and roles: add, list, passwd, role, rm
@@ -156,6 +158,7 @@ fn main() -> ExitCode {
             | Cmd::Traffic(_)
             | Cmd::Detect(_)
             | Cmd::Siem(_)
+            | Cmd::Ioc(_)
             | Cmd::Dev { .. }
     ) {
         update::on_start();
@@ -180,6 +183,7 @@ fn main() -> ExitCode {
         Cmd::Accounts(a) => deck::cli::run_accounts(a),
         Cmd::Siem(a) => deck::cli::run_siem(a),
         Cmd::Detect(a) => deck::sigma::run(a),
+        Cmd::Ioc(a) => deck::ioc::run(a),
         Cmd::User(a) => deck::users::run(a),
         Cmd::Publish(a) => publish::run(a),
         Cmd::Review(a) => review::run(a),

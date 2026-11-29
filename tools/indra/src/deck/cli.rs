@@ -145,6 +145,11 @@ fn load(opts: DeckOpts, bind: Option<String>, read_only: bool) -> config::Result
     config::load(load_options(opts, bind, read_only)?)
 }
 
+/// The settings for a read-only command (`indra ioc sweep`).
+pub fn load_read_only(opts: DeckOpts) -> config::Result<config::Settings> {
+    load(opts, None, true)
+}
+
 /// How the console may edit the config file.
 struct Editing {
     opts: config::LoadOptions,
@@ -1191,6 +1196,25 @@ pub enum SiemCmd {
         #[arg(long)]
         json: bool,
     },
+    /// A shift-handover summary of a source: events by rule, host, ATT&CK technique, level and hour, noisy rules flagged
+    Summary {
+        name: String,
+        /// Start: Unix seconds or 15m, 24h, 7d ago
+        #[arg(long, default_value = "24h")]
+        since: String,
+        /// End (default now)
+        #[arg(long)]
+        until: Option<String>,
+        /// Wazuh rule level or severity floor
+        #[arg(long)]
+        min_level: Option<u64>,
+        /// Read at most this many events (the search's own maximum is 2000)
+        #[arg(long, default_value_t = 2000)]
+        limit: u64,
+        /// Print the summary as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// An MCP server (stdio) with read-only SIEM tools for AI agents
     Mcp {
         /// Only these sources (comma-separated names)
@@ -1215,6 +1239,17 @@ pub fn run_siem(a: SiemArgs) -> Result<ExitCode, String> {
         }
         SiemCmd::Test { name } => {
             crate::deck::siem::run_cli(s, "test", Some(&name), &serde_json::Value::Null, false)
+        }
+        SiemCmd::Summary {
+            name,
+            since,
+            until,
+            min_level,
+            limit,
+            json,
+        } => {
+            let args = serde_json::json!({ "since": since, "until": until, "limit": limit, "min_level": min_level });
+            crate::deck::siem::run_cli(s, "summary", Some(&name), &args, json)
         }
         SiemCmd::Search {
             name,

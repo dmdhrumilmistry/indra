@@ -817,6 +817,314 @@ pub async fn check(src: &Source) -> Result<String, String> {
     })
 }
 
+// ---- summary: aggregate events for a handover or for tuning ---------------------------
+
+/// A rule that makes up this share of the events (percent) is "noisy".
+pub const NOISY_PERCENT: usize = 20;
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct RuleRow {
+    pub rule: String,
+    pub count: usize,
+    /// Percent of all events, one decimal.
+    pub share: f64,
+    pub max_level: Option<u64>,
+    pub hosts: usize,
+    pub techniques: Vec<String>,
+    pub noisy: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HostRow {
+    pub host: String,
+    pub count: usize,
+    pub share: f64,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct TechniqueRow {
+    pub technique: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct LevelRow {
+    pub level: Option<u64>,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HourRow {
+    /// UTC, the start of the hour.
+    pub hour: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Summary {
+    pub total: usize,
+    pub limit: usize,
+    /// The search stopped at its limit: these are the newest events, and
+    /// older ones in the window are not counted.
+    pub limit_reached: bool,
+    pub from: u64,
+    pub to: u64,
+    /// Events without a time, left out of the per-hour counts.
+    pub no_time: usize,
+    pub rules_total: usize,
+    pub by_rule: Vec<RuleRow>,
+    pub hosts_total: usize,
+    pub by_host: Vec<HostRow>,
+    pub by_technique: Vec<TechniqueRow>,
+    pub by_level: Vec<LevelRow>,
+    pub per_hour: Vec<HourRow>,
+    /// The rules flagged noisy (20% or more of the events).
+    pub noisy: Vec<String>,
+}
+
+fn share(n: usize, total: usize) -> f64 {
+    (n * 1000).checked_div(total).unwrap_or(0) as f64 / 10.0
+}
+
+/// Aggregate events (any source): by rule, host, technique, level and UTC hour.
+pub fn summarize(events: &[Event], limit: usize, from: u64, to: u64) -> Summary {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    let total = events.len();
+    #[derive(Default)]
+    struct R {
+        count: usize,
+        level: Option<u64>,
+        hosts: HashSet<String>,
+        techniques: BTreeSet<String>,
+    }
+    let mut rules: HashMap<String, R> = HashMap::new();
+    let mut hosts: HashMap<String, usize> = HashMap::new();
+    let mut techs: HashMap<String, usize> = HashMap::new();
+    let mut levels: HashMap<Option<u64>, usize> = HashMap::new();
+    let mut hours: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut no_time = 0;
+    for e in events {
+        let name = if e.rule.is_empty() {
+            "(no rule)".to_string()
+        } else {
+            e.rule.clone()
+        };
+        let r = rules.entry(name).or_default();
+        r.count += 1;
+        r.level = r.level.max(e.level);
+        if !e.host.is_empty() {
+            r.hosts.insert(e.host.clone());
+            *hosts.entry(e.host.clone()).or_default() += 1;
+        }
+        let distinct: BTreeSet<&String> = e.mitre.iter().collect();
+        for t in distinct {
+            r.techniques.insert(t.clone());
+            *techs.entry(t.clone()).or_default() += 1;
+        }
+        *levels.entry(e.level).or_default() += 1;
+        if e.ts == 0 {
+            no_time += 1;
+        } else {
+            *hours.entry(e.ts / 3_600_000).or_default() += 1;
+        }
+    }
+    let rules_total = rules.len();
+    let mut by_rule: Vec<RuleRow> = rules
+        .into_iter()
+        .map(|(rule, r)| RuleRow {
+            rule,
+            count: r.count,
+            share: share(r.count, total),
+            max_level: r.level,
+            hosts: r.hosts.len(),
+            techniques: r.techniques.into_iter().collect(),
+            noisy: total > 0 && r.count * 100 >= NOISY_PERCENT * total,
+        })
+        .collect();
+    by_rule.sort_by(|a, b| b.count.cmp(&a.count).then(a.rule.cmp(&b.rule)));
+    let noisy: Vec<String> = by_rule
+        .iter()
+        .filter(|r| r.noisy)
+        .map(|r| r.rule.clone())
+        .collect();
+    by_rule.truncate(20);
+    let hosts_total = hosts.len();
+    let mut by_host: Vec<HostRow> = hosts
+        .into_iter()
+        .map(|(host, count)| HostRow {
+            host,
+            count,
+            share: share(count, total),
+        })
+        .collect();
+    by_host.sort_by(|a, b| b.count.cmp(&a.count).then(a.host.cmp(&b.host)));
+    by_host.truncate(20);
+    let mut by_technique: Vec<TechniqueRow> = techs
+        .into_iter()
+        .map(|(technique, count)| TechniqueRow { technique, count })
+        .collect();
+    by_technique.sort_by(|a, b| b.count.cmp(&a.count).then(a.technique.cmp(&b.technique)));
+    let mut by_level: Vec<LevelRow> = levels
+        .into_iter()
+        .map(|(level, count)| LevelRow { level, count })
+        .collect();
+    // Highest level first, events without a level last.
+    by_level.sort_by(|a, b| match (a.level, b.level) {
+        (Some(x), Some(y)) => y.cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    let per_hour = hours
+        .into_iter()
+        .map(|(h, count)| HourRow {
+            hour: crate::mem::time::format_unix(h * 3600)[..13].to_string() + ":00Z",
+            count,
+        })
+        .collect();
+    Summary {
+        total,
+        limit,
+        limit_reached: total >= limit,
+        from,
+        to,
+        no_time,
+        rules_total,
+        by_rule,
+        hosts_total,
+        by_host,
+        by_technique,
+        by_level,
+        per_hour,
+        noisy,
+    }
+}
+
+/// The summary as text for a terminal.
+pub fn render_summary(source: &str, s: &Summary) -> String {
+    let mut o = format!(
+        "{}: {} event(s), {} to {} (UTC)\n",
+        source,
+        s.total,
+        crate::mem::time::format_unix(s.from),
+        crate::mem::time::format_unix(s.to)
+    );
+    if s.limit_reached {
+        o.push_str(&format!(
+            "The limit of {} events was reached: these are the newest, older events in the window are not counted.\n",
+            s.limit
+        ));
+    }
+    if s.total == 0 {
+        return o;
+    }
+    if !s.noisy.is_empty() {
+        o.push_str(&format!(
+            "Noisy (each {}% or more of the events, worth tuning): {}\n",
+            NOISY_PERCENT,
+            s.noisy.join("; ")
+        ));
+    }
+    o.push_str(&format!(
+        "\nBy rule (top {} of {}):\n",
+        s.by_rule.len(),
+        s.rules_total
+    ));
+    for r in &s.by_rule {
+        o.push_str(&format!(
+            "  {:>5} {:>5.1}%  lvl {:<4} {:>3} host(s)  {}{}{}\n",
+            r.count,
+            r.share,
+            r.max_level.map(|l| l.to_string()).unwrap_or("-".into()),
+            r.hosts,
+            clip(&r.rule, 80),
+            if r.techniques.is_empty() {
+                String::new()
+            } else {
+                format!("  [{}]", r.techniques.join(","))
+            },
+            if r.noisy { "  NOISY" } else { "" }
+        ));
+    }
+    o.push_str(&format!(
+        "\nBy host (top {} of {}):\n",
+        s.by_host.len(),
+        s.hosts_total
+    ));
+    for h in &s.by_host {
+        o.push_str(&format!(
+            "  {:>5} {:>5.1}%  {}\n",
+            h.count,
+            h.share,
+            clip(&h.host, 80)
+        ));
+    }
+    if !s.by_technique.is_empty() {
+        o.push_str("\nBy ATT&CK technique:\n");
+        for t in s.by_technique.iter().take(20) {
+            o.push_str(&format!("  {:>5}  {}\n", t.count, t.technique));
+        }
+        if s.by_technique.len() > 20 {
+            o.push_str(&format!(
+                "  ... and {} more (--json lists all)\n",
+                s.by_technique.len() - 20
+            ));
+        }
+    }
+    o.push_str("\nBy level:\n");
+    for l in &s.by_level {
+        o.push_str(&format!(
+            "  {:>5}  {}\n",
+            l.count,
+            l.level.map(|x| x.to_string()).unwrap_or("none".into())
+        ));
+    }
+    if !s.per_hour.is_empty() {
+        let skip = s.per_hour.len().saturating_sub(48);
+        let max = s.per_hour.iter().map(|h| h.count).max().unwrap_or(1).max(1);
+        o.push_str("\nPer hour (UTC");
+        if skip > 0 {
+            o.push_str(&format!(", the newest 48 of {}", s.per_hour.len()));
+        }
+        o.push_str("):\n");
+        for h in s.per_hour.iter().skip(skip) {
+            o.push_str(&format!(
+                "  {} {:>5}  {}\n",
+                h.hour,
+                h.count,
+                "#".repeat((h.count * 30).div_ceil(max))
+            ));
+        }
+    }
+    if s.no_time > 0 {
+        o.push_str(&format!(
+            "\n{} event(s) had no time and are not in the per-hour counts.\n",
+            s.no_time
+        ));
+    }
+    o
+}
+
+/// The query behind a summary: everything in the window, up to 2000 events.
+fn summary_query_of(a: &Value) -> Result<Query, String> {
+    let now = crate::deck::engage::now();
+    let from = parse_time(a["since"].as_str().unwrap_or("24h"), now)?;
+    let to = match a["until"].as_str() {
+        Some(u) => parse_time(u, now)?,
+        None => now,
+    };
+    if to <= from {
+        return Err("until must be after since".into());
+    }
+    Ok(Query {
+        text: String::new(),
+        from,
+        to,
+        limit: a["limit"].as_u64().unwrap_or(2000).clamp(1, 2000) as usize,
+        min_level: a["min_level"].as_u64(),
+    })
+}
+
 // ---- `indra siem` and its MCP server --------------------------------------------------
 
 /// Sources by name, with their secrets resolved.
@@ -856,7 +1164,23 @@ fn tools() -> Value {
         { "name": "siem_alerts", "description": "Alerts at or above a level in a time window, newest first (default: level 7 and up, the last 24 hours).",
           "inputSchema": { "type": "object", "required": ["source"], "properties": {
             "source": { "type": "string" }, "since": { "type": "string" }, "until": { "type": "string" },
-            "min_level": { "type": "integer" }, "limit": { "type": "integer" } } } }
+            "min_level": { "type": "integer" }, "limit": { "type": "integer" } } } },
+        { "name": "siem_summary", "description": "Summarise a source's events in a time window for a shift handover or for tuning: counts by rule (with highest level, distinct hosts, ATT&CK techniques), by host, technique, level and UTC hour, and the rules that make up 20% or more of the events (noisy). Reads up to `limit` events, newest first. Read-only.",
+          "inputSchema": { "type": "object", "required": ["source"], "properties": {
+            "source": { "type": "string" },
+            "since": { "type": "string", "description": "Start: Unix seconds or 15m, 24h, 7d ago (default 24h)" },
+            "until": { "type": "string", "description": "End: Unix seconds or 5m ago (default now)" },
+            "min_level": { "type": "integer", "description": "Wazuh rule level or severity floor" },
+            "limit": { "type": "integer", "description": "Read at most this many events (default and maximum 2000)" } } } },
+        { "name": "siem_ioc_sweep", "description": "Search one source for indicators of compromise: for each IP, domain, URL, hash, e-mail address or CVE id found in `text` (defanged forms are refanged), how many events mention it, first and last seen and up to five hosts. At most 200 indicators, one read-only search each, 100 events per indicator.",
+          "inputSchema": { "type": "object", "required": ["source", "text"], "properties": {
+            "source": { "type": "string" },
+            "text": { "type": "string", "description": "Any text holding the indicators: a report, a list, an alert" },
+            "since": { "type": "string", "description": "Start: Unix seconds or 15m, 24h, 7d ago (default 7d)" },
+            "until": { "type": "string", "description": "End: Unix seconds or 5m ago (default now)" } } } },
+        { "name": "ioc_extract", "description": "Extract indicators of compromise from text: IPv4 and IPv6 addresses (with their class: public, private, ...), URLs, domains, MD5, SHA-1, SHA-256 and SHA-512 hashes, e-mail addresses and CVE ids, deduplicated and counted. Defanged forms (hxxp, [.], [at]) are refanged first. Touches no data source.",
+          "inputSchema": { "type": "object", "required": ["text"], "properties": {
+            "text": { "type": "string" } } } }
     ])
 }
 
@@ -905,6 +1229,60 @@ async fn call(s: &crate::deck::config::Settings, name: &str, a: &Value) -> Resul
                 serde_json::to_string_pretty(&events).unwrap_or_default()
             ))
         }
+        "siem_summary" => {
+            let src = source(s, a["source"].as_str().unwrap_or(""))?;
+            let q = summary_query_of(a)?;
+            let events = search(&src, &q).await?;
+            let sum = summarize(&events, q.limit, q.from, q.to);
+            Ok(format!(
+                "Summary of {} between {} and {} (Unix seconds):\n{}",
+                src.cfg.name,
+                q.from,
+                q.to,
+                serde_json::to_string_pretty(&sum).unwrap_or_default()
+            ))
+        }
+        "siem_ioc_sweep" => {
+            let src = source(s, a["source"].as_str().unwrap_or(""))?;
+            let text = a["text"].as_str().unwrap_or("");
+            if text.len() > crate::deck::ioc::MAX_TEXT {
+                return Err("text is too long".into());
+            }
+            let now = crate::deck::engage::now();
+            let from = parse_time(a["since"].as_str().unwrap_or("7d"), now)?;
+            let to = match a["until"].as_str() {
+                Some(u) => parse_time(u, now)?,
+                None => now,
+            };
+            if to <= from {
+                return Err("until must be after since".into());
+            }
+            let r = crate::deck::ioc::sweep_text(
+                &src,
+                text,
+                &crate::deck::ioc::Kind::ALL,
+                from,
+                to,
+                100,
+            )
+            .await?;
+            Ok(format!(
+                "{}\n\n{}",
+                UNTRUSTED,
+                serde_json::to_string_pretty(&r).unwrap_or_default()
+            ))
+        }
+        "ioc_extract" => {
+            let text = a["text"].as_str().unwrap_or("");
+            if text.len() > crate::deck::ioc::MAX_TEXT {
+                return Err("text is too long".into());
+            }
+            let v: Vec<Value> = crate::deck::ioc::extract(text)
+                .iter()
+                .map(|i| i.to_json(false))
+                .collect();
+            Ok(serde_json::to_string_pretty(&v).unwrap_or_default())
+        }
         _ => Err(format!("no tool named '{}'", name)),
     }
 }
@@ -945,7 +1323,12 @@ pub fn serve_mcp(s: crate::deck::config::Settings) -> Result<std::process::ExitC
                 let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
                 let (text, is_error) = match rt.block_on(call(&s, name, &args)) {
                     // Events were written by whoever produced them: framed as data.
-                    Ok(t) if name == "siem_search" => {
+                    Ok(t)
+                        if matches!(
+                            name,
+                            "siem_search" | "siem_alerts" | "siem_summary" | "siem_ioc_sweep"
+                        ) =>
+                    {
                         (crate::deck::untrusted::frame(name, &t), false)
                     }
                     Ok(t) => (t, false),
@@ -996,6 +1379,17 @@ pub fn run_cli(
         "test" => {
             let src = source(&s, name.unwrap_or(""))?;
             println!("{}: {}", src.cfg.name, rt.block_on(check(&src))?);
+        }
+        "summary" => {
+            let src = source(&s, name.unwrap_or(""))?;
+            let q = summary_query_of(a)?;
+            let events = rt.block_on(search(&src, &q))?;
+            let sum = summarize(&events, q.limit, q.from, q.to);
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&sum).unwrap_or_default());
+            } else {
+                print!("{}", render_summary(&src.cfg.name, &sum));
+            }
         }
         _ => {
             let src = source(&s, name.unwrap_or(""))?;
@@ -1186,5 +1580,169 @@ mod tests {
         );
         assert!(!msgs.iter().any(|m| m.contains("Accepted")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn ev(ts: u64, host: &str, rule: &str, level: Option<u64>, mitre: &[&str]) -> Event {
+        Event {
+            ts,
+            source: "s".into(),
+            host: host.into(),
+            rule: rule.into(),
+            level,
+            mitre: mitre.iter().map(|m| m.to_string()).collect(),
+            message: String::new(),
+            raw: String::new(),
+        }
+    }
+
+    #[test]
+    fn events_are_summarised() {
+        let h = 3_600_000u64;
+        let mut events = Vec::new();
+        for i in 0..6 {
+            events.push(ev(
+                10 * h + i,
+                "web-1",
+                "SSH brute force",
+                Some(10),
+                &["T1110", "T1110"],
+            ));
+        }
+        events.push(ev(
+            10 * h + 7,
+            "web-2",
+            "SSH brute force",
+            Some(12),
+            &["T1110"],
+        ));
+        events.push(ev(11 * h, "db-1", "New admin user", Some(8), &["T1136"]));
+        events.push(ev(11 * h + 5, "db-1", "Disk full", None, &[]));
+        events.push(ev(0, "", "", Some(3), &[]));
+        let s = summarize(&events, 2000, 100, 200);
+        assert_eq!((s.total, s.limit_reached, s.no_time), (10, false, 1));
+        assert_eq!(s.rules_total, 4);
+        let top = &s.by_rule[0];
+        assert_eq!(top.rule, "SSH brute force");
+        assert_eq!(
+            (top.count, top.share, top.max_level, top.hosts),
+            (7, 70.0, Some(12), 2)
+        );
+        assert_eq!(top.techniques, vec!["T1110"]);
+        assert!(top.noisy);
+        assert!(!s.by_rule[1].noisy, "10% is not noisy");
+        assert_eq!(s.noisy, vec!["SSH brute force"]);
+        assert!(s.by_rule.iter().any(|r| r.rule == "(no rule)"));
+        assert_eq!(
+            s.by_host[0],
+            HostRow {
+                host: "web-1".into(),
+                count: 6,
+                share: 60.0
+            }
+        );
+        assert_eq!(s.hosts_total, 3);
+        assert_eq!(
+            s.by_technique[0],
+            TechniqueRow {
+                technique: "T1110".into(),
+                count: 7
+            },
+            "once per event"
+        );
+        assert_eq!(s.by_technique.len(), 2);
+        let levels: Vec<Option<u64>> = s.by_level.iter().map(|l| l.level).collect();
+        assert_eq!(levels, vec![Some(12), Some(10), Some(8), Some(3), None]);
+        assert_eq!(
+            s.per_hour,
+            vec![
+                HourRow {
+                    hour: "1970-01-01T10:00Z".into(),
+                    count: 7
+                },
+                HourRow {
+                    hour: "1970-01-01T11:00Z".into(),
+                    count: 2
+                },
+            ]
+        );
+        let text = render_summary("src", &s);
+        assert!(
+            text.contains("NOISY")
+                && text.contains("By ATT&CK technique")
+                && text.contains("Per hour")
+        );
+        // The limit.
+        let s = summarize(&events, 10, 0, 1);
+        assert!(s.limit_reached);
+        assert!(render_summary("src", &s).contains("limit of 10 events was reached"));
+        // Nothing at all.
+        let s = summarize(&[], 5, 0, 1);
+        assert_eq!((s.total, s.noisy.len(), s.by_rule.len()), (0, 0, 0));
+        // More than 20 rules and hosts: the top 20.
+        let many: Vec<Event> = (0..30)
+            .map(|i| ev(h, &format!("h{}", i), &format!("r{}", i), None, &[]))
+            .collect();
+        let s = summarize(&many, 2000, 0, 1);
+        assert_eq!(
+            (
+                s.by_rule.len(),
+                s.rules_total,
+                s.by_host.len(),
+                s.hosts_total
+            ),
+            (20, 30, 20, 30)
+        );
+    }
+
+    #[test]
+    fn summary_query_reads_up_to_the_search_maximum() {
+        let q = summary_query_of(&json!({})).unwrap();
+        assert_eq!((q.limit, q.text.as_str(), q.min_level), (2000, "", None));
+        assert_eq!(q.to - q.from, 86_400);
+        let q =
+            summary_query_of(&json!({ "limit": 99999, "min_level": 7, "since": "1h" })).unwrap();
+        assert_eq!((q.limit, q.min_level, q.to - q.from), (2000, Some(7), 3600));
+        assert!(summary_query_of(&json!({ "since": "1h", "until": "2h" })).is_err());
+    }
+
+    #[test]
+    fn the_mcp_tool_list_names_every_tool() {
+        let t = tools();
+        let names: Vec<&str> = t
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "siem_sources",
+                "siem_search",
+                "siem_alerts",
+                "siem_summary",
+                "siem_ioc_sweep",
+                "ioc_extract"
+            ]
+        );
+        for t in t.as_array().unwrap() {
+            assert!(t["description"].as_str().unwrap().len() > 20);
+            assert_eq!(t["inputSchema"]["type"], "object");
+        }
+        let req = |n: &str| -> Vec<String> {
+            t.as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == n)
+                .unwrap()["inputSchema"]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(req("siem_summary"), vec!["source"]);
+        assert_eq!(req("siem_ioc_sweep"), vec!["source", "text"]);
+        assert_eq!(req("ioc_extract"), vec!["text"]);
     }
 }

@@ -18,6 +18,7 @@ pub mod enroll;
 pub mod flow;
 pub mod hooks;
 pub mod integrations;
+pub mod ioc;
 pub mod knowledge;
 pub mod lessons;
 pub mod link;
