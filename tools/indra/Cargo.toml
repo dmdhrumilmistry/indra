@@ -41,6 +41,7 @@ webpki-roots = "0.26"
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
 clap_complete = "4.5"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+serde_yaml_ng = "0.10"
 
 [features]
 default = ["webrtc"]
