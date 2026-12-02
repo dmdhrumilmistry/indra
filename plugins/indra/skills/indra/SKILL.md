@@ -1,6 +1,6 @@
 ---
 name: indra
-description: "indra - the entry point for application-security work. Dispatcher for the indra security harness. Use when the user asks for any application-security work - 'security review', 'audit this codebase', 'pentest', 'find vulnerabilities', 'check for SQLi/XSS/IDOR/SSRF', 'generate a security report/SARIF', 'threat model', 'detection rules', 'triage these alerts', 'incident response', 'detection coverage', 'hardening plan'. Interprets the request and routes it to the full sh-security-review pipeline, a single stage, or a single vulnerability-class knowledge base."
+description: "indra - the entry point for application-security work. Dispatcher for the indra security harness. Use when the user asks for any application-security work - 'security review', 'audit this codebase', 'pentest', 'find vulnerabilities', 'check for SQLi/XSS/IDOR/SSRF', 'generate a security report/SARIF', 'threat model', 'detection rules', 'triage these alerts', 'incident response', 'detection coverage', 'hardening plan', 'fix these findings', 'threat hunt', 'purple team'. Interprets the request and routes it to the full sh-security-review pipeline, a single stage, or a single vulnerability-class knowledge base."
 argument-hint: "[what to do - e.g. 'full security review of ./api' or 'find SQLi and IDOR in src/']"
 ---
 
@@ -21,10 +21,13 @@ Prefer routing over doing the work inline - the specialized skills/agents carry 
 | Just to learn how a class is detected/exploited, or to hand a hunter its knowledge | Invoke the matching **`sh-kb-<class>`** skill directly (no pipeline). |
 | A **threat model**, trust boundaries, a data flow diagram, STRIDE, "what could go wrong", or a review of a design document or architecture | Invoke the **`sh-threat-model`** skill. Pass `design:<path>` for a design document, `since:<ref>` for a change. |
 | **Detection rules**, Sigma, SIEM rules, "why didn't we alert", detection gaps, purple-team follow-up | Invoke the **`sh-detection-rules`** skill. |
-| To **triage alerts**, investigate a host or alert, **hunt** for a technique or indicator, or review logs | Invoke the **`sh-log-triage`** skill (read-only; SIEM sources through `indra siem`). |
+| To **triage alerts**, investigate a host or alert, sweep for an indicator, or review logs | Invoke the **`sh-log-triage`** skill (read-only; SIEM sources through `indra siem`). |
 | An **incident**, "we think we are compromised", containment or recovery advice, an incident timeline or report, a post-incident review, or a **response playbook** for a scenario | Invoke the **`sh-incident-response`** skill (read-only and advisory: it recommends actions for a human and never takes them). |
 | **Detection coverage**, an ATT&CK matrix or Navigator layer, "what are we not detecting", a detection backlog | Invoke the **`sh-detection-coverage`** skill (it plans; it hands the rules to `sh-detection-rules`). |
+| To **hunt** for a technique or intel with no alert ("hunt for X", "what should we hunt", proactive threat hunting) | Invoke the **`sh-threat-hunt`** skill (read-only; hypothesis, telemetry check, hunt log; it hands confirmed activity to `sh-incident-response` and productive hunts to `sh-detection-rules`). |
+| A **purple team** exercise, "validate our detections", an attack simulation | Invoke the **`sh-purple-team`** skill (it runs test actions only inside an authorized engagement, after a human approves the plan; otherwise it writes the plan only). |
 | A **hardening** or remediation plan, "what do we fix first", secure configuration | Invoke the **`sh-hardening`** skill. |
+| To **fix**, remediate or patch verified findings ("fix SH-SQLI-001", "patch the findings in this run") | Invoke the **`sh-fix`** skill (root-cause fix plus a regression test on a branch or in the working tree; it never commits to the default branch or pushes, then hands to `sh-retest`). |
 | The **attack surface**, exposure, "which vulnerabilities actually matter", "are these CVEs reachable" | Invoke the **`sh-attack-surface`** skill (it fills reachability into a review run; the console draws the graph). |
 | **Retest** a finding, "is SH-XXX-001 still there", confirm a fix | Invoke the **`sh-retest`** skill (one finding, one verdict: reproducible, fixed or cannot-confirm; it never edits the original findings). |
 | To map/understand a codebase only (no vuln hunt) | Invoke `sh-security-review` with `stage:recon`. |
