@@ -159,8 +159,8 @@ cur_id(){ cut -d'|' -f2 "$AD/open_step" 2>/dev/null; }
 # led ID RESULT: how many ledger rows of flow step ID have that result
 led(){ awk -F'|' -v id="$1" -v r="$2" '{a=$3;b=$7;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",b); if(a==id&&b==r)c++} END{print c+0}' "$AD/steps.md" 2>/dev/null; }
 step_ok(){ [ $(( $(led "$1" done) + $(led "$1" skipped) )) -gt 0 ]; }
-# the skill calls of this run: ledger rows whose "What" column starts with sh-
-skill_calls(){ awk -F'|' '{a=$4;gsub(/^ +| +$/,"",a); if(a ~ /^sh-/)c++} END{print c+0}' "$AD/steps.md" 2>/dev/null; }
+# the skill calls of this run: ledger rows whose "What" column starts with sh- and whose result is not skipped
+skill_calls(){ awk -F'|' '{a=$4;r=$7;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",r); if(a ~ /^sh-/ && r!="skipped")c++} END{print c+0}' "$AD/steps.md" 2>/dev/null; }
 row_label(){ case "$1" in skill) echo "$2";; cmd) echo "cmd:${2%% *}";; gate) echo "gate:$2";; report) echo report;; *) echo "$1:$2";; esac; }
 step_begin(){ # ROWID: opens the next row of the chosen flow; the open step is stored in $AD/open_step
   local id="$1" nx rc line kind what n

@@ -461,7 +461,7 @@ the branch `indra/fixes-<run-id>`) and puts `G1=1 (asked)` or `G1=1 (default)` i
 | Indicators swept per run | 200 per sweep file; `counts.indicators_swept` is the sum | `head -n 200` before every sweep (also the limit of `indra ioc sweep`) |
 | Retries per step | 1 | only rows whose on-failure cell is `retry`: at most two ledger rows with result `failed` |
 | Consecutive failed steps | 3 | `consecutive_failures`; `step_end` prints `STOP` at 3 |
-| Skill calls per run | 40 | `skill_calls` counts the ledger rows whose `What` starts with `sh-`; `step_begin` refuses a skill row at 40 and sets status `stopped` |
+| Skill calls per run | 40 | `skill_calls` counts the ledger rows whose `What` starts with `sh-` and whose result is not `skipped`; `step_begin` refuses a skill row at 40 and sets status `stopped` |
 
 **When a cap is hit:** do not do the extra work. Write one line in the ledger note (`cap: findings fixed 10, 4 more not fixed`);
 the report lists it under "What was skipped and why" with the command to continue (`sh-autopilot resume` does not lift a cap;
