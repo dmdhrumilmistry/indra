@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
@@ -1125,6 +1125,755 @@ fn summary_query_of(a: &Value) -> Result<Query, String> {
     })
 }
 
+// ---- timeline, compare, silent: investigation views over events ----------------------
+
+/// Consecutive events further apart than this get a gap line in a timeline.
+pub const GAP_SECS: u64 = 3600;
+/// A rule spikes when its hourly rate is this many times the baseline's ...
+pub const SPIKE_FACTOR: f64 = 3.0;
+/// ... and it has at least this many events in the current window.
+pub const SPIKE_MIN_EVENTS: usize = 5;
+/// The most rows per section that the text report prints (JSON has all).
+const SHOWN: usize = 25;
+
+/// A span: seconds, or 30m, 24h, 7d.
+pub fn parse_span(s: &str) -> Result<u64, String> {
+    let t = s.trim();
+    let bad = || format!("{:?}: a span is a number of seconds or 30m, 24h, 7d", s);
+    let (num, mult) = match t.chars().last() {
+        Some('s') => (&t[..t.len() - 1], 1),
+        Some('m') => (&t[..t.len() - 1], 60),
+        Some('h') => (&t[..t.len() - 1], 3600),
+        Some('d') => (&t[..t.len() - 1], 86_400),
+        Some(c) if c.is_ascii_digit() => (t, 1),
+        _ => return Err(bad()),
+    };
+    let n: u64 = num.parse().map_err(|_| bad())?;
+    if n == 0 {
+        return Err(format!("{:?}: a span must be above zero", s));
+    }
+    n.checked_mul(mult).ok_or_else(bad)
+}
+
+/// A point in time: Unix seconds or ISO 8601, as Unix seconds.
+pub fn parse_instant(s: &str) -> Result<u64, String> {
+    let t = s.trim();
+    if let Ok(n) = t.parse::<u64>() {
+        return Ok(n);
+    }
+    parse_iso(t).map(|ms| ms / 1000).ok_or_else(|| {
+        format!(
+            "{:?}: a time is Unix seconds or ISO 8601 (2026-11-19T06:34:20Z)",
+            s
+        )
+    })
+}
+
+/// "2h 05m", "45m", "1d 03h".
+pub fn human_span(secs: u64) -> String {
+    let (d, h, m) = (secs / 86_400, (secs % 86_400) / 3600, (secs % 3600) / 60);
+    if d > 0 {
+        format!("{}d {:02}h", d, h)
+    } else if h > 0 {
+        format!("{}h {:02}m", h, m)
+    } else {
+        format!("{}m", m)
+    }
+}
+
+/// Log text on one line, with control characters (escape sequences too)
+/// turned into spaces, so a log line cannot move a terminal's cursor.
+fn one_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+fn iso(secs: u64) -> String {
+    crate::mem::time::format_unix(secs)
+}
+
+// -- timeline
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct TimelineRow {
+    /// UTC, ISO 8601.
+    pub time: String,
+    /// Unix milliseconds.
+    pub ts: u64,
+    pub host: String,
+    pub level: Option<u64>,
+    /// The rule, or the start of the message when there is no rule.
+    pub what: String,
+    pub techniques: Vec<String>,
+    /// Seconds without events before this one, when more than an hour.
+    pub gap_before_secs: Option<u64>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Timeline {
+    pub from: u64,
+    pub to: u64,
+    pub hosts: Vec<String>,
+    pub limit: usize,
+    /// Older events in the window were left out (the search or the row
+    /// limit was reached): this is the newest part of it.
+    pub limit_reached: bool,
+    /// Events without a time, left out.
+    pub no_time: usize,
+    pub events: Vec<TimelineRow>,
+}
+
+/// What a timeline asks of the source.
+#[derive(Debug)]
+pub struct TimelineSpec {
+    pub query: Query,
+    pub hosts: Vec<String>,
+    /// Rows to show.
+    pub limit: usize,
+}
+
+/// The search behind a timeline. `max_limit` is the most rows a caller may ask for.
+pub fn timeline_spec_of(a: &Value, now: u64, max_limit: usize) -> Result<TimelineSpec, String> {
+    let (from, to) = match a["around"].as_str() {
+        Some(t) => {
+            if a["since"].is_string() || a["until"].is_string() {
+                return Err(
+                    "around (with window) replaces since and until: use one or the other".into(),
+                );
+            }
+            let t = parse_instant(t)?;
+            let w = parse_span(a["window"].as_str().unwrap_or("30m"))?;
+            (t.saturating_sub(w), t.saturating_add(w))
+        }
+        None => {
+            if a["window"].is_string() {
+                return Err("window goes with around".into());
+            }
+            let from = parse_time(a["since"].as_str().unwrap_or("24h"), now)?;
+            let to = match a["until"].as_str() {
+                Some(u) => parse_time(u, now)?,
+                None => now,
+            };
+            (from, to)
+        }
+    };
+    if to <= from {
+        return Err("until must be after since".into());
+    }
+    let hosts: Vec<String> = match &a["host"] {
+        Value::String(h) => vec![h.clone()],
+        Value::Array(v) => v
+            .iter()
+            .filter_map(|h| h.as_str().map(String::from))
+            .collect(),
+        _ => vec![],
+    }
+    .into_iter()
+    .map(|h| h.trim().to_string())
+    .filter(|h| !h.is_empty())
+    .collect();
+    let limit = (a["limit"].as_u64().unwrap_or(200) as usize).clamp(1, max_limit.max(1));
+    Ok(TimelineSpec {
+        // The host filter is client-side, so read the most the search gives.
+        query: Query {
+            text: a["query"].as_str().unwrap_or("").to_string(),
+            from,
+            to,
+            limit: if hosts.is_empty() { limit } else { 2000 },
+            min_level: None,
+        },
+        hosts,
+        limit,
+    })
+}
+
+/// Order events oldest first, keep the hosts asked for (case-insensitive,
+/// exact) and the newest `limit` of them, and mark gaps of over an hour.
+pub fn build_timeline(events: &[Event], spec: &TimelineSpec) -> Timeline {
+    let want: Vec<String> = spec.hosts.iter().map(|h| h.to_lowercase()).collect();
+    let no_time = events.iter().filter(|e| e.ts == 0).count();
+    let mut kept: Vec<&Event> = events
+        .iter()
+        .filter(|e| e.ts != 0)
+        .filter(|e| want.is_empty() || want.contains(&e.host.to_lowercase()))
+        .collect();
+    kept.sort_by_key(|e| e.ts);
+    let truncated = kept.len() > spec.limit;
+    if truncated {
+        kept.drain(..kept.len() - spec.limit);
+    }
+    let mut prev: Option<u64> = None;
+    let mut rows = Vec::with_capacity(kept.len());
+    for e in kept {
+        let gap = prev.and_then(|p| {
+            let g = (e.ts - p) / 1000;
+            (g > GAP_SECS).then_some(g)
+        });
+        prev = Some(e.ts);
+        rows.push(TimelineRow {
+            time: iso(e.ts / 1000),
+            ts: e.ts,
+            host: one_line(&e.host),
+            level: e.level,
+            what: one_line(&clip(
+                if e.rule.is_empty() {
+                    &e.message
+                } else {
+                    &e.rule
+                },
+                100,
+            )),
+            techniques: e.mitre.clone(),
+            gap_before_secs: gap,
+        });
+    }
+    Timeline {
+        from: spec.query.from,
+        to: spec.query.to,
+        hosts: spec.hosts.clone(),
+        limit: spec.limit,
+        limit_reached: truncated || events.len() >= spec.query.limit,
+        no_time,
+        events: rows,
+    }
+}
+
+fn timeline_notes(t: &Timeline) -> String {
+    let mut o = String::new();
+    if t.limit_reached {
+        o.push_str(&format!(
+            "The search or the row limit ({}) was reached: this is the newest part of the window, older events are not shown.\n",
+            t.limit
+        ));
+    }
+    if t.no_time > 0 {
+        o.push_str(&format!(
+            "{} event(s) had no time and are left out.\n",
+            t.no_time
+        ));
+    }
+    o
+}
+
+/// The timeline as text for a terminal.
+pub fn render_timeline(source: &str, t: &Timeline) -> String {
+    let mut o = format!(
+        "{}: {} event(s), {} to {} (UTC), oldest first{}\n",
+        source,
+        t.events.len(),
+        iso(t.from),
+        iso(t.to),
+        if t.hosts.is_empty() {
+            String::new()
+        } else {
+            format!(", host {}", t.hosts.join(", "))
+        }
+    );
+    if t.events.is_empty() {
+        o.push_str("No events.\n");
+    }
+    for r in &t.events {
+        if let Some(g) = r.gap_before_secs {
+            o.push_str(&format!("  --- {} with no events ---\n", human_span(g)));
+        }
+        o.push_str(&format!(
+            "{}  {:<16} {:<3} {}{}\n",
+            r.time,
+            clip(&r.host, 16),
+            r.level.map(|l| l.to_string()).unwrap_or_default(),
+            r.what,
+            if r.techniques.is_empty() {
+                String::new()
+            } else {
+                format!("  [{}]", r.techniques.join(","))
+            }
+        ));
+    }
+    o.push_str(&timeline_notes(t));
+    o
+}
+
+fn md_cell(s: &str) -> String {
+    one_line(s).replace('\\', "\\\\").replace('|', "\\|")
+}
+
+/// The timeline as a Markdown table, ready for an incident timeline.
+pub fn render_timeline_md(source: &str, t: &Timeline) -> String {
+    let mut o = format!(
+        "Timeline of {}, {} to {} (UTC), oldest first{}.\n\n",
+        md_cell(source),
+        iso(t.from),
+        iso(t.to),
+        if t.hosts.is_empty() {
+            String::new()
+        } else {
+            format!(", host {}", md_cell(&t.hosts.join(", ")))
+        }
+    );
+    o.push_str("| Time (UTC) | Host | Level | Event | ATT&CK |\n|---|---|---|---|---|\n");
+    for r in &t.events {
+        if let Some(g) = r.gap_before_secs {
+            o.push_str(&format!("| | | | _{} with no events_ | |\n", human_span(g)));
+        }
+        o.push_str(&format!(
+            "| {} | {} | {} | {} | {} |\n",
+            r.time,
+            md_cell(&r.host),
+            r.level.map(|l| l.to_string()).unwrap_or_default(),
+            md_cell(&r.what),
+            md_cell(&r.techniques.join(", "))
+        ));
+    }
+    let n = timeline_notes(t);
+    if !n.is_empty() {
+        o.push_str(&format!("\n{}", n));
+    }
+    o
+}
+
+// -- compare and silent: two windows
+
+/// The current window and the baseline right before it (Unix seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Windows {
+    pub cur_from: u64,
+    pub cur_to: u64,
+    pub base_from: u64,
+    pub base_to: u64,
+}
+
+pub fn windows_of(a: &Value, now: u64) -> Result<Windows, String> {
+    let since = parse_span(a["since"].as_str().unwrap_or("24h"))?;
+    let base = parse_span(a["baseline"].as_str().unwrap_or("7d"))?;
+    let cur_from = now.saturating_sub(since);
+    if cur_from <= base {
+        return Err("the windows reach before 1970".into());
+    }
+    Ok(Windows {
+        cur_from,
+        cur_to: now,
+        base_from: cur_from - base,
+        // The second before the current window, so no event is in both.
+        base_to: cur_from - 1,
+    })
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct WindowInfo {
+    pub from: u64,
+    pub to: u64,
+    pub events: usize,
+    /// The search stopped at its limit: only the newest events of the
+    /// window are here, so counts are lower bounds.
+    pub limit_reached: bool,
+}
+
+#[derive(Default)]
+struct Agg {
+    count: usize,
+    level: Option<u64>,
+    last_ts: u64,
+    hosts: std::collections::HashSet<String>,
+    rules: std::collections::HashSet<String>,
+    techniques: BTreeSet<String>,
+}
+
+/// Events with a time, by rule and by host. Events without a rule or host
+/// are not in that view.
+fn tally(events: &[Event]) -> (BTreeMap<String, Agg>, BTreeMap<String, Agg>) {
+    let mut rules: BTreeMap<String, Agg> = BTreeMap::new();
+    let mut hosts: BTreeMap<String, Agg> = BTreeMap::new();
+    for e in events.iter().filter(|e| e.ts != 0) {
+        if !e.rule.is_empty() {
+            let r = rules.entry(e.rule.clone()).or_default();
+            r.count += 1;
+            r.level = r.level.max(e.level);
+            r.last_ts = r.last_ts.max(e.ts);
+            if !e.host.is_empty() {
+                r.hosts.insert(e.host.to_lowercase());
+            }
+            r.techniques.extend(e.mitre.iter().cloned());
+        }
+        if !e.host.is_empty() {
+            let h = hosts.entry(e.host.to_lowercase()).or_default();
+            h.count += 1;
+            h.last_ts = h.last_ts.max(e.ts);
+            if !e.rule.is_empty() {
+                h.rules.insert(e.rule.clone());
+            }
+        }
+    }
+    (rules, hosts)
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct NewRule {
+    pub rule: String,
+    pub count: usize,
+    pub max_level: Option<u64>,
+    pub hosts: usize,
+    pub techniques: Vec<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct NewHost {
+    pub host: String,
+    pub count: usize,
+    pub rules: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Spike {
+    pub rule: String,
+    pub now_count: usize,
+    pub now_per_hour: f64,
+    pub baseline_count: usize,
+    pub baseline_per_hour: f64,
+    pub ratio: f64,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct GoneRule {
+    pub rule: String,
+    pub baseline_count: usize,
+    /// UTC, the last time it was seen in the baseline.
+    pub last_seen: String,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Compare {
+    pub current: WindowInfo,
+    pub baseline: WindowInfo,
+    pub new_rules: Vec<NewRule>,
+    pub new_hosts: Vec<NewHost>,
+    pub spikes: Vec<Spike>,
+    pub gone_rules: Vec<GoneRule>,
+}
+
+fn window_info(events: &[Event], from: u64, to: u64, limit: usize) -> WindowInfo {
+    WindowInfo {
+        from,
+        to,
+        events: events.len(),
+        limit_reached: events.len() >= limit,
+    }
+}
+
+fn per_hour(count: usize, from: u64, to: u64) -> f64 {
+    count as f64 * 3600.0 / (to - from + 1).max(1) as f64
+}
+
+fn two_decimals(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+fn one_decimal(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// What is new, louder or gone in the current window against the baseline.
+pub fn compare(cur: &[Event], base: &[Event], w: &Windows, limit: usize) -> Compare {
+    let (cr, ch) = tally(cur);
+    let (br, bh) = tally(base);
+    let mut new_rules: Vec<NewRule> = cr
+        .iter()
+        .filter(|(k, _)| !br.contains_key(*k))
+        .map(|(k, a)| NewRule {
+            rule: k.clone(),
+            count: a.count,
+            max_level: a.level,
+            hosts: a.hosts.len(),
+            techniques: a.techniques.iter().cloned().collect(),
+        })
+        .collect();
+    new_rules.sort_by(|a, b| {
+        b.max_level
+            .cmp(&a.max_level)
+            .then(b.count.cmp(&a.count))
+            .then(a.rule.cmp(&b.rule))
+    });
+    let mut new_hosts: Vec<NewHost> = ch
+        .iter()
+        .filter(|(k, _)| !bh.contains_key(*k))
+        .map(|(k, a)| NewHost {
+            host: k.clone(),
+            count: a.count,
+            rules: a.rules.len(),
+        })
+        .collect();
+    new_hosts.sort_by(|a, b| b.count.cmp(&a.count).then(a.host.cmp(&b.host)));
+    let mut spikes: Vec<Spike> = cr
+        .iter()
+        .filter_map(|(k, a)| {
+            let b = br.get(k)?;
+            let now_rate = per_hour(a.count, w.cur_from, w.cur_to);
+            let base_rate = per_hour(b.count, w.base_from, w.base_to);
+            (a.count >= SPIKE_MIN_EVENTS && now_rate >= SPIKE_FACTOR * base_rate).then(|| Spike {
+                rule: k.clone(),
+                now_count: a.count,
+                now_per_hour: two_decimals(now_rate),
+                baseline_count: b.count,
+                baseline_per_hour: two_decimals(base_rate),
+                ratio: one_decimal(now_rate / base_rate),
+            })
+        })
+        .collect();
+    spikes.sort_by(|a, b| {
+        b.ratio
+            .total_cmp(&a.ratio)
+            .then(b.now_count.cmp(&a.now_count))
+            .then(a.rule.cmp(&b.rule))
+    });
+    let mut gone_rules: Vec<GoneRule> = br
+        .iter()
+        .filter(|(k, _)| !cr.contains_key(*k))
+        .map(|(k, a)| GoneRule {
+            rule: k.clone(),
+            baseline_count: a.count,
+            last_seen: iso(a.last_ts / 1000),
+        })
+        .collect();
+    gone_rules.sort_by(|a, b| {
+        b.baseline_count
+            .cmp(&a.baseline_count)
+            .then(a.rule.cmp(&b.rule))
+    });
+    Compare {
+        current: window_info(cur, w.cur_from, w.cur_to, limit),
+        baseline: window_info(base, w.base_from, w.base_to, limit),
+        new_rules,
+        new_hosts,
+        spikes,
+        gone_rules,
+    }
+}
+
+fn limit_notes(cur: &WindowInfo, base: &WindowInfo, limit: usize, silent: bool) -> String {
+    let mut o = String::new();
+    if cur.limit_reached {
+        o.push_str(&format!(
+            "The current window hit the search limit ({}): it holds only its newest events, so counts are lower bounds{}.\n",
+            limit,
+            if silent { " and a host listed as silent may have older events in it" } else { "" }
+        ));
+    }
+    if base.limit_reached {
+        o.push_str(&format!(
+            "The baseline hit the search limit ({}): it holds only its newest events, so counts are lower bounds and older activity is missing.\n",
+            limit
+        ));
+    }
+    o
+}
+
+fn rows_of<T>(o: &mut String, title: &str, rows: &[T], line: impl Fn(&T) -> String) {
+    o.push_str(&format!("\n{} ({})\n", title, rows.len()));
+    if rows.is_empty() {
+        o.push_str("  none\n");
+    }
+    for r in rows.iter().take(SHOWN) {
+        o.push_str(&format!("  {}\n", line(r)));
+    }
+    if rows.len() > SHOWN {
+        o.push_str(&format!(
+            "  ... and {} more (--json has all)\n",
+            rows.len() - SHOWN
+        ));
+    }
+}
+
+fn window_line(name: &str, w: &WindowInfo) -> String {
+    format!(
+        "{}: {} event(s), {} to {} (UTC)\n",
+        name,
+        w.events,
+        iso(w.from),
+        iso(w.to)
+    )
+}
+
+/// The comparison as text for a terminal.
+pub fn render_compare(source: &str, c: &Compare, limit: usize) -> String {
+    let mut o = format!("{}: current window against its baseline\n", source);
+    o.push_str(&window_line("current ", &c.current));
+    o.push_str(&window_line("baseline", &c.baseline));
+    rows_of(
+        &mut o,
+        "Rules seen now and never in the baseline",
+        &c.new_rules,
+        |r| {
+            format!(
+                "{:<4} {:>6}x  {}  ({} host(s){})",
+                r.max_level.map(|l| format!("L{}", l)).unwrap_or_default(),
+                r.count,
+                clip(&one_line(&r.rule), 70),
+                r.hosts,
+                if r.techniques.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", r.techniques.join(","))
+                }
+            )
+        },
+    );
+    rows_of(
+        &mut o,
+        "Hosts seen now and never in the baseline",
+        &c.new_hosts,
+        |h| {
+            format!(
+                "{:>6}x  {}  ({} rule(s))",
+                h.count,
+                clip(&one_line(&h.host), 60),
+                h.rules
+            )
+        },
+    );
+    rows_of(
+        &mut o,
+        &format!(
+            "Rules at {}x the baseline's hourly rate or more ({}+ events now)",
+            SPIKE_FACTOR, SPIKE_MIN_EVENTS
+        ),
+        &c.spikes,
+        |s| {
+            format!(
+                "{:>6.1}x  {}  ({:.2}/h now, {} events; {:.2}/h baseline, {} events)",
+                s.ratio,
+                clip(&one_line(&s.rule), 60),
+                s.now_per_hour,
+                s.now_count,
+                s.baseline_per_hour,
+                s.baseline_count
+            )
+        },
+    );
+    rows_of(
+        &mut o,
+        "Rules in the baseline and absent now",
+        &c.gone_rules,
+        |g| {
+            format!(
+                "{:>6}x  {}  (last seen {})",
+                g.baseline_count,
+                clip(&one_line(&g.rule), 70),
+                g.last_seen
+            )
+        },
+    );
+    let n = limit_notes(&c.current, &c.baseline, limit, false);
+    if !n.is_empty() {
+        o.push('\n');
+        o.push_str(&n);
+    }
+    o
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct SilentHost {
+    pub host: String,
+    /// UTC, the last event in the baseline.
+    pub last_seen: String,
+    pub baseline_events: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Silent {
+    pub current: WindowInfo,
+    pub baseline: WindowInfo,
+    pub baseline_hosts: usize,
+    pub silent: Vec<SilentHost>,
+}
+
+/// Hosts with events in the baseline and none in the current window.
+pub fn silent(cur: &[Event], base: &[Event], w: &Windows, limit: usize) -> Silent {
+    let (_, ch) = tally(cur);
+    let (_, bh) = tally(base);
+    let mut v: Vec<SilentHost> = bh
+        .iter()
+        .filter(|(k, _)| !ch.contains_key(*k))
+        .map(|(k, a)| SilentHost {
+            host: k.clone(),
+            last_seen: iso(a.last_ts / 1000),
+            baseline_events: a.count,
+        })
+        .collect();
+    v.sort_by(|a, b| {
+        b.baseline_events
+            .cmp(&a.baseline_events)
+            .then(a.host.cmp(&b.host))
+    });
+    Silent {
+        current: window_info(cur, w.cur_from, w.cur_to, limit),
+        baseline: window_info(base, w.base_from, w.base_to, limit),
+        baseline_hosts: bh.len(),
+        silent: v,
+    }
+}
+
+/// The silent hosts as text for a terminal.
+pub fn render_silent(source: &str, s: &Silent, limit: usize) -> String {
+    let mut o = format!("{}: hosts seen in the baseline and silent now\n", source);
+    o.push_str(&window_line("current ", &s.current));
+    o.push_str(&window_line("baseline", &s.baseline));
+    rows_of(
+        &mut o,
+        &format!("Silent hosts, of {} in the baseline", s.baseline_hosts),
+        &s.silent,
+        |h| {
+            format!(
+                "{:<30} last seen {}  {:>6} event(s) in the baseline",
+                clip(&one_line(&h.host), 30),
+                h.last_seen,
+                h.baseline_events
+            )
+        },
+    );
+    let n = limit_notes(&s.current, &s.baseline, limit, true);
+    if !n.is_empty() {
+        o.push('\n');
+        o.push_str(&n);
+    }
+    o
+}
+
+/// The search limit of compare and silent: the most a source returns.
+const WINDOW_LIMIT: usize = 2000;
+
+/// Both windows' events, read-only: the current one and the baseline.
+async fn fetch_windows(
+    src: &Source,
+    w: &Windows,
+    limit: usize,
+    min_level: Option<u64>,
+) -> Result<(Vec<Event>, Vec<Event>), String> {
+    let q = |from, to| Query {
+        text: String::new(),
+        from,
+        to,
+        limit,
+        min_level,
+    };
+    let cur = search(src, &q(w.cur_from, w.cur_to)).await?;
+    let base = search(src, &q(w.base_from, w.base_to)).await?;
+    Ok((cur, base))
+}
+
+async fn compare_of(src: &Source, a: &Value) -> Result<(Compare, usize), String> {
+    let w = windows_of(a, crate::deck::engage::now())?;
+    let limit =
+        (a["limit"].as_u64().unwrap_or(WINDOW_LIMIT as u64) as usize).clamp(1, WINDOW_LIMIT);
+    let (cur, base) = fetch_windows(src, &w, limit, a["min_level"].as_u64()).await?;
+    Ok((compare(&cur, &base, &w, limit), limit))
+}
+
+async fn silent_of(src: &Source, a: &Value) -> Result<(Silent, usize), String> {
+    let w = windows_of(a, crate::deck::engage::now())?;
+    let (cur, base) = fetch_windows(src, &w, WINDOW_LIMIT, None).await?;
+    Ok((silent(&cur, &base, &w, WINDOW_LIMIT), WINDOW_LIMIT))
+}
+
 // ---- `indra siem` and its MCP server --------------------------------------------------
 
 /// Sources by name, with their secrets resolved.
@@ -1172,6 +1921,28 @@ fn tools() -> Value {
             "until": { "type": "string", "description": "End: Unix seconds or 5m ago (default now)" },
             "min_level": { "type": "integer", "description": "Wazuh rule level or severity floor" },
             "limit": { "type": "integer", "description": "Read at most this many events (default and maximum 2000)" } } } },
+        { "name": "siem_timeline", "description": "Events of one source in a time window as a timeline, oldest first: time (UTC), host, level, rule or message start, ATT&CK ids, and a note where more than an hour passes with no events. Use `around` with `window` to look at the time of an alert, `host` to follow machines. Reads up to 2000 events, newest first, then orders them. Read-only.",
+          "inputSchema": { "type": "object", "required": ["source"], "properties": {
+            "source": { "type": "string" },
+            "query": { "type": "string", "description": "What to look for; empty for everything in the window" },
+            "host": { "type": "array", "items": { "type": "string" }, "description": "Only these hosts (case-insensitive, exact)" },
+            "since": { "type": "string", "description": "Start: Unix seconds or 15m, 24h, 7d ago (default 24h)" },
+            "until": { "type": "string", "description": "End: Unix seconds or 5m ago (default now)" },
+            "around": { "type": "string", "description": "A moment, Unix seconds or ISO 8601; with `window` it replaces since and until" },
+            "window": { "type": "string", "description": "With around: this long before and after, such as 30m or 2h (default 30m)" },
+            "limit": { "type": "integer", "description": "Show at most this many events, the newest if there are more (default 200, at most 500)" } } } },
+        { "name": "siem_compare", "description": "Compare the last `since` of a source against the `baseline` span right before it: rules seen now and never in the baseline, hosts seen now and never in the baseline, rules whose hourly rate is 3 times the baseline's or more (at least 5 events now), and rules present in the baseline and absent now. Says when a window hit the search limit (counts are then lower bounds). Read-only.",
+          "inputSchema": { "type": "object", "required": ["source"], "properties": {
+            "source": { "type": "string" },
+            "since": { "type": "string", "description": "The current window, a span: 90m, 24h, 7d (default 24h)" },
+            "baseline": { "type": "string", "description": "The span right before the current window (default 7d)" },
+            "min_level": { "type": "integer", "description": "Wazuh rule level or severity floor" },
+            "limit": { "type": "integer", "description": "Read at most this many events per window (default and maximum 2000)" } } } },
+        { "name": "siem_silent", "description": "Hosts that sent events in the baseline span and none in the current window: the telemetry-gap check (an agent that stopped reporting). Gives each host's last seen time and its events in the baseline. Says when a window hit the search limit. Read-only.",
+          "inputSchema": { "type": "object", "required": ["source"], "properties": {
+            "source": { "type": "string" },
+            "since": { "type": "string", "description": "The current window, a span: 90m, 24h, 7d (default 24h)" },
+            "baseline": { "type": "string", "description": "The span right before the current window (default 7d)" } } } },
         { "name": "siem_ioc_sweep", "description": "Search one source for indicators of compromise: for each IP, domain, URL, hash, e-mail address or CVE id found in `text` (defanged forms are refanged), how many events mention it, first and last seen and up to five hosts. At most 200 indicators, one read-only search each, 100 events per indicator.",
           "inputSchema": { "type": "object", "required": ["source", "text"], "properties": {
             "source": { "type": "string" },
@@ -1240,6 +2011,37 @@ async fn call(s: &crate::deck::config::Settings, name: &str, a: &Value) -> Resul
                 q.from,
                 q.to,
                 serde_json::to_string_pretty(&sum).unwrap_or_default()
+            ))
+        }
+        "siem_timeline" => {
+            let src = source(s, a["source"].as_str().unwrap_or(""))?;
+            let spec = timeline_spec_of(a, crate::deck::engage::now(), 500)?;
+            let events = search(&src, &spec.query).await?;
+            let t = build_timeline(&events, &spec);
+            Ok(format!(
+                "Timeline of {} between {} and {} (Unix seconds), oldest first:\n{}",
+                src.cfg.name,
+                t.from,
+                t.to,
+                serde_json::to_string_pretty(&t).unwrap_or_default()
+            ))
+        }
+        "siem_compare" => {
+            let src = source(s, a["source"].as_str().unwrap_or(""))?;
+            let (c, _) = compare_of(&src, a).await?;
+            Ok(format!(
+                "Comparison of {} (current window against baseline, Unix seconds):\n{}",
+                src.cfg.name,
+                serde_json::to_string_pretty(&c).unwrap_or_default()
+            ))
+        }
+        "siem_silent" => {
+            let src = source(s, a["source"].as_str().unwrap_or(""))?;
+            let (r, _) = silent_of(&src, a).await?;
+            Ok(format!(
+                "Silent hosts of {} (current window against baseline, Unix seconds):\n{}",
+                src.cfg.name,
+                serde_json::to_string_pretty(&r).unwrap_or_default()
             ))
         }
         "siem_ioc_sweep" => {
@@ -1326,7 +2128,13 @@ pub fn serve_mcp(s: crate::deck::config::Settings) -> Result<std::process::ExitC
                     Ok(t)
                         if matches!(
                             name,
-                            "siem_search" | "siem_alerts" | "siem_summary" | "siem_ioc_sweep"
+                            "siem_search"
+                                | "siem_alerts"
+                                | "siem_summary"
+                                | "siem_timeline"
+                                | "siem_compare"
+                                | "siem_silent"
+                                | "siem_ioc_sweep"
                         ) =>
                     {
                         (crate::deck::untrusted::frame(name, &t), false)
@@ -1389,6 +2197,35 @@ pub fn run_cli(
                 println!("{}", serde_json::to_string_pretty(&sum).unwrap_or_default());
             } else {
                 print!("{}", render_summary(&src.cfg.name, &sum));
+            }
+        }
+        "timeline" => {
+            let src = source(&s, name.unwrap_or(""))?;
+            let spec = timeline_spec_of(a, crate::deck::engage::now(), 2000)?;
+            let events = rt.block_on(search(&src, &spec.query))?;
+            let t = build_timeline(&events, &spec);
+            match a["format"].as_str().unwrap_or("text") {
+                "json" => println!("{}", serde_json::to_string_pretty(&t).unwrap_or_default()),
+                "md" => print!("{}", render_timeline_md(&src.cfg.name, &t)),
+                _ => print!("{}", render_timeline(&src.cfg.name, &t)),
+            }
+        }
+        "compare" => {
+            let src = source(&s, name.unwrap_or(""))?;
+            let (c, limit) = rt.block_on(compare_of(&src, a))?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&c).unwrap_or_default());
+            } else {
+                print!("{}", render_compare(&src.cfg.name, &c, limit));
+            }
+        }
+        "silent" => {
+            let src = source(&s, name.unwrap_or(""))?;
+            let (r, limit) = rt.block_on(silent_of(&src, a))?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            } else {
+                print!("{}", render_silent(&src.cfg.name, &r, limit));
             }
         }
         _ => {
@@ -1721,6 +2558,9 @@ mod tests {
                 "siem_search",
                 "siem_alerts",
                 "siem_summary",
+                "siem_timeline",
+                "siem_compare",
+                "siem_silent",
                 "siem_ioc_sweep",
                 "ioc_extract"
             ]
@@ -1744,5 +2584,260 @@ mod tests {
         assert_eq!(req("siem_summary"), vec!["source"]);
         assert_eq!(req("siem_ioc_sweep"), vec!["source", "text"]);
         assert_eq!(req("ioc_extract"), vec!["text"]);
+        assert_eq!(req("siem_timeline"), vec!["source"]);
+        assert_eq!(req("siem_compare"), vec!["source"]);
+        assert_eq!(req("siem_silent"), vec!["source"]);
+    }
+
+    #[test]
+    fn spans_and_instants() {
+        assert_eq!(parse_span("90m").unwrap(), 5400);
+        assert_eq!(parse_span("7d").unwrap(), 604_800);
+        assert_eq!(parse_span("45").unwrap(), 45);
+        assert!(parse_span("0h").is_err());
+        assert!(parse_span("h").is_err());
+        assert!(parse_span("1w").is_err());
+        assert!(parse_span("").is_err());
+        assert_eq!(parse_instant("1700000000").unwrap(), 1_700_000_000);
+        assert_eq!(
+            parse_instant("2023-11-14T22:13:20Z").unwrap(),
+            1_700_000_000
+        );
+        assert!(parse_instant("yesterday").is_err());
+        assert_eq!(human_span(7500), "2h 05m");
+        assert_eq!(human_span(3700), "1h 01m");
+        assert_eq!(human_span(93_700), "1d 02h");
+    }
+
+    #[test]
+    fn timeline_asks_for_the_right_window() {
+        let now = 1_700_000_000;
+        let s = timeline_spec_of(&json!({}), now, 500).unwrap();
+        assert_eq!(
+            (s.query.from, s.query.to, s.limit),
+            (now - 86_400, now, 200)
+        );
+        assert_eq!(s.query.limit, 200);
+        let s = timeline_spec_of(
+            &json!({ "around": "1700000000", "window": "30m", "host": ["Web-01", " "], "limit": 9999 }),
+            now,
+            500,
+        )
+        .unwrap();
+        assert_eq!((s.query.from, s.query.to), (now - 1800, now + 1800));
+        assert_eq!(
+            (s.hosts.clone(), s.limit, s.query.limit),
+            (vec!["Web-01".to_string()], 500, 2000)
+        );
+        let s = timeline_spec_of(&json!({ "around": "2023-11-14T22:13:20Z" }), now, 500).unwrap();
+        assert_eq!((s.query.from, s.query.to), (now - 1800, now + 1800));
+        assert!(
+            timeline_spec_of(&json!({ "around": "1700000000", "since": "1h" }), now, 500).is_err()
+        );
+        assert!(timeline_spec_of(&json!({ "window": "1h" }), now, 500).is_err());
+        assert!(timeline_spec_of(&json!({ "since": "1h", "until": "2h" }), now, 500).is_err());
+        assert!(timeline_spec_of(&json!({ "around": "soon" }), now, 500).is_err());
+    }
+
+    #[test]
+    fn a_timeline_is_ordered_filtered_and_has_gaps() {
+        let m = 60_000u64;
+        let t0 = 1_700_000_000_000u64;
+        let events = vec![
+            ev(t0 + 200 * m, "WEB-01", "late | rule", Some(5), &["T1059"]),
+            ev(t0, "web-01", "first", Some(3), &[]),
+            ev(t0 + 10 * m, "db-01", "other host", None, &[]),
+            ev(t0 + 20 * m, "web-01", "second", None, &[]),
+            ev(0, "web-01", "no time", None, &[]),
+        ];
+        let spec = |hosts: &[&str], limit| TimelineSpec {
+            query: Query {
+                from: 1,
+                to: 2,
+                limit: 2000,
+                ..Default::default()
+            },
+            hosts: hosts.iter().map(|h| h.to_string()).collect(),
+            limit,
+        };
+        let t = build_timeline(&events, &spec(&[], 10));
+        let what: Vec<&str> = t.events.iter().map(|r| r.what.as_str()).collect();
+        assert_eq!(what, ["first", "other host", "second", "late | rule"]);
+        assert_eq!(t.no_time, 1);
+        assert!(!t.limit_reached);
+        assert_eq!(t.events[3].gap_before_secs, Some(180 * 60));
+        assert!(t.events[..3].iter().all(|r| r.gap_before_secs.is_none()));
+        assert_eq!(t.events[0].time, "2023-11-14T22:13:20Z");
+        // Host filter: case-insensitive and exact.
+        let t = build_timeline(&events, &spec(&["Web-01"], 10));
+        assert_eq!(t.events.len(), 3);
+        assert!(build_timeline(&events, &spec(&["web"], 10))
+            .events
+            .is_empty());
+        // Row limit keeps the newest.
+        let t = build_timeline(&events, &spec(&[], 2));
+        assert!(t.limit_reached);
+        assert_eq!(t.events[0].what, "second");
+        // Exactly an hour is not a gap.
+        let e = vec![
+            ev(t0, "h", "a", None, &[]),
+            ev(t0 + 3_600_000, "h", "b", None, &[]),
+        ];
+        assert!(build_timeline(&e, &spec(&[], 10)).events[1]
+            .gap_before_secs
+            .is_none());
+    }
+
+    #[test]
+    fn timeline_output_forms() {
+        let t0 = 1_700_000_000_000u64;
+        let mut e = ev(
+            t0,
+            "web|01",
+            "a | b\nc\x1b[31m",
+            Some(7),
+            &["T1059", "T1078"],
+        );
+        e.message = "ignored".into();
+        let events = vec![e, ev(t0 + 2 * 3_600_000, "h", "later", None, &[])];
+        let spec = TimelineSpec {
+            query: Query {
+                from: t0 / 1000,
+                to: t0 / 1000 + 9000,
+                limit: 2000,
+                ..Default::default()
+            },
+            hosts: vec![],
+            limit: 10,
+        };
+        let t = build_timeline(&events, &spec);
+        let md = render_timeline_md("src", &t);
+        assert!(md.contains("| Time (UTC) | Host | Level | Event | ATT&CK |"));
+        assert!(
+            md.contains("| 2023-11-14T22:13:20Z | web\\|01 | 7 | a \\| b c [31m | T1059, T1078 |"),
+            "{}",
+            md
+        );
+        assert!(md.contains("_2h 00m with no events_"));
+        let text = render_timeline("src", &t);
+        assert!(text.contains("--- 2h 00m with no events ---"));
+        assert!(text.contains("[T1059,T1078]"));
+        assert!(!text.contains('\x1b'));
+        let j = serde_json::to_value(&t).unwrap();
+        assert_eq!(j["events"][1]["gap_before_secs"], 7200);
+    }
+
+    fn windows() -> Windows {
+        windows_of(&json!({ "since": "24h", "baseline": "7d" }), 1_700_000_000).unwrap()
+    }
+
+    #[test]
+    fn windows_do_not_overlap() {
+        let w = windows();
+        assert_eq!(w.cur_to - w.cur_from, 86_400);
+        assert_eq!(w.base_to + 1, w.cur_from);
+        assert_eq!(w.base_to + 1 - w.base_from, 7 * 86_400);
+        assert!(windows_of(&json!({ "since": "bad" }), 1_700_000_000).is_err());
+        assert!(windows_of(&json!({ "since": "2d", "baseline": "7d" }), 100).is_err());
+    }
+
+    #[test]
+    fn compare_finds_new_louder_and_gone() {
+        let w = windows();
+        let h = 3_600_000u64;
+        let cur_t = w.cur_from * 1000 + h;
+        let base_t = w.base_from * 1000 + h;
+        let mut cur = vec![];
+        let mut base = vec![];
+        // steady: 24 now, 168 before (1/h both): not a spike
+        for i in 0..24 {
+            cur.push(ev(cur_t + i, "a", "steady", Some(3), &[]));
+        }
+        for i in 0..168 {
+            base.push(ev(base_t + i, "a", "steady", Some(3), &[]));
+        }
+        // spike: 30 now (1.25/h), 2 before (0.012/h)
+        for i in 0..30 {
+            cur.push(ev(cur_t + i, "a", "spiky", Some(5), &[]));
+        }
+        for i in 0..2 {
+            base.push(ev(base_t + i, "a", "spiky", Some(5), &[]));
+        }
+        // too few events to count as a spike: 4 now, 1 before
+        for i in 0..4 {
+            cur.push(ev(cur_t + i, "a", "few", None, &[]));
+        }
+        base.push(ev(base_t, "a", "few", None, &[]));
+        // new rule and new host
+        cur.push(ev(cur_t, "newbox", "brand new", Some(12), &["T1059"]));
+        cur.push(ev(cur_t + 1, "newbox", "brand new", Some(9), &["T1059"]));
+        // gone rule, silent host
+        base.push(ev(base_t + 5 * h, "oldbox", "vanished", Some(6), &[]));
+        base.push(ev(base_t + 6 * h, "oldbox", "vanished", Some(6), &[]));
+        // no rule and no time: ignored
+        cur.push(ev(cur_t, "a", "", None, &[]));
+        cur.push(ev(0, "ghost", "timeless", None, &[]));
+        let c = compare(&cur, &base, &w, 2000);
+        assert_eq!(c.new_rules.len(), 1, "{:?}", c.new_rules);
+        assert_eq!(c.new_rules[0].rule, "brand new");
+        assert_eq!(
+            (
+                c.new_rules[0].count,
+                c.new_rules[0].max_level,
+                c.new_rules[0].hosts
+            ),
+            (2, Some(12), 1)
+        );
+        assert_eq!(c.new_rules[0].techniques, vec!["T1059"]);
+        assert_eq!(
+            c.new_hosts,
+            vec![NewHost {
+                host: "newbox".into(),
+                count: 2,
+                rules: 1
+            }]
+        );
+        assert_eq!(c.spikes.len(), 1, "{:?}", c.spikes);
+        assert_eq!(c.spikes[0].rule, "spiky");
+        assert_eq!((c.spikes[0].now_count, c.spikes[0].baseline_count), (30, 2));
+        assert!(c.spikes[0].ratio >= 90.0);
+        assert_eq!(c.gone_rules.len(), 1);
+        assert_eq!(c.gone_rules[0].rule, "vanished");
+        assert_eq!(c.gone_rules[0].baseline_count, 2);
+        assert!(!c.current.limit_reached && !c.baseline.limit_reached);
+        let text = render_compare("s", &c, 2000);
+        assert!(text.contains("brand new") && text.contains("vanished") && text.contains("spiky"));
+        assert!(!text.contains("search limit"));
+        // limit caveat
+        let c = compare(&cur, &base, &w, cur.len());
+        assert!(c.current.limit_reached);
+        assert!(render_compare("s", &c, cur.len()).contains("current window hit the search limit"));
+    }
+
+    #[test]
+    fn silent_hosts_are_those_only_in_the_baseline() {
+        let w = windows();
+        let base_t = w.base_from * 1000 + 3_600_000;
+        let cur_t = w.cur_from * 1000 + 3_600_000;
+        let base = vec![
+            ev(base_t, "gone", "r", None, &[]),
+            ev(base_t + 1000, "gone", "r", None, &[]),
+            ev(base_t + 9000, "ALIVE", "r", None, &[]),
+            ev(base_t + 2000, "quiet", "r", None, &[]),
+        ];
+        let cur = vec![
+            ev(cur_t, "alive", "r", None, &[]),
+            ev(cur_t, "fresh", "r", None, &[]),
+        ];
+        let s = silent(&cur, &base, &w, 2000);
+        assert_eq!(s.baseline_hosts, 3);
+        let names: Vec<&str> = s.silent.iter().map(|h| h.host.as_str()).collect();
+        assert_eq!(names, ["gone", "quiet"]);
+        assert_eq!(s.silent[0].baseline_events, 2);
+        assert_eq!(s.silent[0].last_seen, iso((base_t + 1000) / 1000));
+        let text = render_silent("s", &s, 2000);
+        assert!(text.contains("gone") && !text.contains("fresh"));
+        let s = silent(&cur, &base, &w, 2);
+        assert!(render_silent("s", &s, 2).contains("may have older events"));
     }
 }
