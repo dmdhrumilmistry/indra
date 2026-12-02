@@ -49,7 +49,7 @@ mask values in notes and reports (`AKIA****`, `<REDACTED>`).
 2. Confirm the value is a real literal, not a placeholder (`changeme`, `xxx`, `example`) or an env lookup.
 3. For client bundles, check what ships to the browser/app (built output, source maps, public env prefixes).
 4. For logs/errors, trace whether secret/PII values reach log or client-facing error sinks.
-5. Git history: `git log -p -S'<file touched before the call>' --all`, search deleted files (`--diff-filter=D`) and other branches;
+5. Git history: `git log -p -S'<marker>' --all`, search deleted files (`--diff-filter=D`) and other branches;
    a value removed from HEAD is still exposed and must be rotated.
 6. Check where else the same value is consumed (deploy config, CI, other services) to size the blast radius.
 

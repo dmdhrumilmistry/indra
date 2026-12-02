@@ -12,69 +12,8 @@ of SKILL.md. A row's "Run only if" names are conditions from the prelude functio
 ## Prelude
 
 SKILL.md Step 0.3 copies this block into `autopilot/<run-id>/prelude.sh` with one `sed` command (the lines
-`#PRELUDE-BEGIN` and `# probe_all: runs every preflight probe (SKILL.md Step 0.4), stores the results in state.json, prints the capability table.
-# Exit code 2 and a line starting with STOP: when the source named by source:<name> is not configured.
-probe_all(){
-  sset has '{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false}'
-  sset review.exists false; sset review.has_verified false; sset review.recent false; sset review.has_threat_model false; sset detections.has_rules false
-  command -v jq >/dev/null 2>&1 && sset jq true || sset jq false
-  command -v python3 >/dev/null 2>&1 && sset python3 true || sset python3 false
-  if indra --version >/dev/null 2>&1; then sset indra true; ssets indra_version "$(indra --version 2>&1 | head -1)"; else sset indra false; fi
-  { command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; } && sset gh true || sset gh false
-  if find "$TARGET" -type f \( -name '*.py' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' -o -name '*.go' -o -name '*.rs' -o -name '*.java' -o -name '*.kt' -o -name '*.rb' -o -name '*.php' -o -name '*.cs' -o -name '*.c' -o -name '*.cpp' -o -name '*.swift' -o -name '*.scala' -o -name package.json -o -name go.mod -o -name Cargo.toml -o -name pyproject.toml -o -name pom.xml -o -name Gemfile -o -name composer.json \) -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/.security-harness/*' -not -path '*/autopilot/*' -not -path '*/target/*' 2>/dev/null | head -1 | grep -q .; then sset has_source true; else sset has_source false; fi
-  # git
-  if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    sset git.is_repo true; b=$(git -C "$TARGET" branch --show-current); ssets git.branch "$b"
-    d=$(git -C "$TARGET" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
-    if [ -z "$d" ]; then if git -C "$TARGET" show-ref --verify --quiet refs/heads/main; then d=main; elif git -C "$TARGET" show-ref --verify --quiet refs/heads/master; then d=master; else d="$b"; fi; fi
-    ssets git.default_branch "$d"; ssets git.head "$(git -C "$TARGET" rev-parse HEAD 2>/dev/null)"
-    if [ -n "$(git -C "$TARGET" status --porcelain --untracked-files=no | head -1)" ]; then sset git.dirty true; else sset git.dirty false; fi
-    if [ "$(sget dry_run)" != true ] && ! git -C "$TARGET" check-ignore -q autopilot 2>/dev/null; then echo 'autopilot/' >> "$(git -C "$TARGET" rev-parse --git-path info/exclude)"; fi
-  fi
-  # newer commands
-  for w in timeline compare silent; do if indra siem $w --help >/dev/null 2>&1; then sset has.$w true; fi; done
-  indra detect maps --help >/dev/null 2>&1 && sset has.maps true
-  indra ioc extract --help 2>&1 | grep -q stix && sset has.stix true
-  # SIEM sources and the chosen one
-  sset siem '[]'; ssets source ""; ssets source_kind ""; NOTE=""
-  if [ "$(sget indra)" = true ]; then
-    LIST=$(indra siem $SIEMCFG list 2>/dev/null | grep -v '^No data sources' | grep -v '^[[:space:]]*$' | awk '{print $1" "$2}')
-    J="["; sep=""; NAMES=""
-    while read -r n k; do if printf '%s' "$n" | grep -qE '^[A-Za-z0-9_.-]+$'; then J="$J$sep{\"name\":\"$n\",\"kind\":\"$k\"}"; sep=","; NAMES="$NAMES $n"; fi; done <<EOF2
-$LIST
-EOF2
-    J="$J]"; sset siem "$J"
-    G=$(sget source_given); C=""
-    if [ -n "$G" ]; then case " $NAMES " in *" $G "*) C="$G";; *) echo "STOP: source $G is not configured; configured:${NAMES:- none}"; return 2;; esac
-    else C=$(printf '%s' "$NAMES" | awk '{print $1}'); fi
-    if [ -n "$C" ]; then
-      if indra siem $SIEMCFG test "$C" >/dev/null 2>&1; then ssets source "$C"; ssets source_kind "$(siem_kind "$C")"; else NOTE="source $C failed its test (run: indra siem test $C)"; fi
-    fi
-  fi
-  [ -n "${INDRA_ENGAGEMENT:-}" ] && sset engagement true || sset engagement false
-  # earlier review run
-  T="$TARGET/.security-harness"; i=$(cat "$T/latest" 2>/dev/null); R="$T/$i"
-  if [ -n "$i" ] && [ -d "$R" ]; then sset review.exists true; ssets review.run_dir "$R"; RD="$R"; fi
-  [ -f "$R/verified.jsonl" ] && sset review.has_verified true
-  [ -n "$(find "$R" -maxdepth 1 -name verified.jsonl -mmin -1440 2>/dev/null)" ] && sset review.recent true
-  { [ -s "$R/threat-model.json" ] || [ -s "$T/threat-model.json" ]; } && sset review.has_threat_model true
-  [ -n "$(find "$WD/detections" \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | head -1)" ] && sset detections.has_rules true
-  # pull request named in the request
-  P=$(printf '%s' "$REQ" | grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+' | head -1)
-  [ -n "$P" ] || P=$(printf '%s' "$REQ" | grep -oiE '(pr|pull request|pull)[ #]*[0-9]+' | grep -oE '[0-9]+' | head -1)
-  ssets pr "$P"
-  y(){ [ "$(sget "$1")" = true ] && echo yes || echo no; }
-  echo "Autopilot $(sget run_id)"
-  echo "  work folder : $WD   git: $(y git.is_repo), branch $(sget git.branch), default $(sget git.default_branch)"
-  echo "  indra       : $(y indra) $(sget indra_version)   jq: $(y jq)   python3: $(y python3)   gh: $(y gh)"
-  echo "  source files: $(y has_source)"
-  echo "  SIEM sources: $(sget siem | tr -d ' \n')   chosen: $(sget source)   $NOTE"
-  echo "  engagement  : $(y engagement)   (no means: no test actions, plan only)"
-  echo "  earlier review: exists $(y review.exists), recent $(y review.recent), verified.jsonl $(y review.has_verified), run dir $(sget review.run_dir)"
-  echo "  detections/ : rules found $(y detections.has_rules)   threat model: $(y review.has_threat_model)   pull request: $(sget pr)"
-  echo "  newer commands: timeline $(y has.timeline) compare $(y has.compare) silent $(y has.silent) maps $(y has.maps) stix $(y has.stix)"
-}
-#PRELUDE-END` mark it). Do not retype it.
+`#PRELUDE-BEGIN` and `#PRELUDE-END` mark it).
+Do not retype it.
 
 ```bash
 #PRELUDE-BEGIN
@@ -199,7 +138,8 @@ r_wanted(){ W="$1"
     W=$(printf '%s\n' $W | awk '!s[$0]++' | head -12 | tr '\n' ',' | sed 's/,$//'); fi
   ssets lists.wanted "$W"
   if [ "$(sget detections.has_rules)" = true ]; then
-    GAPS=$(indra detect coverage detections --want "$W" --json | jq -r '.wanted[]|select(.status!="covered")|.technique' | tr '\n' ',' | sed 's/,$//')
+    MISS=$(indra detect coverage detections --want "$W" --json | jq -r '.wanted[]|select(.status!="covered")|.technique')
+    GAPS=""; for t in $(printf '%s' "$W" | tr ',' ' '); do printf '%s\n' "$MISS" | grep -qx "$t" && GAPS="$GAPS,$t"; done; GAPS="${GAPS#,}"
   else GAPS="$W"; fi
   CAP=$(( 5 - $(sget counts.rules_drafted) )); [ "$CAP" -lt 0 ] && CAP=0
   GAPS=$(printf '%s' "$GAPS" | tr ',' '\n' | head -n "$CAP" | tr '\n' ',' | sed 's/,$//')
@@ -228,8 +168,8 @@ shift_alerts(){ S="$1"; K="$2"; J="$AD/shift/$S/summary.json"; CAP=$(( 10 - $(sg
 # siem_names / siem_kind NAME: the configured sources from state
 siem_names(){ sget siem | jq -r '.[].name' 2>/dev/null || sget siem | python3 -I -c 'import json,sys;print("\n".join(x["name"] for x in json.load(sys.stdin)))'; }
 siem_kind(){ sget siem | jq -r --arg n "$1" '.[]|select(.name==$n)|.kind' 2>/dev/null || sget siem | python3 -I -c 'import json,sys;n=sys.argv[1];print(next((x["kind"] for x in json.load(sys.stdin) if x["name"]==n),""))' "$1"; }
-# r_fixed N: which of the requested ids the new fix record (written after marker N) names -> lists.fixed_ids, counts.fixed
-r_fixed(){ F=$(newest fixes '*.md' "$1"); keep=""
+# r_fixed: which of the requested ids the fix record written during this run names -> lists.fixed_ids, counts.fixed
+r_fixed(){ F=$(newest fixes '*.md' 0); keep=""
   for I in $(sget lists.fixable_ids | tr ',' ' '); do grep -q "$I" "$F" 2>/dev/null && keep="$keep,$I"; done
   keep="${keep#,}"; ssets lists.fixed_ids "$keep"; sset counts.fixed "$(printf '%s' "$keep" | tr ',' '\n' | grep -c .)"; echo "fixed=$keep"; }
 # r_retest_ids: ids for flow retest: those named in the request, else up to 10 verified ids of the run
@@ -273,6 +213,68 @@ r_hunt_before(){ if [ -f hunts/LOG.md ]; then wc -l < hunts/LOG.md > "$AD/marks/
 r_hunt_verdict(){ R=$(tail -1 hunts/LOG.md | awk -F'|' '{print $6}' | grep -oiE 'confirmed|benign|inconclusive|gap' | head -1 | tr 'A-Z' 'a-z'); ssets verdict "${R:-inconclusive}"; sget verdict; }
 # r_handoff: the first 3 gaps as ready-to-run commands -> $AD/handoff.md
 r_handoff(){ : > "$AD/handoff.md"; for g in $(sget lists.gaps | tr ',' ' ' | cut -d' ' -f1-3); do echo "sh-autopilot flow:rules write a detection for $g" >> "$AD/handoff.md"; done; cat "$AD/handoff.md"; }
+# probe_all: runs every preflight probe (SKILL.md Step 0.4), stores the results in state.json, prints the capability table.
+# Exit code 2 and a line starting with STOP: when the source named by source:<name> is not configured.
+probe_all(){
+  sset has '{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false}'
+  sset review.exists false; sset review.has_verified false; sset review.recent false; sset review.has_threat_model false; sset detections.has_rules false
+  command -v jq >/dev/null 2>&1 && sset jq true || sset jq false
+  command -v python3 >/dev/null 2>&1 && sset python3 true || sset python3 false
+  if indra --version >/dev/null 2>&1; then sset indra true; ssets indra_version "$(indra --version 2>&1 | head -1)"; else sset indra false; fi
+  { command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; } && sset gh true || sset gh false
+  if find "$TARGET" -type f \( -name '*.py' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' -o -name '*.go' -o -name '*.rs' -o -name '*.java' -o -name '*.kt' -o -name '*.rb' -o -name '*.php' -o -name '*.cs' -o -name '*.c' -o -name '*.cpp' -o -name '*.swift' -o -name '*.scala' -o -name package.json -o -name go.mod -o -name Cargo.toml -o -name pyproject.toml -o -name pom.xml -o -name Gemfile -o -name composer.json \) -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/.security-harness/*' -not -path '*/autopilot/*' -not -path '*/target/*' 2>/dev/null | head -1 | grep -q .; then sset has_source true; else sset has_source false; fi
+  # git
+  if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    sset git.is_repo true; b=$(git -C "$TARGET" branch --show-current); ssets git.branch "$b"
+    d=$(git -C "$TARGET" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+    if [ -z "$d" ]; then if git -C "$TARGET" show-ref --verify --quiet refs/heads/main; then d=main; elif git -C "$TARGET" show-ref --verify --quiet refs/heads/master; then d=master; else d="$b"; fi; fi
+    ssets git.default_branch "$d"; ssets git.head "$(git -C "$TARGET" rev-parse HEAD 2>/dev/null)"
+    if [ -n "$(git -C "$TARGET" status --porcelain --untracked-files=no | head -1)" ]; then sset git.dirty true; else sset git.dirty false; fi
+    if [ "$(sget dry_run)" != true ] && ! git -C "$TARGET" check-ignore -q autopilot 2>/dev/null; then echo 'autopilot/' >> "$(git -C "$TARGET" rev-parse --git-path info/exclude)"; fi
+  fi
+  # newer commands
+  for w in timeline compare silent; do if indra siem $w --help >/dev/null 2>&1; then sset has.$w true; fi; done
+  indra detect maps --help >/dev/null 2>&1 && sset has.maps true
+  indra ioc extract --help 2>&1 | grep -q stix && sset has.stix true
+  # SIEM sources and the chosen one
+  sset siem '[]'; ssets source ""; ssets source_kind ""; NOTE=""
+  if [ "$(sget indra)" = true ]; then
+    LIST=$(indra siem $SIEMCFG list 2>/dev/null | grep -v '^No data sources' | grep -v '^[[:space:]]*$' | awk '{print $1" "$2}')
+    J="["; sep=""; NAMES=""
+    while read -r n k; do if printf '%s' "$n" | grep -qE '^[A-Za-z0-9_.-]+$'; then J="$J$sep{\"name\":\"$n\",\"kind\":\"$k\"}"; sep=","; NAMES="$NAMES $n"; fi; done <<EOF2
+$LIST
+EOF2
+    J="$J]"; sset siem "$J"
+    G=$(sget source_given); C=""
+    if [ -n "$G" ]; then case " $NAMES " in *" $G "*) C="$G";; *) echo "STOP: source $G is not configured; configured:${NAMES:- none}"; return 2;; esac
+    else C=$(printf '%s' "$NAMES" | awk '{print $1}'); fi
+    if [ -n "$C" ]; then
+      if indra siem $SIEMCFG test "$C" >/dev/null 2>&1; then ssets source "$C"; ssets source_kind "$(siem_kind "$C")"; else NOTE="source $C failed its test (run: indra siem test $C)"; fi
+    fi
+  fi
+  [ -n "${INDRA_ENGAGEMENT:-}" ] && sset engagement true || sset engagement false
+  # earlier review run
+  T="$TARGET/.security-harness"; i=$(cat "$T/latest" 2>/dev/null); R="$T/$i"
+  if [ -n "$i" ] && [ -d "$R" ]; then sset review.exists true; ssets review.run_dir "$R"; RD="$R"; fi
+  [ -f "$R/verified.jsonl" ] && sset review.has_verified true
+  [ -n "$(find "$R" -maxdepth 1 -name verified.jsonl -mmin -1440 2>/dev/null)" ] && sset review.recent true
+  { [ -s "$R/threat-model.json" ] || [ -s "$T/threat-model.json" ]; } && sset review.has_threat_model true
+  [ -n "$(find "$WD/detections" \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | head -1)" ] && sset detections.has_rules true
+  # pull request named in the request
+  P=$(printf '%s' "$REQ" | grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+' | head -1)
+  [ -n "$P" ] || P=$(printf '%s' "$REQ" | grep -oiE '(pr|pull request|pull)[ #]*[0-9]+' | grep -oE '[0-9]+' | head -1)
+  ssets pr "$P"
+  y(){ [ "$(sget "$1")" = true ] && echo yes || echo no; }
+  echo "Autopilot $(sget run_id)"
+  echo "  work folder : $WD   git: $(y git.is_repo), branch $(sget git.branch), default $(sget git.default_branch)"
+  echo "  indra       : $(y indra) $(sget indra_version)   jq: $(y jq)   python3: $(y python3)   gh: $(y gh)"
+  echo "  source files: $(y has_source)"
+  echo "  SIEM sources: $(sget siem | tr -d ' \n')   chosen: $(sget source)   $NOTE"
+  echo "  engagement  : $(y engagement)   (no means: no test actions, plan only)"
+  echo "  earlier review: exists $(y review.exists), recent $(y review.recent), verified.jsonl $(y review.has_verified), run dir $(sget review.run_dir)"
+  echo "  detections/ : rules found $(y detections.has_rules)   threat model: $(y review.has_threat_model)   pull request: $(sget pr)"
+  echo "  newer commands: timeline $(y has.timeline) compare $(y has.compare) silent $(y has.silent) maps $(y has.maps) stix $(y has.stix)"
+}
 #PRELUDE-END
 ```
 
@@ -286,7 +288,7 @@ What the functions do, in one line each:
 | `chk_*` | the "done when" checks; each prints the evidence path and exits 0 when the step is done |
 | `newest DIR NAME N` | newest file named NAME under DIR written after the marker of ledger number N |
 | `set_run_dir` | point `review.run_dir` at the folder named in `<target>/.security-harness/latest` |
-| `r_counts`, `r_wanted [ids]`, `r_fixed N`, `r_retest_ids` | counts and id lists |
+| `r_counts`, `r_wanted [ids]`, `r_fixed`, `r_retest_ids` | counts and id lists |
 | `validate NAME`, `r_new_rule NAME` | lint, fixture test and backtest of `detections/NAME` (new rule: also counted) |
 | `verdict_of FILE`, `r_hunt_verdict` | read a verdict word |
 | `probe_all` | all preflight probes of SKILL.md Step 0.4, then prints the capability table |
@@ -331,7 +333,7 @@ What the functions do, in one line each:
 | F1 | command `r_counts` | none | ALWAYS | `lists.fixable_ids` | the `verified=` line printed | stop |
 | F2 | GATE G1 and branch | as row E4 in SKILL.md | FIXABLE, GIT | `fix_ok`, `fix_branch` | as E4 | stop |
 | F3 | `sh-fix` | `run:<run_dir> finding:<finding ids> branch:current` | FIX_OK | code on the branch, `fixes/<date>-<slug>.md` | `chk_fix "$N"` | skip |
-| F3b | command `r_fixed "$N"` (N of F3) | none | FIX_OK | `lists.fixed_ids` | the `fixed=` line printed | skip |
+| F3b | command `r_fixed` | none | FIX_OK | `lists.fixed_ids` | the `fixed=` line printed | skip |
 | F4-`<finding id>` | `sh-retest` | `run:<run_dir> finding:<finding id>` | FIXED | `retests.jsonl` | `chk_retest "$N" "<finding id>"` | skip |
 | F5 | Final report | SKILL.md section 9 | ALWAYS | `$AD/REPORT.md` | `test -s "$AD/REPORT.md"` | stop |
 
