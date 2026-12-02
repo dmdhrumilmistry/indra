@@ -15,7 +15,7 @@
 //!
 //! The matcher follows the Sigma specification for what it supports and
 //! says so by name for what it does not (aggregations, `timeframe`,
-//! correlation rules, multi-document files, and modifiers such as
+//! correlation aliases and nested correlations, multi-document files, and modifiers such as
 //! `fieldref`, `expand`, `utf16` and `wide`). Rule files and events are data:
 //! nothing in them is run.
 
@@ -27,11 +27,13 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::deck::correlate;
+
 // ---- the command line ---------------------------------------------------------------
 
 #[derive(Args)]
 #[command(
-    after_help = "Fixtures sit next to each rule: for rule.yml, rule.match.jsonl holds events (one JSON object per line) that must fire it and rule.nomatch.jsonl near misses that must not. Blank lines and lines starting with # are skipped.\n\nA field map (--map FILE, TOML) renames Sigma fields to your data's:\n\n  [fields]\n  CommandLine = \"process.command_line\"\n  Image = \"process.executable\"\n\nUnsupported by design: aggregations in a condition (| count() ...), timeframe, correlation rules, multi-document rule files, and the modifiers fieldref, expand, utf16*, wide."
+    after_help = "Fixtures sit next to each rule: for rule.yml, rule.match.jsonl holds events (one JSON object per line) that must fire it and rule.nomatch.jsonl near misses that must not. Blank lines and lines starting with # are skipped.\n\nA field map (--map FILE, TOML) renames Sigma fields to your data's:\n\n  [fields]\n  CommandLine = \"process.command_line\"\n  Image = \"process.executable\"\n\nThresholds are correlation rules (event_count, value_count, temporal, temporal_ordered; see src/deck/correlate.rs): a rule file with a correlation: map, base rules found among the paths given, fixtures X.match.jsonl and X.nomatch.jsonl as one event sequence each.\n\nUnsupported by design: aggregations in a condition (| count() ...) and timeframe (use a correlation rule), correlation aliases, nested correlations, multi-document files without a correlation rule, and the modifiers fieldref, expand, utf16*, wide."
 )]
 pub struct DetectArgs {
     #[command(subcommand)]
@@ -321,7 +323,7 @@ fn rule_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 }
 
 /// A file's YAML documents (empty ones dropped).
-fn parse_yaml(text: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn parse_yaml(text: &str) -> Result<Vec<Value>, String> {
     use serde::Deserialize;
     let mut out = Vec::new();
     for doc in serde_yaml_ng::Deserializer::from_str(text) {
@@ -1247,6 +1249,11 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
             .push("not a Sigma rule (the file is not a YAML mapping)".into());
         return out(None, None, found, vec![], true);
     }
+    let has_corr = docs.iter().any(|d| d.get("correlation").is_some());
+    if has_corr && !docs.iter().any(|d| d.get("action").is_some()) {
+        // Correlation rules are checked and run by deck::correlate.
+        return out(None, Some(doc), found, vec![], true);
+    }
     if docs.len() > 1 || doc.get("action").is_some() {
         let action = docs
             .iter()
@@ -1257,12 +1264,6 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
             "multi-document rule files{} are not supported by indra detect",
             action
         ));
-        return out(None, Some(doc), found, vec![], true);
-    }
-    if doc.get("correlation").is_some() {
-        found
-            .unsupported
-            .push("correlation rules are not supported by indra detect".into());
         return out(None, Some(doc), found, vec![], true);
     }
     let Some(det) = doc.get("detection").and_then(Value::as_object) else {
@@ -1276,7 +1277,7 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
             "condition" => {}
             "timeframe" => found
                 .unsupported
-                .push("timeframe is not supported by indra detect".into()),
+                .push("timeframe is not supported by indra detect (use a correlation rule: type event_count with a timespan)".into()),
             _ => {
                 names.push(k.clone());
                 searches.insert(k.clone(), compile_search(k, v, map, &mut found));
@@ -1339,6 +1340,21 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
     out(rule, Some(doc), found, unused, false)
 }
 
+/// A rule from the text of one document (for correlation: base rules in a
+/// multi-document file).
+pub(crate) fn load_rule_text(text: &str, map: &FieldMap) -> Result<Rule, String> {
+    let c = compile(text, map);
+    if let Some(r) = c.rule {
+        return Ok(r);
+    }
+    let mut why: Vec<String> = c.found.errors;
+    why.extend(c.found.unsupported);
+    if why.is_empty() {
+        why.push("the rule has no usable condition".into());
+    }
+    Err(why.join("; "))
+}
+
 /// A rule ready to run, or why it cannot run.
 fn load_rule(path: &Path, map: &FieldMap) -> Result<Rule, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read: {}", e))?;
@@ -1358,7 +1374,7 @@ fn load_rule(path: &Path, map: &FieldMap) -> Result<Rule, String> {
 
 /// The values at a field: the exact key first (a flat key with dots), then
 /// a dotted path through nested objects (and through arrays on the way).
-fn lookup<'a>(v: &'a Value, path: &str, out: &mut Vec<&'a Value>) {
+pub(crate) fn lookup<'a>(v: &'a Value, path: &str, out: &mut Vec<&'a Value>) {
     match v {
         Value::Array(a) => {
             for x in a {
@@ -1525,7 +1541,7 @@ fn technique_re() -> Regex {
     Regex::new(r"^attack\.t\d{4}(\.\d{3})?$").unwrap()
 }
 
-fn fixture_paths(rule: &Path) -> (PathBuf, PathBuf) {
+pub(crate) fn fixture_paths(rule: &Path) -> (PathBuf, PathBuf) {
     let stem = rule.with_extension("").into_os_string();
     let mut m = stem.clone();
     m.push(".match.jsonl");
@@ -1556,6 +1572,17 @@ fn lint_text(path: &Path, text: &str, ids: &mut HashMap<String, PathBuf>) -> Vec
             message: m,
         })
     };
+    if let Some(v) = correlate::lint_multi(path, text, |t| {
+        lint_text(path, t, ids)
+            .into_iter()
+            .map(|p| (p.error, p.message))
+            .collect()
+    }) {
+        return v
+            .into_iter()
+            .map(|(error, message)| Problem { error, message })
+            .collect();
+    }
     let c = compile(text, &FieldMap::new());
     let Some(doc) = c.doc.as_ref() else {
         for e in c.found.errors {
@@ -1740,6 +1767,9 @@ fn run_lint(paths: &[PathBuf], strict: bool, fmt: Fmt) -> Result<ExitCode, Strin
             all.push((f.clone(), p));
         }
     }
+    for (f, error, message) in correlate::Set::load(&files, &FieldMap::new()).lint() {
+        all.push((f, Problem { error, message }));
+    }
     let errors = all.iter().filter(|(_, p)| p.error).count();
     let warnings = all.len() - errors;
     if matches!(fmt, Fmt::Github | Fmt::Junit) {
@@ -1787,7 +1817,7 @@ fn run_lint(paths: &[PathBuf], strict: bool, fmt: Fmt) -> Result<ExitCode, Strin
 
 /// JSON lines: (line number, the object or why not). Blank lines and
 /// `#` comments are skipped.
-fn jsonl(text: &str) -> Vec<(usize, Result<Value, String>)> {
+pub(crate) fn jsonl(text: &str) -> Vec<(usize, Result<Value, String>)> {
     text.lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
@@ -1865,7 +1895,16 @@ fn run_fixtures(
     let files = rule_files(paths)?;
     let mut rows = Vec::new();
     let mut failed = false;
+    let corr = correlate::Set::load(&files, map);
     for f in &files {
+        if corr.has_correlation(f) {
+            for row in corr.fixture_rows(f) {
+                let st = row["status"].as_str().unwrap_or("");
+                failed |= st == "fail" || st == "error" || (st == "no fixtures" && strict);
+                rows.push(row);
+            }
+            continue;
+        }
         let row = match load_rule(f, map) {
             Err(e) => {
                 failed = true;
@@ -1981,7 +2020,13 @@ fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result
     let (events, skipped) = read_events(&text)?;
     let mut rows = Vec::new();
     let mut failed = false;
+    let corr = correlate::Set::load(&files, map);
+    let corr_rows = corr.events_rows(&events);
+    failed |= corr_rows.iter().any(|r| r.get("error").is_some());
     for f in &files {
+        if corr.has_correlation(f) {
+            continue;
+        }
         match load_rule(f, map) {
             Err(e) => {
                 failed = true;
@@ -2021,7 +2066,7 @@ fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({ "events": events.len(), "skipped_lines": skipped, "rules": rows })
+                &json!({ "events": events.len(), "skipped_lines": skipped, "rules": rows, "correlations": corr_rows })
             )
             .unwrap_or_default()
         );
@@ -2042,6 +2087,7 @@ fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result
                 println!("         first: {}", first);
             }
         }
+        correlate::print_rows(&corr_rows);
         println!(
             "{} event(s){}, {} rule(s)",
             events.len(),
@@ -2348,6 +2394,9 @@ fn target_name(t: Target) -> &'static str {
 }
 
 fn run_convert(path: &Path, target: Target, map: &FieldMap) -> Result<ExitCode, String> {
+    if let Some(r) = correlate::convert(path, target, map) {
+        return r;
+    }
     let rule = load_rule(path, map).map_err(|e| format!("{}: {}", path.display(), e))?;
     let mut notes = BTreeSet::new();
     let q = convert(&rule, target, &mut notes).map_err(|e| format!("{}: {}", path.display(), e))?;
@@ -2465,10 +2514,13 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
     if to <= from {
         return Err("--until must be after --since".into());
     }
+    let mut corr = correlate::Set::load(&files, &o.map);
     let mut rules: Vec<(PathBuf, Result<Rule, String>)> = files
         .iter()
+        .filter(|f| !corr.has_correlation(f))
         .map(|f| (f.clone(), load_rule(f, &o.map)))
         .collect();
+    rules.extend(correlate::inline_rules(&files, &o.map));
     if cfg.kind == "splunk" {
         eprintln!(
             "indra detect: backtest does not run on Splunk: indra sends only quoted terms to Splunk, by design (no pipes, no commands). Run these SPL searches in Splunk yourself (untested conversions: check them first):"
@@ -2485,6 +2537,9 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
                 Err(e) => println!("# {}: {}\n", f.display(), e),
             }
         }
+        if !corr.is_empty() {
+            eprintln!("indra detect: correlation rules are not backtested on Splunk; build the threshold in Splunk.");
+        }
         return Ok(ExitCode::FAILURE);
     }
     let mut failed = false;
@@ -2500,6 +2555,7 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
                     }
                 }
             }
+            corr.observe(v, e.ts);
         });
         for ((f, r), t) in rules.drain(..).zip(tallies) {
             match r {
@@ -2555,6 +2611,12 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
             failed = true;
         }
     }
+    let corr_rows = if cfg.kind == "files" {
+        corr.rows()
+    } else {
+        correlate::not_backtested_rows(&corr, &cfg.kind)
+    };
+    failed |= corr_rows.iter().any(|r| r.get("error").is_some());
     if o.json {
         let rows: Vec<Value> = out
             .iter()
@@ -2572,7 +2634,7 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
             "{}",
             serde_json::to_string_pretty(
                 &json!({ "source": cfg.name, "kind": cfg.kind, "from": from, "to": to,
-                "skipped_lines": skipped_lines, "rules": rows })
+                "skipped_lines": skipped_lines, "rules": rows, "correlations": corr_rows })
             )
             .unwrap_or_default()
         );
@@ -2631,6 +2693,7 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
                 }
             }
         }
+        correlate::print_rows(&corr_rows);
         if skipped_lines > 0 {
             println!("\n{} line(s) skipped: not JSON objects", skipped_lines);
         }
@@ -2904,6 +2967,9 @@ fn run_coverage(
                 eprintln!("{}: skipped: {}", f.display(), e);
             }
         }
+    }
+    for (p, d) in correlate::extra_docs(&files) {
+        rules.push(rule_tags(&p, &d));
     }
     let (mut report, layer) = coverage(&rules, &wants);
     if let Some(s) = &seen {
@@ -4367,7 +4433,8 @@ mod tests {
             "title: a\ncorrelation:\n  type: event_count\n",
             &FieldMap::new(),
         );
-        assert!(c.found.unsupported[0].contains("correlation"));
+        // Correlation rules are read by deck::correlate, not reported here.
+        assert!(c.rule.is_none() && c.skipped && c.found.unsupported.is_empty());
     }
 
     const GOOD: &str = "title: Suspicious whoami
@@ -4568,9 +4635,9 @@ level: medium
             false,
             "over 100"
         ));
-        // A correlation rule is a warning, not a pile of errors.
+        // A correlation rule is checked by deck::correlate (lint_set), not by lint_text.
         let p = lint_str("title: c\nid: 0b3a4d1e-2c5f-4a6b-9c8d-7e6f5a4b3c2d\ncorrelation:\n  type: event_count\n");
-        assert!(has(&p, false, "correlation rules are not supported"));
+        assert!(!has(&p, false, "not supported"));
         assert!(!p.iter().any(|x| x.error), "{:?}", p);
     }
 
