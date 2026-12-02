@@ -3,6 +3,43 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## v0.21.0
+
+- **Autopilot.** `sh-autopilot` takes any security request, picks a flow (everything, review, pr,
+  threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple) and runs the
+  other skills in order. The rows of every flow are data in a shell prelude, `next_row` prints one row at a
+  time, a command checks each step, a ledger and state under `autopilot/<run-id>/` let it `resume`,
+  `dry-run` prints the plan, and six fixed gates (G0 to G5) are the only questions. It has caps, never
+  pushes, never deploys a rule and takes no response action.
+- **Thresholds and correlation rules.** `indra detect` reads Sigma correlation rules: `event_count`,
+  `value_count`, `temporal` and `temporal_ordered`, with `group-by`, `timespan` and `condition`. They
+  are linted, tested with sequence fixtures, and evaluated in `test --events` and in `backtest` on a
+  `files` source. Not evaluated on search sources or Splunk; `convert` prints the base rules' queries.
+  The old `| count()` syntax, `timeframe`, `aliases` and nested correlations stay unsupported. With
+  `--format github` or `junit`, `test --events` does not list correlation results yet.
+- **Detection workflow.** `indra detect new` scaffolds a rule and its two fixture files. `--map ecs` and
+  `--map wazuh` are built-in field maps (`indra detect maps`). `lint` and `test` take `--format
+  text|json|github|junit` for CI. `coverage --detections FILE` reads an engagement's detection check and
+  reports the techniques the SIEM named that have no rule. Lint warns about a rule that matches only an
+  indicator (IPs, hashes, a user agent).
+- **Timeline, compare and silent.** `indra siem timeline` lists events oldest first (`--host`, `--around`
+  with `--window`, text, Markdown or JSON, gaps over an hour marked). `compare` shows rules and hosts new
+  since a baseline, rules at 3 times the baseline's rate, and rules gone quiet. `silent` lists hosts that
+  stopped sending. Each window reads at most 2000 events and says when that limit was hit.
+- **STIX export.** `indra ioc extract --format stix` prints a STIX 2.1 bundle: an indicator with a
+  pattern for each indicator, a vulnerability for each CVE id. It has not been checked with a STIX
+  validator.
+- **MCP tools.** `indra siem mcp` gains `siem_timeline`, `siem_compare` and `siem_silent`. Their results
+  are framed as untrusted data, like the other `siem_*` tools.
+- **Four new vulnerability classes.** `prompt-injection`, `business-logic`, `ci-cd` and `misconfig`, each
+  with a knowledge base, now wired into the schema, the tiers and the class lists: 19 in total.
+- **New skills.** `sh-fix` turns verified findings into root-cause fixes with regression tests, on a
+  branch, never on the default branch and never pushed. `sh-threat-hunt` runs hypothesis-driven hunts from
+  a starter library and keeps a hunt log. `sh-purple-team` validates detections and runs test actions only
+  inside an authorized engagement.
+- **Contract blocks.** Every skill ends with a Contract block: call with, needs, writes, done when,
+  never, then. Autopilot's done-when checks are written from it.
+
 ## v0.20.0
 
 - **Detection as code.** `indra detect` works on Sigma rules kept as files: `lint` checks them, `test`

@@ -3,7 +3,7 @@
 # indra
 
 Multi-agent application-security review for AI coding agents. It maps a codebase,
-hunts vulnerabilities against 15 per-class knowledge bases, chains findings into
+hunts vulnerabilities against 19 per-class knowledge bases, chains findings into
 escalations, verifies real impact, and writes a report.
 
 ## Install
@@ -112,9 +112,18 @@ the map, and `since:<ref>` reviews only what changed, so repeat reviews cost far
 - `sh-log-triage`: triages alerts and hunts in logs. Opens with a summary, extracts and sweeps indicators, and feeds tuning notes back to the rules. Read-only.
 - `sh-incident-response`: scopes an incident, builds a timeline, plans containment, eradication and recovery, drafts status updates and the post-incident review, and writes playbooks. It plans and takes no action.
 - `sh-detection-coverage`: compares your rules with the ATT&CK techniques that matter, checks the logs exist, and writes a detection backlog and a Navigator layer.
+- `sh-threat-hunt`: hypothesis-driven hunts in your logs, from a starter library of hunts, ending in a verdict and a line in a hunt log. Read-only.
+- `sh-purple-team`: validates your detections. Plans a benign, reversible test case per ATT&CK technique, and runs test actions only inside an authorized engagement. Without one it only plans.
 - `sh-hardening`: an ordered, verifiable fix plan from findings, a threat model and detection gaps, with the detection and response gaps included.
 
-With the indra console, Settings > MCP & tools gives agents any third-party MCP server and read-only Wazuh, Elastic, OpenSearch, Splunk or log-file data sources; `indra siem search` and `indra siem summary` read the data sources from a terminal, `indra ioc` extracts and sweeps indicators, and `indra detect` lints, tests, converts and backtests Sigma rules.
+## Fix and autopilot
+
+- `sh-fix`: turns verified findings into root-cause fixes with a regression test for each, on a branch. It never commits to the default branch and never pushes.
+- `sh-autopilot`: takes any security request, picks a flow (everything, review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple) and runs the other skills in order, with a check after each step, a ledger, `resume` and `dry-run`. See the [autopilot guide](../../docs/guides/autopilot.md).
+
+Every skill ends with a Contract block (call with, needs, writes, done when, never, then). The autopilot does not read these blocks while it runs: the done-when checks in its flow data were written from them.
+
+With the indra console, Settings > MCP & tools gives agents any third-party MCP server and read-only Wazuh, Elastic, OpenSearch, Splunk or log-file data sources; `indra siem search`, `summary`, `timeline`, `compare` and `silent` read the data sources from a terminal, `indra ioc` extracts (also as STIX) and sweeps indicators, and `indra detect` scaffolds, lints, tests, converts and backtests Sigma rules, including threshold and sequence correlation rules.
 
 ## Knowledge bases
 
@@ -123,7 +132,7 @@ payloads, false-positive filters, and remediation:
 
 `access-control` `auth` `crypto` `csrf` `deserialization` `file-upload`
 `injection` `open-redirect` `path-traversal` `race-conditions` `secrets` `sqli`
-`ssrf` `xss` `xxe`
+`ssrf` `xss` `xxe` `prompt-injection` `business-logic` `ci-cd` `misconfig`
 
 Invoke one directly when you already know the class, for example
 `sh-kb-sqli` or `sh-kb-ssrf`.

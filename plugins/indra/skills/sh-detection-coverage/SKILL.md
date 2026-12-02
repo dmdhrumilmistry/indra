@@ -87,3 +87,12 @@ to turn on. Effort is S, M or L. Close with what would change the order.
 
 Then tell the user the numbers and the top three backlog items, and suggest `sh-detection-rules` for
 the first of them and `sh-hardening` for risks that will not get a detection soon.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `[<rules folder, default detections>] [from:threat-model|findings|engagement|techniques:T1059,T1110] [source:<siem name>]`
+- **Needs:** `command -v indra`; rule files (`find detections -name '*.yml' | head -1`; with none, `indra detect coverage` exits 1 and every wanted technique counts as missing); with `source:` the source answers (`indra siem test <name>`).
+- **Writes:** `detections/coverage/<date>-coverage.md` and `detections/coverage/<date>-layer.json` (ATT&CK Navigator layer).
+- **Done when:** `test -n "$(find detections/coverage -name '*-coverage.md' -newer <file touched before the call>)"` exits 0; the gaps are `indra detect coverage detections --want <ids> --json | jq -r '.wanted[]|select(.status!="covered")|.technique'`.
+- **Never:** writes no rules and changes nothing in a SIEM.
+- **Then:** `sh-detection-rules` for the top backlog items (one technique per call); `sh-hardening` for risks that will not get a detection soon.

@@ -55,12 +55,12 @@ Walk every data flow that crosses a boundary and ask each STRIDE question of it:
 
 | Letter | Threat | Breaks | Ask | Classes to hunt |
 |---|---|---|---|---|
-| S | Spoofing | authenticity | Can someone pretend to be another user, service or webhook sender? | auth, crypto, secrets |
-| T | Tampering | integrity | Can input change a query, a command, a file, a price, another user's data? | sqli, injection, xss, path-traversal, deserialization, xxe, file-upload, csrf, race-conditions |
+| S | Spoofing | authenticity | Can someone pretend to be another user, service or webhook sender? | auth, crypto, secrets, ci-cd |
+| T | Tampering | integrity | Can input change a query, a command, a file, a price, another user's data? | sqli, injection, xss, path-traversal, deserialization, xxe, file-upload, csrf, race-conditions, business-logic, prompt-injection |
 | R | Repudiation | accountability | Can someone act without a trace (no audit log for admin or money actions)? | (design: logging) |
-| I | Information disclosure | confidentiality | Can data leak across the boundary (IDOR, verbose errors, SSRF to metadata, secrets in code)? | access-control, ssrf, path-traversal, secrets, xxe |
+| I | Information disclosure | confidentiality | Can data leak across the boundary (IDOR, verbose errors, SSRF to metadata, secrets in code)? | access-control, ssrf, path-traversal, secrets, xxe, misconfig, prompt-injection |
 | D | Denial of service | availability | Can one request exhaust CPU, memory, disk or money (regex, unbounded loops, LLM spend)? | (design: limits) |
-| E | Elevation of privilege | authorization | Can a user reach admin actions, another tenant, or code execution? | access-control, injection, deserialization, file-upload |
+| E | Elevation of privilege | authorization | Can a user reach admin actions, another tenant, or code execution? | access-control, injection, deserialization, file-upload, ci-cd, misconfig, prompt-injection |
 
 For LLM features, also ask: prompt injection through any text the model reads (documents, web pages,
 tool output), excessive agency (what the model's tools can do), and output handling (is the model's

@@ -67,3 +67,12 @@ Write `<run_dir>/attack-surface.md`:
 4. A Mermaid `flowchart LR` from Internet and Signed-in user to the reachable vulnerabilities.
 
 Then tell the user the numbers, and to open the run in the console for the graph.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `<target> [run:<run-id>]`
+- **Needs:** a review run with a map: `test -s <target>/.security-harness/<run-id>/codebase-map.json` (without it run `sh-security-review` with `stage:recon` first); findings in `verified.jsonl` or `findings.jsonl` of that run.
+- **Writes:** rewrites `<run dir>/codebase-map.json` and `<run dir>/verified.jsonl` (or `findings.jsonl`) with `reachability`, `entry_point`, `evidence` and `notes` fields added, and writes `<run dir>/attack-surface.md`.
+- **Done when:** `test -s <run dir>/attack-surface.md` exits 0, and `jq -e . <run dir>/codebase-map.json` exits 0 (still valid JSON).
+- **Never:** changes nothing in the run files except the new fields, keeps them valid JSON and JSONL, invents no advisory details.
+- **Then:** `sh-fix` (only reachable findings first), `sh-hardening` (`<target> from:all`).

@@ -15,7 +15,7 @@
 //!
 //! The matcher follows the Sigma specification for what it supports and
 //! says so by name for what it does not (aggregations, `timeframe`,
-//! correlation rules, multi-document files, and modifiers such as
+//! correlation aliases and nested correlations, multi-document files, and modifiers such as
 //! `fieldref`, `expand`, `utf16` and `wide`). Rule files and events are data:
 //! nothing in them is run.
 
@@ -27,11 +27,13 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::deck::correlate;
+
 // ---- the command line ---------------------------------------------------------------
 
 #[derive(Args)]
 #[command(
-    after_help = "Fixtures sit next to each rule: for rule.yml, rule.match.jsonl holds events (one JSON object per line) that must fire it and rule.nomatch.jsonl near misses that must not. Blank lines and lines starting with # are skipped.\n\nA field map (--map FILE, TOML) renames Sigma fields to your data's:\n\n  [fields]\n  CommandLine = \"process.command_line\"\n  Image = \"process.executable\"\n\nUnsupported by design: aggregations in a condition (| count() ...), timeframe, correlation rules, multi-document rule files, and the modifiers fieldref, expand, utf16*, wide."
+    after_help = "Fixtures sit next to each rule: for rule.yml, rule.match.jsonl holds events (one JSON object per line) that must fire it and rule.nomatch.jsonl near misses that must not. Blank lines and lines starting with # are skipped.\n\nA field map (--map FILE, TOML) renames Sigma fields to your data's:\n\n  [fields]\n  CommandLine = \"process.command_line\"\n  Image = \"process.executable\"\n\nThresholds are correlation rules (event_count, value_count, temporal, temporal_ordered; see src/deck/correlate.rs): a rule file with a correlation: map, base rules found among the paths given, fixtures X.match.jsonl and X.nomatch.jsonl as one event sequence each.\n\nUnsupported by design: aggregations in a condition (| count() ...) and timeframe (use a correlation rule), correlation aliases, nested correlations, multi-document files without a correlation rule, and the modifiers fieldref, expand, utf16*, wide."
 )]
 pub struct DetectArgs {
     #[command(subcommand)]
@@ -48,7 +50,10 @@ pub enum DetectCmd {
         /// Exit 1 on warnings too
         #[arg(long)]
         strict: bool,
-        /// Print the result as JSON
+        /// Output: text, json, github (workflow commands) or junit (XML)
+        #[arg(long, value_parser = ["text", "json", "github", "junit"], conflicts_with = "json")]
+        format: Option<String>,
+        /// Same as --format json
         #[arg(long)]
         json: bool,
     },
@@ -60,13 +65,16 @@ pub enum DetectCmd {
         /// Events to run every rule over: JSON lines or one JSON array (- for stdin)
         #[arg(long, value_name = "FILE")]
         events: Option<String>,
-        /// Field map (TOML [fields] table: SigmaField = "event.field")
-        #[arg(long, value_name = "FILE")]
+        /// Field map: a TOML file (SigmaField = "event.field") or a built-in name (ecs, wazuh: see `indra detect maps`)
+        #[arg(long, value_name = "FILE|NAME")]
         map: Option<PathBuf>,
         /// A rule without fixtures fails
         #[arg(long)]
         strict: bool,
-        /// Print the result as JSON
+        /// Output: text, json, github (workflow commands) or junit (XML)
+        #[arg(long, value_parser = ["text", "json", "github", "junit"], conflicts_with = "json")]
+        format: Option<String>,
+        /// Same as --format json
         #[arg(long)]
         json: bool,
     },
@@ -77,8 +85,8 @@ pub enum DetectCmd {
         /// lucene (Elastic, OpenSearch, Wazuh indexer query_string) or splunk (SPL)
         #[arg(long, value_parser = ["lucene", "splunk"])]
         to: String,
-        /// Field map (TOML [fields] table: SigmaField = "event.field")
-        #[arg(long, value_name = "FILE")]
+        /// Field map: a TOML file (SigmaField = "event.field") or a built-in name (ecs, wazuh: see `indra detect maps`)
+        #[arg(long, value_name = "FILE|NAME")]
         map: Option<PathBuf>,
     },
     /// Count what rules would have matched on a configured data source (read-only)
@@ -95,8 +103,8 @@ pub enum DetectCmd {
         /// End (default now)
         #[arg(long)]
         until: Option<String>,
-        /// Field map (TOML [fields] table: SigmaField = "event.field")
-        #[arg(long, value_name = "FILE")]
+        /// Field map: a TOML file (SigmaField = "event.field") or a built-in name (ecs, wazuh: see `indra detect maps`)
+        #[arg(long, value_name = "FILE|NAME")]
         map: Option<PathBuf>,
         /// At most this many events per rule from a search source (at most 2000)
         #[arg(long, default_value_t = 500)]
@@ -119,9 +127,34 @@ pub enum DetectCmd {
         /// Write an ATT&CK Navigator layer (JSON) to this file
         #[arg(long, value_name = "FILE")]
         navigator: Option<PathBuf>,
+        /// An engagement's detection check (engagements/<id>/detections.json): the techniques its alerts named count as seen by the SIEM; reports those with no rule here (repeatable)
+        #[arg(long, value_name = "FILE")]
+        detections: Vec<PathBuf>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Start a new rule: writes <DIR>/<slug>.yml and .match.jsonl and .nomatch.jsonl fixtures
+    New {
+        /// Folder to write into (created if missing)
+        dir: PathBuf,
+        /// The rule's title (the file name is made from it)
+        #[arg(long)]
+        title: String,
+        /// Log source as key=value pairs (category, product, service)
+        #[arg(long, default_value = "category=process_creation,product=windows")]
+        logsource: String,
+        /// ATT&CK technique for the tags (repeatable or comma-separated, e.g. T1059.001)
+        #[arg(long, value_delimiter = ',')]
+        technique: Vec<String>,
+        /// informational, low, medium, high or critical
+        #[arg(long, default_value = "medium")]
+        level: String,
+    },
+    /// List the built-in field maps, or print one as TOML to copy and extend
+    Maps {
+        /// ecs or wazuh (omit to list them)
+        name: Option<String>,
     },
 }
 
@@ -130,19 +163,22 @@ pub fn run(a: DetectArgs) -> Result<ExitCode, String> {
         DetectCmd::Lint {
             paths,
             strict,
+            format,
             json,
-        } => run_lint(&paths, strict, json),
+        } => run_lint(&paths, strict, pick_format(format.as_deref(), json)),
         DetectCmd::Test {
             paths,
             events,
             map,
             strict,
+            format,
             json,
         } => {
             let map = load_map(map.as_deref())?;
+            let fmt = pick_format(format.as_deref(), json);
             match events {
-                Some(f) => run_events(&paths, &f, &map, json),
-                None => run_fixtures(&paths, &map, strict, json),
+                Some(f) => run_events(&paths, &f, &map, fmt),
+                None => run_fixtures(&paths, &map, strict, fmt),
             }
         }
         DetectCmd::Convert { rule, to, map } => {
@@ -180,8 +216,17 @@ pub fn run(a: DetectArgs) -> Result<ExitCode, String> {
             paths,
             want,
             navigator,
+            detections,
             json,
-        } => run_coverage(&paths, &want, navigator.as_deref(), json),
+        } => run_coverage(&paths, &want, navigator.as_deref(), &detections, json),
+        DetectCmd::New {
+            dir,
+            title,
+            logsource,
+            technique,
+            level,
+        } => run_new(&dir, &title, &logsource, &technique, &level),
+        DetectCmd::Maps { name } => run_maps(name.as_deref()),
     }
 }
 
@@ -194,6 +239,23 @@ fn load_map(p: Option<&Path>) -> Result<FieldMap, String> {
     let Some(p) = p else {
         return Ok(FieldMap::new());
     };
+    // A path that exists wins over a built-in name.
+    if !p.exists() {
+        if let Some(m) = p.to_str().and_then(builtin_map) {
+            return Ok(m);
+        }
+        if p.components().count() == 1 && p.extension().is_none() {
+            return Err(format!(
+                "{}: no such field map file, and no built-in map of that name (built-in: {})",
+                p.display(),
+                BUILTIN_MAPS
+                    .iter()
+                    .map(|m| m.0)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
     let text =
         std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {}", p.display(), e))?;
     parse_map(&text).map_err(|e| format!("{}: {}", p.display(), e))
@@ -261,7 +323,7 @@ fn rule_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 }
 
 /// A file's YAML documents (empty ones dropped).
-fn parse_yaml(text: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn parse_yaml(text: &str) -> Result<Vec<Value>, String> {
     use serde::Deserialize;
     let mut out = Vec::new();
     for doc in serde_yaml_ng::Deserializer::from_str(text) {
@@ -1187,6 +1249,11 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
             .push("not a Sigma rule (the file is not a YAML mapping)".into());
         return out(None, None, found, vec![], true);
     }
+    let has_corr = docs.iter().any(|d| d.get("correlation").is_some());
+    if has_corr && !docs.iter().any(|d| d.get("action").is_some()) {
+        // Correlation rules are checked and run by deck::correlate.
+        return out(None, Some(doc), found, vec![], true);
+    }
     if docs.len() > 1 || doc.get("action").is_some() {
         let action = docs
             .iter()
@@ -1197,12 +1264,6 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
             "multi-document rule files{} are not supported by indra detect",
             action
         ));
-        return out(None, Some(doc), found, vec![], true);
-    }
-    if doc.get("correlation").is_some() {
-        found
-            .unsupported
-            .push("correlation rules are not supported by indra detect".into());
         return out(None, Some(doc), found, vec![], true);
     }
     let Some(det) = doc.get("detection").and_then(Value::as_object) else {
@@ -1216,7 +1277,7 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
             "condition" => {}
             "timeframe" => found
                 .unsupported
-                .push("timeframe is not supported by indra detect".into()),
+                .push("timeframe is not supported by indra detect (use a correlation rule: type event_count with a timespan)".into()),
             _ => {
                 names.push(k.clone());
                 searches.insert(k.clone(), compile_search(k, v, map, &mut found));
@@ -1279,6 +1340,21 @@ fn compile(text: &str, map: &FieldMap) -> Compiled {
     out(rule, Some(doc), found, unused, false)
 }
 
+/// A rule from the text of one document (for correlation: base rules in a
+/// multi-document file).
+pub(crate) fn load_rule_text(text: &str, map: &FieldMap) -> Result<Rule, String> {
+    let c = compile(text, map);
+    if let Some(r) = c.rule {
+        return Ok(r);
+    }
+    let mut why: Vec<String> = c.found.errors;
+    why.extend(c.found.unsupported);
+    if why.is_empty() {
+        why.push("the rule has no usable condition".into());
+    }
+    Err(why.join("; "))
+}
+
 /// A rule ready to run, or why it cannot run.
 fn load_rule(path: &Path, map: &FieldMap) -> Result<Rule, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read: {}", e))?;
@@ -1298,7 +1374,7 @@ fn load_rule(path: &Path, map: &FieldMap) -> Result<Rule, String> {
 
 /// The values at a field: the exact key first (a flat key with dots), then
 /// a dotted path through nested objects (and through arrays on the way).
-fn lookup<'a>(v: &'a Value, path: &str, out: &mut Vec<&'a Value>) {
+pub(crate) fn lookup<'a>(v: &'a Value, path: &str, out: &mut Vec<&'a Value>) {
     match v {
         Value::Array(a) => {
             for x in a {
@@ -1465,7 +1541,7 @@ fn technique_re() -> Regex {
     Regex::new(r"^attack\.t\d{4}(\.\d{3})?$").unwrap()
 }
 
-fn fixture_paths(rule: &Path) -> (PathBuf, PathBuf) {
+pub(crate) fn fixture_paths(rule: &Path) -> (PathBuf, PathBuf) {
     let stem = rule.with_extension("").into_os_string();
     let mut m = stem.clone();
     m.push(".match.jsonl");
@@ -1496,6 +1572,17 @@ fn lint_text(path: &Path, text: &str, ids: &mut HashMap<String, PathBuf>) -> Vec
             message: m,
         })
     };
+    if let Some(v) = correlate::lint_multi(path, text, |t| {
+        lint_text(path, t, ids)
+            .into_iter()
+            .map(|p| (p.error, p.message))
+            .collect()
+    }) {
+        return v
+            .into_iter()
+            .map(|(error, message)| Problem { error, message })
+            .collect();
+    }
     let c = compile(text, &FieldMap::new());
     let Some(doc) = c.doc.as_ref() else {
         for e in c.found.errors {
@@ -1567,6 +1654,14 @@ fn lint_text(path: &Path, text: &str, ids: &mut HashMap<String, PathBuf>) -> Vec
     }
     if s("description").map(str::is_empty).unwrap_or(true) {
         warn(&mut out, "no description".into());
+    } else if s("description")
+        .map(|d| d.to_ascii_lowercase().starts_with("todo"))
+        .unwrap_or(false)
+    {
+        warn(
+            &mut out,
+            "description still holds the TODO placeholder".into(),
+        );
     }
     let tags: Vec<&Value> = doc
         .get("tags")
@@ -1599,9 +1694,18 @@ fn lint_text(path: &Path, text: &str, ids: &mut HashMap<String, PathBuf>) -> Vec
     };
     let real = fps.iter().any(|f| {
         let f = f.trim().to_ascii_lowercase();
-        !f.is_empty() && f != "unknown" && f != "none"
+        !f.is_empty() && f != "unknown" && f != "none" && !f.starts_with("todo")
     });
-    if !real {
+    if !real
+        && fps
+            .iter()
+            .any(|f| f.trim().to_ascii_lowercase().starts_with("todo"))
+    {
+        warn(
+            &mut out,
+            "falsepositives still holds the TODO placeholder: name what else fires it".into(),
+        );
+    } else if !real {
         warn(
             &mut out,
             "falsepositives is missing, empty or only unknown/none: name what else fires it".into(),
@@ -1625,6 +1729,11 @@ fn lint_text(path: &Path, text: &str, ids: &mut HashMap<String, PathBuf>) -> Vec
     for h in c.found.hints {
         warn(&mut out, h);
     }
+    if !c.skipped {
+        if let Some(w) = indicator_only(doc) {
+            warn(&mut out, w);
+        }
+    }
     let (m, n) = fixture_paths(path);
     if !m.is_file() && !n.is_file() {
         warn(
@@ -1641,7 +1750,8 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn run_lint(paths: &[PathBuf], strict: bool, as_json: bool) -> Result<ExitCode, String> {
+fn run_lint(paths: &[PathBuf], strict: bool, fmt: Fmt) -> Result<ExitCode, String> {
+    let as_json = fmt == Fmt::Json;
     let files = rule_files(paths)?;
     let mut ids = HashMap::new();
     let mut all = Vec::new();
@@ -1657,8 +1767,19 @@ fn run_lint(paths: &[PathBuf], strict: bool, as_json: bool) -> Result<ExitCode, 
             all.push((f.clone(), p));
         }
     }
+    for (f, error, message) in correlate::Set::load(&files, &FieldMap::new()).lint() {
+        all.push((f, Problem { error, message }));
+    }
     let errors = all.iter().filter(|(_, p)| p.error).count();
     let warnings = all.len() - errors;
+    if matches!(fmt, Fmt::Github | Fmt::Junit) {
+        print_lint_ci(fmt, &files, &all, strict);
+        return Ok(if errors > 0 || (strict && warnings > 0) {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
+    }
     if as_json {
         let problems: Vec<Value> = all
             .iter()
@@ -1696,7 +1817,7 @@ fn run_lint(paths: &[PathBuf], strict: bool, as_json: bool) -> Result<ExitCode, 
 
 /// JSON lines: (line number, the object or why not). Blank lines and
 /// `#` comments are skipped.
-fn jsonl(text: &str) -> Vec<(usize, Result<Value, String>)> {
+pub(crate) fn jsonl(text: &str) -> Vec<(usize, Result<Value, String>)> {
     text.lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
@@ -1768,12 +1889,22 @@ fn run_fixtures(
     paths: &[PathBuf],
     map: &FieldMap,
     strict: bool,
-    as_json: bool,
+    fmt: Fmt,
 ) -> Result<ExitCode, String> {
+    let as_json = fmt == Fmt::Json;
     let files = rule_files(paths)?;
     let mut rows = Vec::new();
     let mut failed = false;
+    let corr = correlate::Set::load(&files, map);
     for f in &files {
+        if corr.has_correlation(f) {
+            for row in corr.fixture_rows(f) {
+                let st = row["status"].as_str().unwrap_or("");
+                failed |= st == "fail" || st == "error" || (st == "no fixtures" && strict);
+                rows.push(row);
+            }
+            continue;
+        }
         let row = match load_rule(f, map) {
             Err(e) => {
                 failed = true;
@@ -1792,6 +1923,14 @@ fn run_fixtures(
             }
         };
         rows.push(row);
+    }
+    if matches!(fmt, Fmt::Github | Fmt::Junit) {
+        print_fixtures_ci(fmt, &rows, strict);
+        return Ok(if failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
     if as_json {
         println!(
@@ -1865,12 +2004,8 @@ fn read_events(text: &str) -> Result<(Vec<Value>, usize), String> {
     Ok((out, skipped))
 }
 
-fn run_events(
-    paths: &[PathBuf],
-    file: &str,
-    map: &FieldMap,
-    as_json: bool,
-) -> Result<ExitCode, String> {
+fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result<ExitCode, String> {
+    let as_json = fmt == Fmt::Json;
     let files = rule_files(paths)?;
     let text = if file == "-" {
         use std::io::Read;
@@ -1885,7 +2020,13 @@ fn run_events(
     let (events, skipped) = read_events(&text)?;
     let mut rows = Vec::new();
     let mut failed = false;
+    let corr = correlate::Set::load(&files, map);
+    let corr_rows = corr.events_rows(&events);
+    failed |= corr_rows.iter().any(|r| r.get("error").is_some());
     for f in &files {
+        if corr.has_correlation(f) {
+            continue;
+        }
         match load_rule(f, map) {
             Err(e) => {
                 failed = true;
@@ -1913,11 +2054,19 @@ fn run_events(
             }
         }
     }
+    if matches!(fmt, Fmt::Github | Fmt::Junit) {
+        print_events_ci(fmt, &rows, events.len());
+        return Ok(if failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
+    }
     if as_json {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({ "events": events.len(), "skipped_lines": skipped, "rules": rows })
+                &json!({ "events": events.len(), "skipped_lines": skipped, "rules": rows, "correlations": corr_rows })
             )
             .unwrap_or_default()
         );
@@ -1938,6 +2087,7 @@ fn run_events(
                 println!("         first: {}", first);
             }
         }
+        correlate::print_rows(&corr_rows);
         println!(
             "{} event(s){}, {} rule(s)",
             events.len(),
@@ -2244,6 +2394,9 @@ fn target_name(t: Target) -> &'static str {
 }
 
 fn run_convert(path: &Path, target: Target, map: &FieldMap) -> Result<ExitCode, String> {
+    if let Some(r) = correlate::convert(path, target, map) {
+        return r;
+    }
     let rule = load_rule(path, map).map_err(|e| format!("{}: {}", path.display(), e))?;
     let mut notes = BTreeSet::new();
     let q = convert(&rule, target, &mut notes).map_err(|e| format!("{}: {}", path.display(), e))?;
@@ -2361,10 +2514,13 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
     if to <= from {
         return Err("--until must be after --since".into());
     }
+    let mut corr = correlate::Set::load(&files, &o.map);
     let mut rules: Vec<(PathBuf, Result<Rule, String>)> = files
         .iter()
+        .filter(|f| !corr.has_correlation(f))
         .map(|f| (f.clone(), load_rule(f, &o.map)))
         .collect();
+    rules.extend(correlate::inline_rules(&files, &o.map));
     if cfg.kind == "splunk" {
         eprintln!(
             "indra detect: backtest does not run on Splunk: indra sends only quoted terms to Splunk, by design (no pipes, no commands). Run these SPL searches in Splunk yourself (untested conversions: check them first):"
@@ -2381,6 +2537,9 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
                 Err(e) => println!("# {}: {}\n", f.display(), e),
             }
         }
+        if !corr.is_empty() {
+            eprintln!("indra detect: correlation rules are not backtested on Splunk; build the threshold in Splunk.");
+        }
         return Ok(ExitCode::FAILURE);
     }
     let mut failed = false;
@@ -2396,6 +2555,7 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
                     }
                 }
             }
+            corr.observe(v, e.ts);
         });
         for ((f, r), t) in rules.drain(..).zip(tallies) {
             match r {
@@ -2451,6 +2611,12 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
             failed = true;
         }
     }
+    let corr_rows = if cfg.kind == "files" {
+        corr.rows()
+    } else {
+        correlate::not_backtested_rows(&corr, &cfg.kind)
+    };
+    failed |= corr_rows.iter().any(|r| r.get("error").is_some());
     if o.json {
         let rows: Vec<Value> = out
             .iter()
@@ -2468,7 +2634,7 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
             "{}",
             serde_json::to_string_pretty(
                 &json!({ "source": cfg.name, "kind": cfg.kind, "from": from, "to": to,
-                "skipped_lines": skipped_lines, "rules": rows })
+                "skipped_lines": skipped_lines, "rules": rows, "correlations": corr_rows })
             )
             .unwrap_or_default()
         );
@@ -2527,6 +2693,7 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
                 }
             }
         }
+        correlate::print_rows(&corr_rows);
         if skipped_lines > 0 {
             println!("\n{} line(s) skipped: not JSON objects", skipped_lines);
         }
@@ -2770,8 +2937,10 @@ fn run_coverage(
     paths: &[PathBuf],
     want: &[String],
     navigator: Option<&Path>,
+    detections: &[PathBuf],
     as_json: bool,
 ) -> Result<ExitCode, String> {
+    let seen = read_detections(detections)?;
     let files = rule_files(paths)?;
     let wants: Vec<String> = want
         .iter()
@@ -2799,7 +2968,13 @@ fn run_coverage(
             }
         }
     }
-    let (report, layer) = coverage(&rules, &wants);
+    for (p, d) in correlate::extra_docs(&files) {
+        rules.push(rule_tags(&p, &d));
+    }
+    let (mut report, layer) = coverage(&rules, &wants);
+    if let Some(s) = &seen {
+        report["detections"] = detections_report(s, &rules);
+    }
     if let Some(p) = navigator {
         std::fs::write(
             p,
@@ -2880,12 +3055,994 @@ fn run_coverage(
         if let Some(p) = navigator {
             println!("\nWrote the ATT&CK Navigator layer to {}", p.display());
         }
+        if seen.is_some() {
+            print_detections(&report["detections"]);
+        }
     }
     Ok(if unreadable > 0 {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     })
+}
+
+// ---- output formats for CI ----------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fmt {
+    Text,
+    Json,
+    Github,
+    Junit,
+}
+
+fn pick_format(format: Option<&str>, json: bool) -> Fmt {
+    match format {
+        Some("json") => Fmt::Json,
+        Some("github") => Fmt::Github,
+        Some("junit") => Fmt::Junit,
+        Some(_) => Fmt::Text,
+        None if json => Fmt::Json,
+        None => Fmt::Text,
+    }
+}
+
+/// GitHub workflow command data: `%`, CR and LF escaped.
+fn gh_data(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+/// GitHub workflow command property: the data escapes plus `:` and `,`.
+fn gh_prop(s: &str) -> String {
+    gh_data(s).replace(':', "%3A").replace(',', "%2C")
+}
+
+fn gh_command(level: &str, file: &str, title: &str, message: &str) -> String {
+    format!(
+        "::{} file={},title={}::{}",
+        level,
+        gh_prop(file),
+        gh_prop(title),
+        gh_data(message)
+    )
+}
+
+fn xml_esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '"' => o.push_str("&quot;"),
+            '\'' => o.push_str("&apos;"),
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+enum Outcome {
+    Pass,
+    /// Message and detail.
+    Fail(String, String),
+    Error(String),
+    Skip(String),
+}
+
+struct Case {
+    name: String,
+    outcome: Outcome,
+    /// Shown as system-out.
+    out: String,
+}
+
+struct Suite {
+    name: String,
+    cases: Vec<Case>,
+}
+
+fn junit_xml(name: &str, suites: &[Suite]) -> String {
+    let count = |s: &[Suite], f: fn(&Outcome) -> bool| -> usize {
+        s.iter()
+            .map(|x| x.cases.iter().filter(|c| f(&c.outcome)).count())
+            .sum()
+    };
+    let is_fail: fn(&Outcome) -> bool = |o| matches!(o, Outcome::Fail(..));
+    let is_err: fn(&Outcome) -> bool = |o| matches!(o, Outcome::Error(_));
+    let is_skip: fn(&Outcome) -> bool = |o| matches!(o, Outcome::Skip(_));
+    let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    x.push_str(&format!(
+        "<testsuites name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\">\n",
+        xml_esc(name),
+        suites.iter().map(|s| s.cases.len()).sum::<usize>(),
+        count(suites, is_fail),
+        count(suites, is_err),
+        count(suites, is_skip)
+    ));
+    for s in suites {
+        let one = std::slice::from_ref(s);
+        x.push_str(&format!(
+            "  <testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\">\n",
+            xml_esc(&s.name),
+            s.cases.len(),
+            count(one, is_fail),
+            count(one, is_err),
+            count(one, is_skip)
+        ));
+        for c in &s.cases {
+            x.push_str(&format!(
+                "    <testcase classname=\"{}\" name=\"{}\"",
+                xml_esc(&s.name),
+                xml_esc(&c.name)
+            ));
+            let mut inner = String::new();
+            match &c.outcome {
+                Outcome::Pass => {}
+                Outcome::Fail(m, d) => inner.push_str(&format!(
+                    "      <failure message=\"{}\">{}</failure>\n",
+                    xml_esc(m),
+                    xml_esc(d)
+                )),
+                Outcome::Error(m) => inner.push_str(&format!(
+                    "      <error message=\"{}\">{}</error>\n",
+                    xml_esc(m),
+                    xml_esc(m)
+                )),
+                Outcome::Skip(m) => {
+                    inner.push_str(&format!("      <skipped message=\"{}\"/>\n", xml_esc(m)))
+                }
+            }
+            if !c.out.is_empty() {
+                inner.push_str(&format!(
+                    "      <system-out>{}</system-out>\n",
+                    xml_esc(&c.out)
+                ));
+            }
+            if inner.is_empty() {
+                x.push_str("/>\n");
+            } else {
+                x.push_str(">\n");
+                x.push_str(&inner);
+                x.push_str("    </testcase>\n");
+            }
+        }
+        x.push_str("  </testsuite>\n");
+    }
+    x.push_str("</testsuites>\n");
+    x
+}
+
+fn lint_suites(files: &[PathBuf], all: &[(PathBuf, Problem)], strict: bool) -> Vec<Suite> {
+    let text = |v: &[&Problem]| {
+        v.iter()
+            .map(|p| {
+                format!(
+                    "{}: {}",
+                    if p.error { "error" } else { "warning" },
+                    p.message
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    files
+        .iter()
+        .map(|f| {
+            let mine: Vec<&Problem> = all.iter().filter(|(g, _)| g == f).map(|(_, p)| p).collect();
+            let failing = mine.iter().find(|p| p.error || strict);
+            let (outcome, out) = match failing {
+                None => (Outcome::Pass, text(&mine)),
+                Some(first) => (
+                    Outcome::Fail(first.message.clone(), text(&mine)),
+                    String::new(),
+                ),
+            };
+            Suite {
+                name: f.display().to_string(),
+                cases: vec![Case {
+                    name: "lint".into(),
+                    outcome,
+                    out,
+                }],
+            }
+        })
+        .collect()
+}
+
+fn print_lint_ci(fmt: Fmt, files: &[PathBuf], all: &[(PathBuf, Problem)], strict: bool) {
+    if fmt == Fmt::Github {
+        for (f, p) in all {
+            println!(
+                "{}",
+                gh_command(
+                    if p.error { "error" } else { "warning" },
+                    &f.display().to_string(),
+                    "indra detect lint",
+                    &p.message
+                )
+            );
+        }
+        let errors = all.iter().filter(|(_, p)| p.error).count();
+        println!(
+            "{} rule file(s): {} error(s), {} warning(s)",
+            files.len(),
+            errors,
+            all.len() - errors
+        );
+        return;
+    }
+    print!(
+        "{}",
+        junit_xml("indra detect lint", &lint_suites(files, all, strict))
+    );
+}
+
+fn fixture_failures(r: &Value) -> Vec<String> {
+    r["failures"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn fixture_group(label: &str, lines: u64, mine: &[&String]) -> Case {
+    let name = format!("{} fixtures ({} line(s))", label, lines);
+    let (outcome, out) = if let Some(first) = mine.first() {
+        let d = mine
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        (Outcome::Fail((*first).clone(), d), String::new())
+    } else if lines == 0 {
+        (Outcome::Skip("no lines".into()), String::new())
+    } else {
+        (Outcome::Pass, String::new())
+    };
+    Case { name, outcome, out }
+}
+
+fn fixture_suites(rows: &[Value], strict: bool) -> Vec<Suite> {
+    rows.iter()
+        .map(|r| {
+            let path = r["path"].as_str().unwrap_or("").to_string();
+            let cases = match r["status"].as_str().unwrap_or("") {
+                "pass" | "fail" => {
+                    let fl = fixture_failures(r);
+                    let (m, n): (Vec<&String>, Vec<&String>) =
+                        fl.iter().partition(|s| s.starts_with("match "));
+                    vec![
+                        fixture_group("match", r["match_lines"].as_u64().unwrap_or(0), &m),
+                        fixture_group("nomatch", r["nomatch_lines"].as_u64().unwrap_or(0), &n),
+                    ]
+                }
+                "no fixtures" => vec![Case {
+                    name: "fixtures".into(),
+                    outcome: if strict {
+                        Outcome::Fail("no fixtures".into(), "no fixtures".into())
+                    } else {
+                        Outcome::Skip("no fixtures".into())
+                    },
+                    out: String::new(),
+                }],
+                _ => vec![Case {
+                    name: "load".into(),
+                    outcome: Outcome::Error(
+                        r["error"]
+                            .as_str()
+                            .unwrap_or("could not be evaluated")
+                            .to_string(),
+                    ),
+                    out: String::new(),
+                }],
+            };
+            Suite { name: path, cases }
+        })
+        .collect()
+}
+
+fn print_fixtures_ci(fmt: Fmt, rows: &[Value], strict: bool) {
+    if fmt == Fmt::Github {
+        for r in rows {
+            let path = r["path"].as_str().unwrap_or("");
+            match r["status"].as_str().unwrap_or("") {
+                "fail" => {
+                    for f in fixture_failures(r) {
+                        println!("{}", gh_command("error", path, "indra detect test", &f));
+                    }
+                }
+                "no fixtures" => println!(
+                    "{}",
+                    gh_command(
+                        if strict { "error" } else { "warning" },
+                        path,
+                        "indra detect test",
+                        "no fixtures"
+                    )
+                ),
+                "pass" => {}
+                _ => println!(
+                    "{}",
+                    gh_command(
+                        "error",
+                        path,
+                        "indra detect test",
+                        r["error"].as_str().unwrap_or("could not be evaluated")
+                    )
+                ),
+            }
+        }
+        let n = |s: &str| rows.iter().filter(|r| r["status"] == s).count();
+        println!(
+            "{} rule(s): {} passed, {} failed, {} without fixtures, {} could not be evaluated",
+            rows.len(),
+            n("pass"),
+            n("fail"),
+            n("no fixtures"),
+            rows.len() - n("pass") - n("fail") - n("no fixtures")
+        );
+        return;
+    }
+    print!(
+        "{}",
+        junit_xml("indra detect test", &fixture_suites(rows, strict))
+    );
+}
+
+fn print_events_ci(fmt: Fmt, rows: &[Value], events: usize) {
+    if fmt == Fmt::Github {
+        for r in rows {
+            let path = r["path"].as_str().unwrap_or("");
+            match r["error"].as_str() {
+                Some(e) => println!("{}", gh_command("error", path, "indra detect test", e)),
+                None => println!(
+                    "{}",
+                    gh_command(
+                        "notice",
+                        path,
+                        "indra detect test",
+                        &format!("{} hit(s) in {} event(s)", r["hits"], events)
+                    )
+                ),
+            }
+        }
+        println!("{} event(s), {} rule(s)", events, rows.len());
+        return;
+    }
+    let suites: Vec<Suite> = rows
+        .iter()
+        .map(|r| {
+            let (outcome, out) = match r["error"].as_str() {
+                Some(e) => (Outcome::Error(e.to_string()), String::new()),
+                None => (
+                    Outcome::Pass,
+                    format!("{} hit(s) in {} event(s)", r["hits"], events),
+                ),
+            };
+            Suite {
+                name: r["path"].as_str().unwrap_or("").to_string(),
+                cases: vec![Case {
+                    name: "events".into(),
+                    outcome,
+                    out,
+                }],
+            }
+        })
+        .collect();
+    print!("{}", junit_xml("indra detect test", &suites));
+}
+
+// ---- built-in field maps ------------------------------------------------------------
+
+/// Sigma -> Elastic Common Schema (Windows process, network, file, registry,
+/// DNS, authentication and proxy fields, a few Linux auditd ones). Only
+/// mappings that are certain: an unmapped field passes through unchanged.
+const ECS_FIELDS: &[(&str, &str)] = &[
+    ("Image", "process.executable"),
+    ("CommandLine", "process.command_line"),
+    ("OriginalFileName", "process.pe.original_file_name"),
+    ("Description", "process.pe.description"),
+    ("Product", "process.pe.product"),
+    ("Company", "process.pe.company"),
+    ("FileVersion", "process.pe.file_version"),
+    ("ProcessId", "process.pid"),
+    ("CurrentDirectory", "process.working_directory"),
+    ("ParentImage", "process.parent.executable"),
+    ("ParentCommandLine", "process.parent.command_line"),
+    ("ParentProcessId", "process.parent.pid"),
+    ("User", "user.name"),
+    ("ImageLoaded", "dll.path"),
+    ("SourceIp", "source.ip"),
+    ("SourcePort", "source.port"),
+    ("DestinationIp", "destination.ip"),
+    ("DestinationPort", "destination.port"),
+    ("DestinationHostname", "destination.domain"),
+    ("Protocol", "network.transport"),
+    ("TargetFilename", "file.path"),
+    ("TargetObject", "registry.path"),
+    ("Details", "registry.data.strings"),
+    ("QueryName", "dns.question.name"),
+    ("EventID", "event.code"),
+    ("Channel", "winlog.channel"),
+    ("Provider_Name", "winlog.provider_name"),
+    ("Computer", "host.name"),
+    ("LogonType", "winlog.logon.type"),
+    ("IpAddress", "source.ip"),
+    ("c-uri", "url.original"),
+    ("c-useragent", "user_agent.original"),
+    ("cs-method", "http.request.method"),
+    ("sc-status", "http.response.status_code"),
+    ("exe", "process.executable"),
+    ("comm", "process.name"),
+    ("pid", "process.pid"),
+];
+
+/// Sigma -> what the Wazuh indexer stores: Sysmon and Windows event data as
+/// `data.win.eventdata.<camelCase>`, the event header as `data.win.system.*`,
+/// and the Linux audit decoder's `data.audit.*`.
+const WAZUH_FIELDS: &[(&str, &str)] = &[
+    ("Image", "data.win.eventdata.image"),
+    ("CommandLine", "data.win.eventdata.commandLine"),
+    ("OriginalFileName", "data.win.eventdata.originalFileName"),
+    ("Description", "data.win.eventdata.description"),
+    ("Product", "data.win.eventdata.product"),
+    ("Company", "data.win.eventdata.company"),
+    ("FileVersion", "data.win.eventdata.fileVersion"),
+    ("Hashes", "data.win.eventdata.hashes"),
+    ("ProcessId", "data.win.eventdata.processId"),
+    ("CurrentDirectory", "data.win.eventdata.currentDirectory"),
+    ("IntegrityLevel", "data.win.eventdata.integrityLevel"),
+    ("User", "data.win.eventdata.user"),
+    ("LogonId", "data.win.eventdata.logonId"),
+    ("ParentImage", "data.win.eventdata.parentImage"),
+    ("ParentCommandLine", "data.win.eventdata.parentCommandLine"),
+    ("ParentProcessId", "data.win.eventdata.parentProcessId"),
+    ("ParentUser", "data.win.eventdata.parentUser"),
+    ("SourceImage", "data.win.eventdata.sourceImage"),
+    ("TargetImage", "data.win.eventdata.targetImage"),
+    ("GrantedAccess", "data.win.eventdata.grantedAccess"),
+    ("CallTrace", "data.win.eventdata.callTrace"),
+    ("ImageLoaded", "data.win.eventdata.imageLoaded"),
+    ("Signed", "data.win.eventdata.signed"),
+    ("Signature", "data.win.eventdata.signature"),
+    ("SourceIp", "data.win.eventdata.sourceIp"),
+    ("SourcePort", "data.win.eventdata.sourcePort"),
+    ("DestinationIp", "data.win.eventdata.destinationIp"),
+    ("DestinationPort", "data.win.eventdata.destinationPort"),
+    (
+        "DestinationHostname",
+        "data.win.eventdata.destinationHostname",
+    ),
+    ("Protocol", "data.win.eventdata.protocol"),
+    ("Initiated", "data.win.eventdata.initiated"),
+    ("TargetFilename", "data.win.eventdata.targetFilename"),
+    ("TargetObject", "data.win.eventdata.targetObject"),
+    ("Details", "data.win.eventdata.details"),
+    ("PipeName", "data.win.eventdata.pipeName"),
+    ("QueryName", "data.win.eventdata.queryName"),
+    ("QueryResults", "data.win.eventdata.queryResults"),
+    ("NewProcessName", "data.win.eventdata.newProcessName"),
+    ("ParentProcessName", "data.win.eventdata.parentProcessName"),
+    ("SubjectUserName", "data.win.eventdata.subjectUserName"),
+    ("SubjectDomainName", "data.win.eventdata.subjectDomainName"),
+    ("TargetUserName", "data.win.eventdata.targetUserName"),
+    ("TargetDomainName", "data.win.eventdata.targetDomainName"),
+    ("LogonType", "data.win.eventdata.logonType"),
+    ("IpAddress", "data.win.eventdata.ipAddress"),
+    ("WorkstationName", "data.win.eventdata.workstationName"),
+    ("ServiceName", "data.win.eventdata.serviceName"),
+    ("EventID", "data.win.system.eventID"),
+    ("Channel", "data.win.system.channel"),
+    ("Provider_Name", "data.win.system.providerName"),
+    ("Computer", "data.win.system.computer"),
+    ("exe", "data.audit.exe"),
+    ("comm", "data.audit.command"),
+    ("pid", "data.audit.pid"),
+    ("ppid", "data.audit.ppid"),
+    ("uid", "data.audit.uid"),
+    ("auid", "data.audit.auid"),
+    ("cwd", "data.audit.cwd"),
+    ("key", "data.audit.key"),
+];
+
+/// Name, one line about it, fields.
+type BuiltinMap = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+const BUILTIN_MAPS: [BuiltinMap; 2] = [
+    (
+        "ecs",
+        "Elastic Common Schema (Elastic Agent, Beats, Sysmon and Windows integrations)",
+        ECS_FIELDS,
+    ),
+    (
+        "wazuh",
+        "Wazuh indexer: Sysmon and Windows event data (data.win.*) and Linux audit (data.audit.*)",
+        WAZUH_FIELDS,
+    ),
+];
+
+fn builtin_map(name: &str) -> Option<FieldMap> {
+    let n = name.trim().to_ascii_lowercase();
+    BUILTIN_MAPS.iter().find(|m| m.0 == n).map(|m| {
+        m.2.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    })
+}
+
+fn map_toml(m: &BuiltinMap) -> String {
+    let mut s = format!(
+        "# indra detect built-in field map: {}\n# {}\n# Copy this to a file, extend it and pass the file to --map.\n[fields]\n",
+        m.0, m.1
+    );
+    for (k, v) in m.2 {
+        let bare = k
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if bare {
+            s.push_str(&format!("{} = \"{}\"\n", k, v));
+        } else {
+            s.push_str(&format!("\"{}\" = \"{}\"\n", k, v));
+        }
+    }
+    s
+}
+
+fn run_maps(name: Option<&str>) -> Result<ExitCode, String> {
+    match name {
+        None => {
+            for m in &BUILTIN_MAPS {
+                println!("{:<7} {:>3} field(s)  {}", m.0, m.2.len(), m.1);
+            }
+            println!("\nUse one with --map NAME; `indra detect maps NAME` prints it as TOML.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(n) => {
+            let n = n.trim().to_ascii_lowercase();
+            match BUILTIN_MAPS.iter().find(|m| m.0 == n) {
+                Some(m) => {
+                    print!("{}", map_toml(m));
+                    Ok(ExitCode::SUCCESS)
+                }
+                None => Err(format!(
+                    "no built-in map named {:?} (built-in: {})",
+                    n,
+                    BUILTIN_MAPS
+                        .iter()
+                        .map(|m| m.0)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            }
+        }
+    }
+}
+
+// ---- new ----------------------------------------------------------------------------
+
+/// A file name from a title: lower-case ASCII letters and digits, hyphens
+/// between words.
+fn slugify(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.chars()
+        .take(80)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string()
+}
+
+fn uuid_v4() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| format!("no OS randomness: {}", e))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{:02x}", x)).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    ))
+}
+
+/// `category=process_creation,product=windows` -> key and value pairs.
+fn parse_logsource(s: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let Some((k, v)) = part.split_once('=') else {
+            return Err(format!(
+                "--logsource: {:?} is not key=value (category, product or service)",
+                part
+            ));
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if !["category", "product", "service"].contains(&k) {
+            return Err(format!(
+                "--logsource: {:?} is not category, product or service",
+                k
+            ));
+        }
+        if v.is_empty()
+            || !v
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        {
+            return Err(format!(
+                "--logsource: the value of {} must be letters, digits, _ - or .",
+                k
+            ));
+        }
+        if out.iter().any(|(x, _)| x == k) {
+            return Err(format!("--logsource: {} is given twice", k));
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    if out.is_empty() {
+        return Err("--logsource names none of category, product, service".into());
+    }
+    Ok(out)
+}
+
+/// The text of a new rule. `date` is YYYY-MM-DD.
+fn new_rule_text(
+    title: &str,
+    id: &str,
+    date: &str,
+    logsource: &[(String, String)],
+    techniques: &[String],
+    level: &str,
+) -> String {
+    let mut s = String::new();
+    s.push_str(&format!(
+        "title: {}\n",
+        serde_json::to_string(title).unwrap_or_else(|_| "\"TODO\"".into())
+    ));
+    s.push_str(&format!("id: {}\n", id));
+    s.push_str("status: experimental\n");
+    s.push_str("description: TODO describe the behaviour this rule detects and why it matters\n");
+    s.push_str(&format!("date: {}\n", date));
+    if techniques.is_empty() {
+        s.push_str("tags: []\n");
+    } else {
+        s.push_str("tags:\n");
+        for t in techniques {
+            s.push_str(&format!("  - attack.{}\n", t.to_ascii_lowercase()));
+        }
+    }
+    s.push_str("logsource:\n");
+    for (k, v) in logsource {
+        s.push_str(&format!("  {}: {}\n", k, v));
+    }
+    s.push_str("detection:\n");
+    s.push_str("  # One search identifier per idea; combine them in the condition.\n");
+    s.push_str("  # Example of a second identifier to keep out a known-good parent:\n");
+    s.push_str("  #   filter:\n");
+    s.push_str("  #     ParentImage|endswith: '\\trusted.exe'\n");
+    s.push_str("  # and then: condition: selection and not filter\n");
+    s.push_str("  selection:\n");
+    s.push_str("    CommandLine|contains: 'TODO-replace-with-what-the-attacker-does'\n");
+    s.push_str("  condition: selection\n");
+    s.push_str("falsepositives:\n");
+    s.push_str("  - TODO name what else fires this rule\n");
+    s.push_str(&format!("level: {}\n", level));
+    s
+}
+
+fn run_new(
+    dir: &Path,
+    title: &str,
+    logsource: &str,
+    techniques: &[String],
+    level: &str,
+) -> Result<ExitCode, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("--title is empty".into());
+    }
+    let slug = slugify(title);
+    if slug.is_empty() {
+        return Err("the title has no letters or digits to make a file name from".into());
+    }
+    if !LEVELS.contains(&level) {
+        return Err(format!(
+            "--level {:?} is not one of {}",
+            level,
+            LEVELS.join("|")
+        ));
+    }
+    let ls = parse_logsource(logsource)?;
+    let mut techs = BTreeSet::new();
+    for t in techniques.iter().filter(|t| !t.trim().is_empty()) {
+        techs.insert(normalize_want(t).map_err(|e| e.replace("--want", "--technique"))?);
+    }
+    let techs: Vec<String> = techs.into_iter().collect();
+    let rule = dir.join(format!("{}.yml", slug));
+    let (mp, np) = fixture_paths(&rule);
+    for p in [&rule, &mp, &np] {
+        if p.exists() {
+            return Err(format!(
+                "{} already exists: not overwriting it",
+                p.display()
+            ));
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+    let date = crate::mem::time::now_iso();
+    let text = new_rule_text(title, &uuid_v4()?, &date[..10], &ls, &techs, level);
+    let files = [
+        (&rule, text),
+        (
+            &mp,
+            "# Events (one JSON object per line) that must fire this rule.\n".to_string(),
+        ),
+        (
+            &np,
+            "# Near misses (one JSON object per line) that must not fire this rule.\n".to_string(),
+        ),
+    ];
+    use std::io::Write;
+    for (p, body) in &files {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .and_then(|mut f| f.write_all(body.as_bytes()))
+            .map_err(|e| format!("cannot write {}: {}", p.display(), e))?;
+    }
+    for (p, _) in &files {
+        println!("wrote {}", p.display());
+    }
+    println!(
+        "next: fill in the detection, falsepositives and description, add events to the fixtures, then run `indra detect lint {0}` and `indra detect test {0}`",
+        dir.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+// ---- rules that key only on an indicator ---------------------------------------------
+
+/// What kind of indicator a field test is, when it is a literal IP address,
+/// a hash or a user-agent string.
+fn indicator_kind(key: &str, val: &Value) -> Option<&'static str> {
+    let mut parts = key.split('|');
+    let field: String = parts
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let mods: Vec<String> = parts.map(|m| m.trim().to_ascii_lowercase()).collect();
+    if field.is_empty()
+        || mods.iter().any(|m| {
+            matches!(
+                m.as_str(),
+                "re" | "cidr" | "exists" | "gt" | "gte" | "lt" | "lte" | "fieldref"
+            )
+        })
+    {
+        return None;
+    }
+    let raw: Vec<&Value> = match val {
+        Value::Array(a) => a.iter().collect(),
+        v => vec![v],
+    };
+    let texts: Vec<String> = raw
+        .iter()
+        .map(|v| v.as_str().map(|s| s.trim().to_string()))
+        .collect::<Option<Vec<_>>>()?;
+    if texts.is_empty() || texts.iter().any(|t| t.is_empty()) {
+        return None;
+    }
+    if field.ends_with("useragent") {
+        return Some("a user-agent string");
+    }
+    let hashy = [
+        "md5", "sha1", "sha256", "sha512", "imphash", "hashes", "hash",
+    ]
+    .iter()
+    .any(|h| field.ends_with(h));
+    if hashy
+        && texts.iter().all(|t| {
+            let v = t.rsplit_once('=').map(|(_, v)| v).unwrap_or(t).trim();
+            [32, 40, 64, 128].contains(&v.len()) && v.chars().all(|c| c.is_ascii_hexdigit())
+        })
+    {
+        return Some("hashes");
+    }
+    if texts.iter().all(|t| t.parse::<IpAddr>().is_ok()) {
+        return Some("literal IP addresses");
+    }
+    None
+}
+
+/// A lint warning when every search identifier of the rule tests only
+/// literal IP addresses, hashes or user-agent strings.
+fn indicator_only(doc: &Value) -> Option<String> {
+    let det = doc.get("detection")?.as_object()?;
+    let mut kinds = BTreeSet::new();
+    for (k, v) in det {
+        if k == "condition" || k == "timeframe" {
+            continue;
+        }
+        let maps: Vec<&serde_json::Map<String, Value>> = match v {
+            Value::Object(o) => vec![o],
+            Value::Array(a) if !a.is_empty() && a.iter().all(Value::is_object) => {
+                a.iter().filter_map(Value::as_object).collect()
+            }
+            _ => return None,
+        };
+        for m in maps {
+            if m.is_empty() {
+                return None;
+            }
+            for (key, val) in m {
+                kinds.insert(indicator_kind(key, val)?);
+            }
+        }
+    }
+    if kinds.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "the rule matches only an indicator; add the behaviour or expect it to stop matching (it keys on: {})",
+        kinds.into_iter().collect::<Vec<_>>().join(", ")
+    ))
+}
+
+// ---- coverage: what the SIEM saw in an engagement -------------------------------------
+
+/// What engagement detection checks (`detections.json`) say.
+#[derive(Debug, Default, PartialEq)]
+struct Seen {
+    files: usize,
+    steps: u64,
+    detected: u64,
+    missed: u64,
+    techniques: BTreeSet<String>,
+}
+
+fn clean_technique(t: &str) -> Option<String> {
+    let u = t.trim().to_ascii_uppercase();
+    let u = u.strip_prefix("ATTACK.").unwrap_or(&u).to_string();
+    Regex::new(r"^T\d{4}(\.\d{3})?$")
+        .unwrap()
+        .is_match(&u)
+        .then_some(u)
+}
+
+/// Add one detection check to `seen`.
+fn add_detections(seen: &mut Seen, v: &Value) {
+    seen.files += 1;
+    let mut found: Vec<String> = Vec::new();
+    let mut take = |x: &Value| match x {
+        Value::String(s) => found.extend(clean_technique(s)),
+        Value::Array(a) => {
+            for s in a.iter().filter_map(Value::as_str) {
+                found.extend(clean_technique(s));
+            }
+        }
+        _ => {}
+    };
+    take(&v["techniques"]);
+    let steps = v["steps"].as_array().cloned().unwrap_or_default();
+    for st in &steps {
+        for al in st["alerts"].as_array().into_iter().flatten() {
+            take(&al["mitre"]);
+        }
+    }
+    seen.techniques.extend(found);
+    let n = |k: &str| v["summary"][k].as_u64();
+    let det = steps.iter().filter(|s| s["detected"] == true).count() as u64;
+    let total = n("steps").unwrap_or(steps.len() as u64);
+    let detected = n("detected").unwrap_or(det);
+    seen.steps += total;
+    seen.detected += detected;
+    seen.missed += n("missed").unwrap_or(total.saturating_sub(detected));
+}
+
+fn read_detections(files: &[PathBuf]) -> Result<Option<Seen>, String> {
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut seen = Seen::default();
+    for f in files {
+        let text = std::fs::read_to_string(f)
+            .map_err(|e| format!("--detections {}: cannot read: {}", f.display(), e))?;
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("--detections {}: not JSON: {}", f.display(), e))?;
+        if !v.is_object() {
+            return Err(format!(
+                "--detections {}: not a detection check (expected the JSON object engagements/<id>/detections.json holds)",
+                f.display()
+            ));
+        }
+        add_detections(&mut seen, &v);
+    }
+    Ok(Some(seen))
+}
+
+fn detections_report(s: &Seen, rules: &[RuleTags]) -> Value {
+    let covered: BTreeSet<String> = rules
+        .iter()
+        .flat_map(|r| r.techniques.iter().cloned())
+        .collect();
+    let by = |want: &str| -> Vec<&String> {
+        s.techniques
+            .iter()
+            .filter(|t| want_status(t, &covered) == want)
+            .collect()
+    };
+    json!({
+        "files": s.files,
+        "steps": s.steps,
+        "detected": s.detected,
+        "missed": s.missed,
+        "techniques_seen": s.techniques,
+        "seen_without_rule": by("missing"),
+        "seen_parent_only": by("parent only"),
+    })
+}
+
+fn print_detections(d: &Value) {
+    let list = |k: &str| -> Vec<String> {
+        d[k].as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    println!(
+        "\nSIEM detection check ({} file(s)): {} step(s), {} detected, {} missed",
+        d["files"], d["steps"], d["detected"], d["missed"]
+    );
+    let seen = list("techniques_seen");
+    if seen.is_empty() {
+        println!("  the alerts named no ATT&CK technique ids: nothing to compare with the rules");
+        return;
+    }
+    println!(
+        "  techniques the SIEM named: {} ({})",
+        seen.len(),
+        seen.join(", ")
+    );
+    let none = list("seen_without_rule");
+    if none.is_empty() {
+        println!("  every one has a rule here");
+    } else {
+        println!("  with no rule in these folders: {}", none.join(", "));
+    }
+    let parent = list("seen_parent_only");
+    if !parent.is_empty() {
+        println!(
+            "  covered by a rule for the parent technique only: {}",
+            parent.join(", ")
+        );
+    }
 }
 
 #[cfg(test)]
@@ -3276,7 +4433,8 @@ mod tests {
             "title: a\ncorrelation:\n  type: event_count\n",
             &FieldMap::new(),
         );
-        assert!(c.found.unsupported[0].contains("correlation"));
+        // Correlation rules are read by deck::correlate, not reported here.
+        assert!(c.rule.is_none() && c.skipped && c.found.unsupported.is_empty());
     }
 
     const GOOD: &str = "title: Suspicious whoami
@@ -3477,9 +4635,9 @@ level: medium
             false,
             "over 100"
         ));
-        // A correlation rule is a warning, not a pile of errors.
+        // A correlation rule is checked by deck::correlate (lint_set), not by lint_text.
         let p = lint_str("title: c\nid: 0b3a4d1e-2c5f-4a6b-9c8d-7e6f5a4b3c2d\ncorrelation:\n  type: event_count\n");
-        assert!(has(&p, false, "correlation rules are not supported"));
+        assert!(!has(&p, false, "not supported"));
         assert!(!p.iter().any(|x| x.error), "{:?}", p);
     }
 
@@ -3725,5 +4883,353 @@ level: medium
         assert_eq!(missing["score"], 0);
         assert!(missing["color"].is_string());
         assert!(techs.iter().all(|t| t["techniqueID"] != "T1110.001"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "indra-sigma-a-{}-{}-{}",
+            name,
+            std::process::id(),
+            uuid_v4().unwrap()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn slugs_and_uuids() {
+        assert_eq!(
+            slugify("Suspicious PowerShell -enc  Use!"),
+            "suspicious-powershell-enc-use"
+        );
+        assert_eq!(slugify("  --  "), "");
+        assert_eq!(slugify("A"), "a");
+        let u = uuid_v4().unwrap();
+        assert!(is_uuid(&u));
+        assert_eq!(&u[14..15], "4");
+        assert!(["8", "9", "a", "b"].contains(&&u[19..20]));
+        assert_ne!(u, uuid_v4().unwrap());
+    }
+
+    #[test]
+    fn logsource_parsing() {
+        let ls = parse_logsource("category=process_creation, product=windows").unwrap();
+        assert_eq!(ls.len(), 2);
+        assert!(parse_logsource("bogus=x").is_err());
+        assert!(parse_logsource("category").is_err());
+        assert!(parse_logsource("category=a,category=b").is_err());
+        assert!(parse_logsource("category=a b").is_err());
+        assert!(parse_logsource("").is_err());
+    }
+
+    #[test]
+    fn new_writes_a_rule_that_lints_with_warnings_only() {
+        let d = scratch("new");
+        let dir = d.join("rules");
+        let _ = run_new(
+            &dir,
+            "Suspicious \"PowerShell\" Use",
+            "category=process_creation,product=windows",
+            &["t1059.001".into(), "T1059.001".into(), "T1086".into()],
+            "high",
+        )
+        .unwrap();
+        let rule = dir.join("suspicious-powershell-use.yml");
+        let text = std::fs::read_to_string(&rule).unwrap();
+        assert!(text.contains("status: experimental"));
+        assert!(text.contains("  - attack.t1059.001\n"));
+        assert!(text.contains("level: high"));
+        let date = crate::mem::time::now_iso();
+        assert!(text.contains(&format!("date: {}\n", &date[..10])));
+        let (m, n) = fixture_paths(&rule);
+        for p in [&m, &n] {
+            assert!(std::fs::read_to_string(p).unwrap().starts_with('#'));
+        }
+        let probs = lint_text(&rule, &text, &mut HashMap::new());
+        assert!(probs.iter().all(|p| !p.error), "{:?}", probs);
+        assert!(
+            probs.iter().any(|p| p.message.contains("falsepositives")),
+            "{:?}",
+            probs
+        );
+        // The empty fixtures run and pass; the rule compiles and matches nothing real.
+        let r = load_rule(&rule, &FieldMap::new()).unwrap();
+        assert_eq!(r.title, "Suspicious \"PowerShell\" Use");
+        let fx = run_fixture(
+            &r,
+            std::fs::read_to_string(&m).ok().as_deref(),
+            std::fs::read_to_string(&n).ok().as_deref(),
+        );
+        assert_eq!(fx.status, "pass");
+        // It refuses to overwrite.
+        let again = run_new(
+            &dir,
+            "Suspicious PowerShell Use",
+            "product=windows",
+            &[],
+            "low",
+        );
+        assert!(again.unwrap_err().contains("already exists"));
+        // Bad input.
+        assert!(run_new(&dir, "x", "product=windows", &["T12".into()], "low").is_err());
+        assert!(run_new(&dir, "x", "product=windows", &[], "severe").is_err());
+        assert!(run_new(&dir, "!!!", "product=windows", &[], "low").is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn builtin_maps_are_valid_and_unique() {
+        for m in &BUILTIN_MAPS {
+            let mut keys = BTreeSet::new();
+            for (k, v) in m.2 {
+                assert!(keys.insert(*k), "{}: {} is mapped twice", m.0, k);
+                assert!(!v.is_empty() && v.is_ascii());
+            }
+            // The printed TOML parses back to the same map.
+            let parsed = parse_map(&map_toml(m)).unwrap();
+            assert_eq!(parsed, builtin_map(m.0).unwrap());
+            assert_eq!(parsed.len(), m.2.len());
+        }
+        assert!(builtin_map("ECS").is_some());
+        assert!(builtin_map("nope").is_none());
+        let ecs = builtin_map("ecs").unwrap();
+        assert_eq!(ecs["CommandLine"], "process.command_line");
+        let wz = builtin_map("wazuh").unwrap();
+        assert_eq!(wz["ParentImage"], "data.win.eventdata.parentImage");
+        assert!(run_maps(Some("nope")).is_err());
+    }
+
+    #[test]
+    fn a_path_that_exists_beats_a_builtin_name() {
+        let d = scratch("map");
+        let f = d.join("ecs");
+        std::fs::write(&f, "[fields]\nCommandLine = \"mine\"\n").unwrap();
+        assert_eq!(load_map(Some(&f)).unwrap()["CommandLine"], "mine");
+        assert_eq!(
+            load_map(Some(Path::new("ecs"))).unwrap()["CommandLine"],
+            "process.command_line"
+        );
+        let err = load_map(Some(Path::new("nosuchmap"))).unwrap_err();
+        assert!(err.contains("built-in: ecs, wazuh"), "{}", err);
+        let err = load_map(Some(&d.join("missing.toml"))).unwrap_err();
+        assert!(err.contains("cannot read"), "{}", err);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_builtin_map_changes_what_a_rule_reads() {
+        let yaml = "title: t\nlogsource: {category: process_creation}\ndetection:\n  s:\n    CommandLine|contains: evil\n  condition: s\n";
+        let r = rule_map(yaml, &builtin_map("ecs").unwrap());
+        assert!(r.matches(&json!({ "process": { "command_line": "run evil.exe" } })));
+        assert!(!r.matches(&json!({ "CommandLine": "run evil.exe" })));
+        let r = rule_map(yaml, &builtin_map("wazuh").unwrap());
+        assert!(
+            r.matches(&json!({ "data": { "win": { "eventdata": { "commandLine": "evil" } } } }))
+        );
+    }
+
+    #[test]
+    fn github_commands_are_escaped() {
+        assert_eq!(gh_data("a%b\r\nc"), "a%25b%0D%0Ac");
+        assert_eq!(gh_prop("a:b,c%\n"), "a%3Ab%2Cc%25%0A");
+        assert_eq!(
+            gh_command("error", "dir/r:1.yml", "t", "bad 100%\nnext"),
+            "::error file=dir/r%3A1.yml,title=t::bad 100%25%0Anext"
+        );
+    }
+
+    #[test]
+    fn xml_is_escaped() {
+        assert_eq!(
+            xml_esc("a<b>&\"'\u{1}\tz"),
+            "a&lt;b&gt;&amp;&quot;&apos;\tz"
+        );
+    }
+
+    #[test]
+    fn junit_for_lint_has_a_suite_per_file() {
+        let files = vec![PathBuf::from("good.yml"), PathBuf::from("bad<1>.yml")];
+        let all = vec![
+            (
+                PathBuf::from("good.yml"),
+                Problem {
+                    error: false,
+                    message: "no level".into(),
+                },
+            ),
+            (
+                PathBuf::from("bad<1>.yml"),
+                Problem {
+                    error: true,
+                    message: "no title & more".into(),
+                },
+            ),
+        ];
+        let x = junit_xml("indra detect lint", &lint_suites(&files, &all, false));
+        assert!(x.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
+        assert!(x.contains("<testsuites name=\"indra detect lint\" tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">"));
+        assert!(x.contains("<testsuite name=\"bad&lt;1&gt;.yml\""));
+        assert!(x.contains(
+            "<failure message=\"no title &amp; more\">error: no title &amp; more</failure>"
+        ));
+        assert!(x.contains("<system-out>warning: no level</system-out>"));
+        assert_eq!(x.matches("<testsuite ").count(), 2);
+        // --strict turns the warning into a failure.
+        let x = junit_xml("l", &lint_suites(&files, &all, true));
+        assert!(x.contains("failures=\"2\""));
+    }
+
+    #[test]
+    fn junit_for_fixtures_groups_lines() {
+        let rows = vec![
+            json!({ "path": "a.yml", "status": "fail", "match_lines": 2, "nomatch_lines": 1,
+                    "failures": ["match line 2 did not fire", "nomatch line 3 fired"] }),
+            json!({ "path": "b.yml", "status": "pass", "match_lines": 1, "nomatch_lines": 0, "failures": [] }),
+            json!({ "path": "c.yml", "status": "no fixtures" }),
+            json!({ "path": "d.yml", "status": "error", "error": "bad" }),
+        ];
+        let x = junit_xml("indra detect test", &fixture_suites(&rows, false));
+        assert!(
+            x.contains("tests=\"6\" failures=\"2\" errors=\"1\" skipped=\"2\""),
+            "{}",
+            x
+        );
+        assert!(x.contains(
+            "<failure message=\"match line 2 did not fire\">match line 2 did not fire</failure>"
+        ));
+        assert!(x.contains("<failure message=\"nomatch line 3 fired\">"));
+        assert!(x.contains("<error message=\"bad\">"));
+        let x = junit_xml("t", &fixture_suites(&rows, true));
+        assert!(x.contains("failures=\"3\""));
+    }
+
+    #[test]
+    fn pick_format_honours_the_json_alias() {
+        assert_eq!(pick_format(None, false), Fmt::Text);
+        assert_eq!(pick_format(None, true), Fmt::Json);
+        assert_eq!(pick_format(Some("github"), false), Fmt::Github);
+        assert_eq!(pick_format(Some("junit"), false), Fmt::Junit);
+        assert_eq!(pick_format(Some("text"), false), Fmt::Text);
+    }
+
+    fn indicator(yaml: &str) -> Option<String> {
+        indicator_only(&parse_yaml(yaml).unwrap()[0])
+    }
+
+    #[test]
+    fn indicator_only_rules_are_flagged() {
+        let ip = "detection:\n  s:\n    DestinationIp:\n      - 203.0.113.9\n      - '2001:db8::1'\n  condition: s\n";
+        let w = indicator(ip).unwrap();
+        assert!(w.contains(
+            "matches only an indicator; add the behaviour or expect it to stop matching"
+        ));
+        assert!(w.contains("literal IP addresses"));
+        let hash = "detection:\n  s:\n    Hashes|contains: 'SHA256=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f'\n  condition: s\n";
+        assert!(indicator(hash).unwrap().contains("hashes"));
+        let md5 = "detection:\n  s:\n    md5: d41d8cd98f00b204e9800998ecf8427e\n  condition: s\n";
+        assert!(indicator(md5).is_some());
+        let ua = "detection:\n  s:\n    c-useragent: 'curl/7.1'\n  condition: s\n";
+        assert!(indicator(ua).unwrap().contains("user-agent"));
+        let mixed = "detection:\n  a:\n    DestinationIp: 203.0.113.9\n  b:\n    c-useragent: x\n  condition: a or b\n";
+        let w = indicator(mixed).unwrap();
+        assert!(
+            w.contains("a user-agent string, literal IP addresses"),
+            "{}",
+            w
+        );
+        // Behaviour present: no warning.
+        let beh = "detection:\n  a:\n    DestinationIp: 203.0.113.9\n    Image|endswith: '\\\\powershell.exe'\n  condition: a\n";
+        assert!(indicator(beh).is_none());
+        let beh2 = "detection:\n  a:\n    DestinationIp: 203.0.113.9\n  b:\n    CommandLine|contains: x\n  condition: a and b\n";
+        assert!(indicator(beh2).is_none());
+        // A non-hex value under a hash field, a cidr, a keyword list: not an indicator.
+        assert!(indicator("detection:\n  s:\n    md5: notahash\n  condition: s\n").is_none());
+        assert!(indicator(
+            "detection:\n  s:\n    DestinationIp|cidr: 10.0.0.0/8\n  condition: s\n"
+        )
+        .is_none());
+        assert!(indicator("detection:\n  s:\n    - 203.0.113.9\n  condition: s\n").is_none());
+        assert!(indicator("title: x\n").is_none());
+    }
+
+    #[test]
+    fn lint_warns_on_an_indicator_only_rule_and_on_todo_placeholders() {
+        let text = "title: ip\nid: 11111111-1111-4111-8111-111111111111\nstatus: test\ndescription: d\ndate: 2026-01-01\ntags: [attack.t1071]\nlogsource: {category: network_connection}\ndetection:\n  s:\n    DestinationIp: 203.0.113.9\n  condition: s\nfalsepositives: [a scanner]\nlevel: low\n";
+        let p = lint_text(Path::new("/nonexistent/ip.yml"), text, &mut HashMap::new());
+        assert!(!p.iter().any(|p| p.error), "{:?}", p);
+        assert!(
+            p.iter()
+                .any(|p| !p.error && p.message.contains("matches only an indicator")),
+            "{:?}",
+            p
+        );
+        let todo = text
+            .replace("DestinationIp: 203.0.113.9", "Image|endswith: x.exe")
+            .replace("[a scanner]", "[TODO name it]");
+        let p = lint_text(Path::new("/nonexistent/t.yml"), &todo, &mut HashMap::new());
+        assert!(
+            p.iter().any(|p| p.message.contains("TODO placeholder")),
+            "{:?}",
+            p
+        );
+        assert!(!p.iter().any(|p| p.message.contains("matches only")));
+    }
+
+    fn check(steps: u64, detected: u64, techs: &[&str]) -> Value {
+        json!({ "summary": { "steps": steps, "detected": detected, "missed": steps - detected },
+                "techniques": techs, "steps": [] })
+    }
+
+    #[test]
+    fn detections_are_compared_with_the_rules() {
+        let mut seen = Seen::default();
+        add_detections(
+            &mut seen,
+            &check(3, 1, &["T1190", "T1059.001", "attack.t1003"]),
+        );
+        add_detections(&mut seen, &check(2, 2, &["T1190", "bogus"]));
+        assert_eq!(seen.files, 2);
+        assert_eq!((seen.steps, seen.detected, seen.missed), (5, 3, 2));
+        assert_eq!(seen.techniques.len(), 3);
+        let doc = |t: &[&str]| json!({ "title": "r", "tags": t });
+        let rules = vec![
+            rule_tags("a.yml", &doc(&["attack.t1059"])),
+            rule_tags("b.yml", &doc(&["attack.t1003.001"])),
+        ];
+        let r = detections_report(&seen, &rules);
+        assert_eq!(r["seen_without_rule"], json!(["T1190"]));
+        assert_eq!(r["seen_parent_only"], json!(["T1059.001"]));
+        assert_eq!(r["techniques_seen"], json!(["T1003", "T1059.001", "T1190"]));
+        assert_eq!(r["missed"], 2);
+    }
+
+    #[test]
+    fn detections_read_alert_techniques_and_step_counts() {
+        // The shape src/deck/web.rs writes, with techniques only on the alerts.
+        let v = json!({ "summary": null, "steps": [
+            { "detected": true, "alerts": [ { "mitre": ["T1190"] } ] },
+            { "detected": false, "alerts": [] } ] });
+        let mut s = Seen::default();
+        add_detections(&mut s, &v);
+        assert_eq!((s.steps, s.detected, s.missed), (2, 1, 1));
+        assert!(s.techniques.contains("T1190"));
+        // No technique ids at all.
+        let mut s = Seen::default();
+        add_detections(&mut s, &check(1, 0, &[]));
+        assert!(s.techniques.is_empty());
+    }
+
+    #[test]
+    fn coverage_with_a_detection_file_end_to_end() {
+        let d = scratch("cov");
+        let f = d.join("detections.json");
+        std::fs::write(&f, serde_json::to_string(&check(2, 1, &["T1190"])).unwrap()).unwrap();
+        assert!(read_detections(&[]).unwrap().is_none());
+        let s = read_detections(std::slice::from_ref(&f)).unwrap().unwrap();
+        assert_eq!(s.techniques.len(), 1);
+        std::fs::write(d.join("bad.json"), "[1]").unwrap();
+        assert!(read_detections(&[d.join("bad.json")]).is_err());
+        assert!(read_detections(&[d.join("missing.json")]).is_err());
+        let _ = std::fs::remove_dir_all(d);
     }
 }

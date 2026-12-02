@@ -13,10 +13,15 @@ demand rather than loaded here, so this file stays short.
   points at the right pipeline stage or knowledge base.
 - A request naming **one vulnerability class** (SQLi, XSS, IDOR, SSRF, CSRF,
   XXE, SSTI, path traversal, deserialization, secrets, crypto, race conditions,
-  file upload, open redirect, auth, access control): activate that class's
+  file upload, open redirect, auth, access control, prompt injection, business
+  logic, CI/CD, misconfiguration): activate that class's
   `sh-kb-*` skill directly.
 - A request for the **full pipeline** or a written report: activate
   `sh-security-review`.
+- A **broad or mixed security request** ("secure this repo", "start my shift",
+  "handle this alert", "do everything") or one that names no skill: activate
+  `sh-autopilot`. It picks a flow and runs the other skills in order. It never
+  pushes, deploys a rule or takes a response action.
 - A request to **recall or record what earlier reviews learned** ("what do we
   know about X", "remember this"): activate `sh-memory`. It needs the `indra`
   CLI and is skipped cleanly without it.

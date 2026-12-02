@@ -94,9 +94,17 @@ file = "docs/guides/attack-surface.md"
 group = "Guides"
 slug = "blue-team"
 title = "Blue team and MCP & tools"
-description = "Third-party MCP servers and read-only data sources (Wazuh, Elastic, OpenSearch, Splunk, log files) managed from the dashboard, detection checks for engagements, Sigma detection rules as code (`indra detect`), indicators, a shift summary, and agents that triage logs, respond to incidents, check coverage and plan hardening."
+description = "Third-party MCP servers and read-only data sources (Wazuh, Elastic, OpenSearch, Splunk, log files) managed from the dashboard, detection checks for engagements, Sigma detection rules as code (`indra detect`, with thresholds as correlation rules), indicators and STIX export, a shift summary, a timeline, what changed and silent hosts, and agents that triage logs, hunt, respond to incidents, check coverage, validate detections and plan hardening."
 [[page.source]]
 file = "docs/guides/blue-team.md"
+
+[[page]]
+group = "Guides"
+slug = "autopilot"
+title = "Autopilot"
+description = "One request, the right skills in order: flows for reviews, fixes, detections, hunts, alerts and incidents, a check after each step, a ledger, resume, and the gates where it asks."
+[[page.source]]
+file = "docs/guides/autopilot.md"
 
 [[page]]
 group = "Guides"

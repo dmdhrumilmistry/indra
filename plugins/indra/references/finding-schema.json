@@ -38,6 +38,10 @@
         "crypto",
         "race-conditions",
         "file-upload",
+        "prompt-injection",
+        "business-logic",
+        "ci-cd",
+        "misconfig",
         "dependency",
         "other"
       ]

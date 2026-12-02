@@ -1170,6 +1170,24 @@ pub struct SiemArgs {
     cmd: SiemCmd,
 }
 
+/// How `indra siem timeline` prints.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum TimelineFormat {
+    Text,
+    Md,
+    Json,
+}
+
+impl TimelineFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            TimelineFormat::Text => "text",
+            TimelineFormat::Md => "md",
+            TimelineFormat::Json => "json",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum SiemCmd {
     /// The configured sources
@@ -1215,6 +1233,74 @@ pub enum SiemCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Events as a timeline, oldest first, with gaps of over an hour marked: for an investigation or an incident write-up
+    #[command(
+        after_help = "Columns: time (UTC), host, level, rule or start of the message, ATT&CK ids. --host filters on the event's host (case-insensitive, exact). --around T --window W looks from T-W to T+W and replaces --since and --until (T is Unix seconds or ISO 8601, W is 30m, 2h, ...). Reads up to 2000 events (newest first) and shows the newest --limit of them. --format md prints a Markdown table."
+    )]
+    Timeline {
+        name: String,
+        #[arg(default_value = "")]
+        query: String,
+        /// Only these hosts (repeat the flag)
+        #[arg(long = "host")]
+        hosts: Vec<String>,
+        /// Start: Unix seconds or 15m, 24h, 7d ago (default 24h)
+        #[arg(long, conflicts_with_all = ["around", "window"])]
+        since: Option<String>,
+        /// End (default now)
+        #[arg(long, conflicts_with_all = ["around", "window"])]
+        until: Option<String>,
+        /// A moment (Unix seconds or ISO 8601): show the time around it
+        #[arg(long)]
+        around: Option<String>,
+        /// With --around: this long before and after (default 30m)
+        #[arg(long, requires = "around")]
+        window: Option<String>,
+        /// Show at most this many events, the newest if there are more
+        #[arg(long, default_value_t = 200)]
+        limit: u64,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: TimelineFormat,
+    },
+    /// What changed: rules and hosts new in the last --since against the baseline before it, rules that spiked, rules that went quiet
+    #[command(
+        after_help = "The current window is the last --since; the baseline is the --baseline span right before it. Reports rules seen now and never in the baseline, hosts seen now and never in the baseline, rules whose hourly rate is 3 times the baseline's or more (with at least 5 events now), and rules in the baseline and absent now. Each window reads at most --limit events (newest first); when one hits it the report says so, since counts are then lower bounds. Events without a time, a rule or a host are left out of the matching view."
+    )]
+    Compare {
+        name: String,
+        /// The current window, a span: 90m, 24h, 7d
+        #[arg(long, default_value = "24h")]
+        since: String,
+        /// The span right before the current window
+        #[arg(long, default_value = "7d")]
+        baseline: String,
+        /// Wazuh rule level or severity floor
+        #[arg(long)]
+        min_level: Option<u64>,
+        /// Read at most this many events per window (the search's own maximum is 2000)
+        #[arg(long, default_value_t = 2000)]
+        limit: u64,
+        /// Print the comparison as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Telemetry gaps: hosts that sent events in the baseline and none in the last --since
+    #[command(
+        after_help = "A host that stopped reporting (an agent that died, a log shipper that broke) shows up here with its last seen time and its event count in the baseline. Each window reads at most 2000 events (newest first); when one hits that the report says so: a host listed as silent may then have older events in the current window."
+    )]
+    Silent {
+        name: String,
+        /// The current window, a span: 90m, 24h, 7d
+        #[arg(long, default_value = "24h")]
+        since: String,
+        /// The span right before the current window
+        #[arg(long, default_value = "7d")]
+        baseline: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// An MCP server (stdio) with read-only SIEM tools for AI agents
     Mcp {
         /// Only these sources (comma-separated names)
@@ -1250,6 +1336,40 @@ pub fn run_siem(a: SiemArgs) -> Result<ExitCode, String> {
         } => {
             let args = serde_json::json!({ "since": since, "until": until, "limit": limit, "min_level": min_level });
             crate::deck::siem::run_cli(s, "summary", Some(&name), &args, json)
+        }
+        SiemCmd::Timeline {
+            name,
+            query,
+            hosts,
+            since,
+            until,
+            around,
+            window,
+            limit,
+            format,
+        } => {
+            let args = serde_json::json!({ "query": query, "host": hosts, "since": since, "until": until, "around": around, "window": window, "limit": limit, "format": format.as_str() });
+            crate::deck::siem::run_cli(s, "timeline", Some(&name), &args, false)
+        }
+        SiemCmd::Compare {
+            name,
+            since,
+            baseline,
+            min_level,
+            limit,
+            json,
+        } => {
+            let args = serde_json::json!({ "since": since, "baseline": baseline, "min_level": min_level, "limit": limit });
+            crate::deck::siem::run_cli(s, "compare", Some(&name), &args, json)
+        }
+        SiemCmd::Silent {
+            name,
+            since,
+            baseline,
+            json,
+        } => {
+            let args = serde_json::json!({ "since": since, "baseline": baseline });
+            crate::deck::siem::run_cli(s, "silent", Some(&name), &args, json)
         }
         SiemCmd::Search {
             name,

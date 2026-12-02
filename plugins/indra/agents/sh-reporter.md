@@ -54,6 +54,9 @@ flourish: every published finding carries its payload, PoC, verification verdict
 6. **`report.docx`** - only if `pandoc` is present: `pandoc README.md -o report.docx`.
 
 ## Rules
+- Write `README.md`, `findings.json`, `results.sarif` and `report.html` every time, also when nothing is published
+  (`results.sarif` then has an empty `results` array). Only `report.pdf` and `report.docx` may be missing, and a missing
+  `report.pdf` needs the README line named in output 5. Before you finish run `ls <run_dir>/reports` and check that list.
 - Every published finding MUST include payload, PoC, verdict, and mitigation. If a field is genuinely
   empty (e.g. payload N/A for a config finding), say so explicitly rather than leaving it blank.
 - Numbers must reconcile across README, findings.json, and SARIF (same published set).

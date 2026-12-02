@@ -750,7 +750,7 @@ pub struct IocArgs {
 pub enum IocCmd {
     /// Pull IPs, URLs, domains, hashes, e-mail addresses and CVE ids out of any text
     #[command(
-        after_help = "Defanged input (hxxp, [.], [at]) is refanged first. Reads FILE... or stdin. IP addresses are classed (public, private, loopback, link-local, CGNAT, multicast, reserved, documentation)."
+        after_help = "Defanged input (hxxp, [.], [at]) is refanged first. Reads FILE... or stdin. IP addresses are classed (public, private, loopback, link-local, CGNAT, multicast, reserved, documentation). --format stix prints a STIX 2.1 bundle: an indicator (pattern_type stix) per IP, domain, URL, hash and e-mail address, a vulnerability per CVE id; it holds every indicator found, so combine it with --types or --public-only to share only some."
     )]
     Extract(ExtractArgs),
     /// Search a data source (read-only) for indicators: how often, when, on which hosts
@@ -760,14 +760,26 @@ pub enum IocCmd {
     Sweep(SweepArgs),
 }
 
+/// How `indra ioc extract` prints.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExtractFormat {
+    Table,
+    Json,
+    Csv,
+    Stix,
+}
+
 #[derive(Args)]
 pub struct ExtractArgs {
     /// Files to read (default or "-": stdin)
     files: Vec<PathBuf>,
-    /// Print JSON
+    /// Output format: table (default), json, csv (type,value,count,note) or stix (a STIX 2.1 bundle)
+    #[arg(long, value_enum, conflicts_with_all = ["json", "csv"])]
+    format: Option<ExtractFormat>,
+    /// Print JSON (same as --format json)
     #[arg(long, conflicts_with = "csv")]
     json: bool,
-    /// Print CSV (type,value,count,note)
+    /// Print CSV (same as --format csv)
     #[arg(long)]
     csv: bool,
     /// Print values defanged (hxxp, [.])
@@ -897,23 +909,137 @@ pub fn render_extract(v: &[Indicator], json: bool, csv: bool, defanged: bool) ->
     o
 }
 
+// ---- STIX 2.1 ---------------------------------------------------------------------------
+
+/// A random (version 4) UUID, in its text form.
+fn uuid4() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| format!("no OS randomness: {}", e))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{:02x}", x)).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    ))
+}
+
+/// A STIX pattern string literal's content: backslash and single quote escaped.
+fn stix_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
+/// The STIX 2.1 pattern for an indicator, or None for a CVE (a vulnerability
+/// object, not an indicator).
+pub fn stix_pattern(i: &Indicator) -> Option<String> {
+    let v = stix_escape(&i.value);
+    Some(match i.kind {
+        Kind::Ip => {
+            let obj = if i.value.parse::<Ipv6Addr>().is_ok() {
+                "ipv6-addr"
+            } else {
+                "ipv4-addr"
+            };
+            format!("[{}:value = '{}']", obj, v)
+        }
+        Kind::Domain => format!("[domain-name:value = '{}']", v),
+        Kind::Url => format!("[url:value = '{}']", v),
+        Kind::Email => format!("[email-addr:value = '{}']", v),
+        Kind::Hash => {
+            let algo = match i.note.as_str() {
+                "md5" => "MD5",
+                "sha1" => "SHA-1",
+                "sha256" => "SHA-256",
+                "sha512" => "SHA-512",
+                _ => return None,
+            };
+            format!("[file:hashes.'{}' = '{}']", algo, v)
+        }
+        Kind::Cve => return None,
+    })
+}
+
+/// A STIX 2.1 bundle: an `indicator` per IP, domain, URL, hash and e-mail
+/// address, a `vulnerability` per CVE id. `now` is Unix seconds.
+pub fn render_stix(v: &[Indicator], now: u64) -> Result<String, String> {
+    // Millisecond precision, as STIX timestamps are usually written.
+    let ts = crate::mem::time::format_unix(now).replace('Z', ".000Z");
+    let mut objects: Vec<Value> = Vec::new();
+    for i in v {
+        if i.kind == Kind::Cve {
+            objects.push(json!({
+                "type": "vulnerability",
+                "spec_version": "2.1",
+                "id": format!("vulnerability--{}", uuid4()?),
+                "created": ts,
+                "modified": ts,
+                "name": i.value,
+                "external_references": [{ "source_name": "cve", "external_id": i.value }],
+            }));
+        } else if let Some(p) = stix_pattern(i) {
+            objects.push(json!({
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": format!("indicator--{}", uuid4()?),
+                "created": ts,
+                "modified": ts,
+                "name": i.value,
+                "pattern": p,
+                "pattern_type": "stix",
+                "valid_from": ts,
+            }));
+        }
+    }
+    // A bundle has no spec_version in 2.1, and an empty list is not allowed.
+    let mut bundle = json!({ "type": "bundle", "id": format!("bundle--{}", uuid4()?) });
+    if !objects.is_empty() {
+        bundle["objects"] = Value::Array(objects);
+    }
+    Ok(serde_json::to_string_pretty(&bundle).unwrap_or_default() + "\n")
+}
+
 pub fn run(a: IocArgs) -> Result<ExitCode, String> {
     match a.cmd {
         IocCmd::Extract(e) => {
             let kinds = parse_types(&e.types)?;
+            let format = match e.format {
+                Some(f) => f,
+                None if e.json => ExtractFormat::Json,
+                None if e.csv => ExtractFormat::Csv,
+                None => ExtractFormat::Table,
+            };
+            if format == ExtractFormat::Stix && e.defang {
+                return Err(
+                    "--defang does not apply to --format stix (STIX holds the real values)".into(),
+                );
+            }
             let text = read_inputs(&e.files)?;
             let mut v = extract(&text);
             only_types(&mut v, &kinds);
             if e.public_only {
                 public_only(&mut v);
             }
-            if v.is_empty() && !e.json && !e.csv {
+            let table = format == ExtractFormat::Table;
+            if v.is_empty() && table {
                 eprintln!("No indicators found.");
                 return Ok(ExitCode::SUCCESS);
             }
-            print!("{}", render_extract(&v, e.json, e.csv, e.defang));
-            if !e.json && !e.csv {
-                eprintln!("{} indicator(s)", v.len());
+            match format {
+                ExtractFormat::Stix => {
+                    print!("{}", render_stix(&v, crate::deck::engage::now())?);
+                    eprintln!("{} indicator(s)", v.len());
+                }
+                _ => {
+                    let (json, csv) = (format == ExtractFormat::Json, format == ExtractFormat::Csv);
+                    print!("{}", render_extract(&v, json, csv, e.defang));
+                    if table {
+                        eprintln!("{} indicator(s)", v.len());
+                    }
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -1224,6 +1350,75 @@ mod tests {
         let t = render_extract(&v, false, false, false);
         assert!(t.starts_with("TYPE"));
         assert!(t.contains("evil.com"));
+    }
+
+    #[test]
+    fn stix_bundle_is_well_formed() {
+        let md5 = "d41d8cd98f00b204e9800998ecf8427e";
+        let sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+        let sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let sha512 = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
+        let text = format!(
+            "1.2.3.4 2001:db8::1 evil.com hxxp://x.io/a a@b.org {} {} {} {} CVE-2024-3094",
+            md5, sha1, sha256, sha512
+        );
+        let v = extract(&text);
+        let j: Value = serde_json::from_str(&render_stix(&v, 1_700_000_000).unwrap()).unwrap();
+        assert_eq!(j["type"], "bundle");
+        assert!(j["id"].as_str().unwrap().starts_with("bundle--"));
+        assert!(j.get("spec_version").is_none());
+        let objs = j["objects"].as_array().unwrap();
+        assert_eq!(objs.len(), v.len());
+        let pat = |p: &str| objs.iter().any(|o| o["pattern"] == p);
+        assert!(pat("[ipv4-addr:value = '1.2.3.4']"));
+        assert!(pat("[ipv6-addr:value = '2001:db8::1']"));
+        assert!(pat("[domain-name:value = 'evil.com']"));
+        assert!(pat("[url:value = 'http://x.io/a']"), "{:?}", objs);
+        assert!(pat("[email-addr:value = 'a@b.org']"));
+        assert!(pat(&format!("[file:hashes.'MD5' = '{}']", md5)));
+        assert!(pat(&format!("[file:hashes.'SHA-1' = '{}']", sha1)));
+        assert!(pat(&format!("[file:hashes.'SHA-256' = '{}']", sha256)));
+        assert!(pat(&format!("[file:hashes.'SHA-512' = '{}']", sha512)));
+        let uuid = |id: &str, ty: &str| {
+            let u = id.strip_prefix(&format!("{}--", ty)).unwrap();
+            let b = u.as_bytes();
+            u.len() == 36
+                && [8, 13, 18, 23].iter().all(|i| b[*i] == b'-')
+                && b[14] == b'4'
+                && matches!(b[19], b'8' | b'9' | b'a' | b'b')
+        };
+        for o in objs {
+            let ty = o["type"].as_str().unwrap();
+            assert_eq!(o["spec_version"], "2.1");
+            assert!(uuid(o["id"].as_str().unwrap(), ty), "{}", o["id"]);
+            assert_eq!(o["created"], "2023-11-14T22:13:20.000Z");
+            assert_eq!(o["modified"], o["created"]);
+            if ty == "indicator" {
+                assert_eq!(o["pattern_type"], "stix");
+                assert_eq!(o["valid_from"], o["created"]);
+            } else {
+                assert_eq!(ty, "vulnerability");
+                assert_eq!(o["name"], "CVE-2024-3094");
+                assert_eq!(o["external_references"][0]["source_name"], "cve");
+                assert_eq!(o["external_references"][0]["external_id"], "CVE-2024-3094");
+            }
+        }
+        // Quotes and backslashes in a value are escaped.
+        let odd = Indicator {
+            kind: Kind::Url,
+            value: "http://x.io/a'b\\c".into(),
+            count: 1,
+            note: String::new(),
+        };
+        assert_eq!(
+            stix_pattern(&odd).unwrap(),
+            "[url:value = 'http://x.io/a\\'b\\\\c']"
+        );
+        // Ids are unique, and an empty result is a bundle with no objects list.
+        let ids: HashSet<&str> = objs.iter().map(|o| o["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), objs.len());
+        let e: Value = serde_json::from_str(&render_stix(&[], 0).unwrap()).unwrap();
+        assert!(e.get("objects").is_none());
     }
 
     fn ev(ts: u64, host: &str) -> Event {
