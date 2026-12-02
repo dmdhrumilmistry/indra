@@ -13,7 +13,8 @@ demand rather than loaded here, so this file stays short.
   points at the right pipeline stage or knowledge base.
 - A request naming **one vulnerability class** (SQLi, XSS, IDOR, SSRF, CSRF,
   XXE, SSTI, path traversal, deserialization, secrets, crypto, race conditions,
-  file upload, open redirect, auth, access control): activate that class's
+  file upload, open redirect, auth, access control, prompt injection, business
+  logic, CI/CD, misconfiguration): activate that class's
   `sh-kb-*` skill directly.
 - A request for the **full pipeline** or a written report: activate
   `sh-security-review`.

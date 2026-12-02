@@ -62,14 +62,14 @@
     <p class="sub">One <code>/indra</code> request runs a pipeline of agents, each on the model its job needs. They coordinate through files, so every step is inspectable.</p>
     <ol class="steps">
       <li><b>Recon</b><span>Builds a code graph, the SBOM and known CVEs, and maps every entry point and trust boundary.</span></li>
-      <li><b>Hunt</b><span>One hunter per vulnerability class, in parallel, each loading its own knowledge base of 15.</span></li>
+      <li><b>Hunt</b><span>One hunter per vulnerability class, in parallel, each loading its own knowledge base of 19.</span></li>
       <li><b>Chain</b><span>Combines findings into escalations: an SSRF plus cloud metadata becomes credential theft.</span></li>
       <li><b>Verify</b><span>Refutes first, then proves exploitability from evidence, with a PoC, CVSS and a fix.</span></li>
       <li><b>Report</b><span>README, JSON, SARIF for code scanning, HTML and PDF.</span></li>
       <li><b>Remember</b><span>Records verified findings and false positives, so the next run starts ahead.</span></li>
     </ol>
     <div class="classes" aria-label="Vulnerability classes">
-      <span>access control</span><span>SQLi</span><span>XSS</span><span>SSRF</span><span>injection</span><span>auth &amp; JWT</span><span>deserialization</span><span>path traversal</span><span>secrets</span><span>CSRF</span><span>XXE</span><span>open redirect</span><span>crypto</span><span>race conditions</span><span>file upload</span>
+      <span>access control</span><span>SQLi</span><span>XSS</span><span>SSRF</span><span>injection</span><span>auth &amp; JWT</span><span>deserialization</span><span>path traversal</span><span>secrets</span><span>CSRF</span><span>XXE</span><span>open redirect</span><span>crypto</span><span>race conditions</span><span>file upload</span><span>prompt injection</span><span>business logic</span><span>CI/CD</span><span>misconfiguration</span>
     </div>
   </section>
 

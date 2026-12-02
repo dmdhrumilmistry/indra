@@ -119,7 +119,7 @@ Details to paste into the form:
 - **Category:** security
 - **Description:** Multi-agent application-security review harness. A router
   skill dispatches to a full pipeline (recon, threat model, hunt, chain, verify, report)
-  backed by 15 per-class vulnerability knowledge bases, using Graft for codebase
+  backed by 19 per-class vulnerability knowledge bases, using Graft for codebase
   mapping and SCA tooling for SBOM and CVE data. Outputs README, JSON, SARIF,
   HTML, and PDF.
 

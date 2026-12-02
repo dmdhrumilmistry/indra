@@ -44,6 +44,10 @@ fn class_name(cls: &str) -> String {
         "crypto" => "Cryptographic misuse",
         "race-conditions" => "Race conditions",
         "file-upload" => "Unrestricted file upload",
+        "prompt-injection" => "Prompt injection and LLM application flaws",
+        "business-logic" => "Business logic flaws",
+        "ci-cd" => "CI/CD and supply-chain weaknesses",
+        "misconfig" => "Security misconfiguration",
         "dependency" => "Vulnerable dependencies",
         other => other,
     }

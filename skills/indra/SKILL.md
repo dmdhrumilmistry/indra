@@ -51,6 +51,10 @@ Prefer routing over doing the work inline - the specialized skills/agents carry 
 - crypto, weak hashing, insecure random, encryption misuse -> **crypto**
 - race condition, TOCTOU, concurrency bug -> **race-conditions**
 - file upload, unrestricted upload, malicious file -> **file-upload**
+- prompt injection, LLM security, jailbreak, agent or tool abuse, MCP, RAG, AI app -> **prompt-injection**
+- business logic, price or quantity tampering, coupon abuse, workflow bypass, refund abuse -> **business-logic**
+- CI/CD, GitHub Actions, pipeline, supply chain, pinned actions, dependency confusion -> **ci-cd**
+- misconfiguration, CORS, security headers, cookie flags, debug mode, Terraform, Kubernetes, Dockerfile -> **misconfig**
 - outdated/vulnerable dependency, CVE, SBOM -> handled in recon (**stage:recon** or full run)
 
 ## Steps

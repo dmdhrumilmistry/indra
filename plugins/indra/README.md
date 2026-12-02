@@ -3,7 +3,7 @@
 # indra
 
 Multi-agent application-security review for AI coding agents. It maps a codebase,
-hunts vulnerabilities against 15 per-class knowledge bases, chains findings into
+hunts vulnerabilities against 19 per-class knowledge bases, chains findings into
 escalations, verifies real impact, and writes a report.
 
 ## Install
@@ -123,7 +123,7 @@ payloads, false-positive filters, and remediation:
 
 `access-control` `auth` `crypto` `csrf` `deserialization` `file-upload`
 `injection` `open-redirect` `path-traversal` `race-conditions` `secrets` `sqli`
-`ssrf` `xss` `xxe`
+`ssrf` `xss` `xxe` `prompt-injection` `business-logic` `ci-cd` `misconfig`
 
 Invoke one directly when you already know the class, for example
 `sh-kb-sqli` or `sh-kb-ssrf`.

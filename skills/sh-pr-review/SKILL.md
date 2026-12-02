@@ -420,7 +420,7 @@ files only, and have it report which added or bumped packages carry known CVEs.
 ## Phase 3: routed hunting
 
 **Launch only the hunters whose class fired in triage.** This is the main cost lever; do
-not launch all fifteen out of habit.
+not launch all nineteen out of habit.
 
 **Narrow each hunter to what actually changed since the last review.** On a cache hit,
 split the PR's changed paths with `indra review cache changed` and give the hunter only the

@@ -88,7 +88,7 @@ indra/                           # this repository: a plugin marketplace + the i
 │   │   ├── sh-retest            # is a finding still there: reproducible, fixed or cannot confirm
 │   │   ├── sh-memory            # long-term graph memory across runs
 │   │   ├── sh-publish           # findings to Jira, Confluence, GitHub issues, Notion
-│   │   └── sh-kb-*  (15)        # per-vulnerability-class knowledge bases
+│   │   └── sh-kb-*  (19)        # per-vulnerability-class knowledge bases
 │   ├── agents/
 │   │   ├── sh-recon             # map: code graph, stack, SBOM/CVE, attack surface
 │   │   ├── sh-threat-modeler    # model: trust boundaries, controls, ranked threats, hunt plan
@@ -106,7 +106,8 @@ indra/                           # this repository: a plugin marketplace + the i
 
 access-control (IDOR/BOLA/priv-esc) &middot; sqli &middot; xss &middot; ssrf &middot; injection (cmd/code/SSTI/LDAP) &middot;
 auth (session/JWT) &middot; deserialization &middot; path-traversal (LFI/RFI) &middot; secrets &middot; csrf &middot; xxe &middot;
-open-redirect &middot; crypto &middot; race-conditions &middot; file-upload. Dependency CVEs and the SBOM are handled
+open-redirect &middot; crypto &middot; race-conditions &middot; file-upload &middot; prompt-injection (LLM apps, agents, MCP) &middot;
+business-logic &middot; ci-cd (pipelines, supply chain) &middot; misconfig (CORS, headers, IaC). Dependency CVEs and the SBOM are handled
 by the recon stage.
 
 ## Quick start
@@ -243,7 +244,7 @@ actually depends on them and saved on mechanical work. **This is the default - n
 |---|---|
 | recon | `sonnet` |
 | threat | `sonnet` |
-| hunt (per class) | `haiku` for pattern classes (secrets, crypto, open-redirect, csrf) · `sonnet` for source→sink tracing (sqli, xss, ssrf, injection, path-traversal, xxe, file-upload, auth) · `opus` for deep-logic classes (access-control, race-conditions, deserialization) |
+| hunt (per class) | `haiku` for pattern classes (secrets, crypto, open-redirect, csrf, misconfig) · `sonnet` for source→sink tracing (sqli, xss, ssrf, injection, path-traversal, xxe, file-upload, auth, ci-cd) · `opus` for deep-logic classes (access-control, race-conditions, deserialization, prompt-injection, business-logic) |
 | chain | `opus` |
 | verify | `opus` (the precision gate - kept strong) |
 | report | `haiku` |

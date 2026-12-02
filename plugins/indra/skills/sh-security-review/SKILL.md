@@ -1,6 +1,6 @@
 ---
 name: sh-security-review
-description: "Run the full multi-agent security review pipeline on a codebase - recon/mapping (Graft + SBOM/CVE), a threat model with trust boundaries that decides where to hunt, parallel vulnerability hunting backed by ~15 per-class knowledge bases, escalation chaining, impact verification, and reporting to README/JSON/SARIF/doc/PDF. Use when the user asks to security-review, audit, pentest, or find vulnerabilities in a codebase. Usually invoked via the indra skill."
+description: "Run the full multi-agent security review pipeline on a codebase - recon/mapping (Graft + SBOM/CVE), a threat model with trust boundaries that decides where to hunt, parallel vulnerability hunting backed by ~19 per-class knowledge bases, escalation chaining, impact verification, and reporting to README/JSON/SARIF/doc/PDF. Use when the user asks to security-review, audit, pentest, or find vulnerabilities in a codebase. Usually invoked via the indra skill."
 argument-hint: "[target path, default: cwd] [classes:sqli,xss,...] [stage:recon|threat|hunt|chain|verify|report|remember] [depth:quick|deep] [since:<git ref>] [threats:off] [reuse:off] [memory:off]"
 ---
 
@@ -71,9 +71,9 @@ Agent tool `model` parameter; if the resolved value is `inherit`, spawn without 
 
 | Tier | Classes | Model |
 |---|---|---|
-| pattern | secrets, crypto, open-redirect, csrf | haiku |
-| trace | sqli, xss, ssrf, injection, path-traversal, xxe, file-upload, auth | sonnet |
-| logic | access-control, race-conditions, deserialization | opus |
+| pattern | secrets, crypto, open-redirect, csrf, misconfig | haiku |
+| trace | sqli, xss, ssrf, injection, path-traversal, xxe, file-upload, auth, ci-cd | sonnet |
+| logic | access-control, race-conditions, deserialization, prompt-injection, business-logic | opus |
 
 **Presets** (a whole-pipeline shortcut; per-stage overrides still win over a preset):
 - `models:default` - the tables above (same as omitting the arg).

@@ -71,6 +71,15 @@ For `codebase-map.json`, use the `kind` values in state-files.md; for anything e
 - **crypto**: `md5`/`sha1` for passwords, `Math.random` for tokens, hardcoded IV/keys, ECB mode.
 - **auth/access-control**: session/JWT verification, permission checks, ownership checks.
 - **secrets**: hardcoded keys/passwords/tokens in source and config.
+- **prompt-injection**: model SDK calls (`messages.create`, `chat.completions.create`, `generate_content`), prompt
+  templates built from user or fetched text, tool definitions and handlers, agent frameworks, MCP tool handlers,
+  model output rendered as HTML or Markdown or passed to a shell, SQL, `eval` or template, shared vector stores.
+- **business-logic**: no sink; money, quota, coupon, refund and state-transition handlers that trust client
+  totals, flags or step order.
+- **ci-cd**: `pull_request_target`/`workflow_run` with checkout of PR code, `${{ github.event.* }}` in `run:`,
+  unpinned actions and images, broad `permissions`, `curl | sh`, unlocked installs, self-hosted runners.
+- **misconfig**: CORS origin reflection with credentials, debug flags, missing cookie flags and headers, exposed
+  actuator or admin routes, public buckets, `0.0.0.0/0`, wildcard IAM, privileged pods, root containers.
 
 ## 5. Framework defaults and security configuration
 - Auto-escaping templates (Jinja2/React/Rails) - reduces XSS risk except in raw sinks.
