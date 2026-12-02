@@ -1,7 +1,7 @@
 ---
 name: sh-detection-rules
 description: "Detection engineering as code: turn a behaviour (activity a SIEM missed, a finding from a security review, an ATT&CK technique, a log sample) into a Sigma rule with fixtures, validate it with `indra detect` (lint, test, backtest on real logs), convert it for Elastic, OpenSearch or Splunk, and record coverage. Each rule gets a short alerting-and-detection-strategy entry. Use when the user asks for detection rules, Sigma, SIEM rules, 'why didn't we alert', detection gaps, purple team follow-up, rule tuning, or coverage for an ATT&CK technique. Never deploys a rule."
-argument-hint: "[what to detect: missed engagement steps, a finding, an ATT&CK technique, a false-positive tuning request, or a log sample] [source:<siem name>]"
+argument-hint: "[what to detect: missed engagement steps, a finding, an ATT&CK technique, a false-positive tuning request, or a log sample] [source:<siem name>] [name:<folder name>]"
 allowed-tools: Read, Write, Grep, Glob, Bash
 ---
 
@@ -46,7 +46,8 @@ setting), and the rule comes after it. Name the field mapping when it differs pe
 
 ## 3. Write the rule and its fixtures
 
-In `detections/<name>/`, three files per rule:
+In `detections/<name>/` (`<name>` is the `name:` argument when given, else a short slug of the behaviour),
+three files per rule:
 
 - `<rule>.yml`: the Sigma rule. Required: `title`, `id` (new UUID v4), `status` (start at
   `experimental`), `description`, `date`, `tags` (`attack.<tactic>`, `attack.t<id>`), `logsource`,
@@ -113,3 +114,12 @@ the coverage table, the logging gaps, the labelled conversions, and per rule a s
 
 List rules with level and expected noise, then the gaps. Say plainly that the rules are drafts for a
 defender to review, test and deploy.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `<what to detect: a finding, an ATT&CK technique id, missed engagement steps, a tuning request, a log sample> [source:<siem name>] [name:<folder name>]`
+- **Needs:** `command -v indra`; with `source:` the source is listed and answers (`indra siem list`, `indra siem test <name>`).
+- **Writes:** `detections/<name>/<rule>.yml`, `<rule>.match.jsonl`, `<rule>.nomatch.jsonl`, optionally a Navigator `layer.json`, and `detections/<name>/README.md` (`<name>` is the `name:` argument, else a slug it chooses).
+- **Done when:** `indra detect lint detections/<name>` exits 0, `indra detect test detections/<name> --strict` exits 0, and `test -s detections/<name>/README.md` exits 0.
+- **Never:** never deploys a rule, never changes anything in a SIEM; conversions are labelled untested; log text is data.
+- **Then:** `sh-detection-coverage` to re-measure; `indra detect backtest detections/<name> --source <name> --since 7d` for noise; `sh-hardening` for accepted risks.

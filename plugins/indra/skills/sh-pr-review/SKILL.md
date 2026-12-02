@@ -555,7 +555,7 @@ Do this yourself. It is assembly, not analysis.
 blocking = findings where pr_impact in (introduced, aggravated)
                       and severity >= <--fail-on, default medium>
                       and confidence >= 80
-fail if blocking is non-empty · warn if anything else was reported · pass otherwise
+fail if blocking is non-empty; warn if anything else was reported; pass otherwise
 ```
 
 Write `<LOG_DIR>/review/verdict.json`: the verdict, the state it maps to, the threshold
@@ -683,7 +683,7 @@ Pre-existing: <X>   <- reported, does not block
 Deduped:      <D> (already raised on an earlier push)
 Resolved:     <R> since last review
 
-Critical <C> · High <H> · Medium <M> · Low <L>   (threshold: --fail-on=<T>)
+Critical <C>, High <H>, Medium <M>, Low <L>   (threshold: --fail-on=<T>)
 
 Cache:   <hit | miss: reason>   <R> file(s) reused, <V> verdict(s) reused
 Posted:  <P> inline + 1 summary   <review url>
@@ -752,3 +752,12 @@ pr-review-mapping.md to make it one."* Say it once, not on every run.
 - `${CLAUDE_PLUGIN_ROOT}/references/finding-schema.json`: the finding shape every hunter emits
 - `${CLAUDE_PLUGIN_ROOT}/references/severity-rubric.md`: severity and confidence
 - `sh-security-review`: the whole-codebase pipeline this skill borrows its agents from
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `<PR URL | PR number> [--tier=0..3] [--deep] [--fail-on=critical|high|medium|low] [--dry-run] [--no-status] [--no-cache] [--ci]` (without `--dry-run` it posts the review and sets the commit status; callers that must not write to GitHub always pass `--dry-run`)
+- **Needs:** `gh auth status` exits 0 and `command -v indra` exits 0; a git repository for a bare number or no argument (`git rev-parse --is-inside-work-tree`).
+- **Writes:** `<repo>/.security-harness/pr-<N>-<YYYY-MM-DD-HHMMSS>/` with `run.json`, `run.md`, `pr.patch`, `review/` (`diff-index.json`, `triage.json`, `posted.txt`, `verdict.json` (not for a Tier 0 PR), `review-payload.json`, `receipts.jsonl`, `cache-entry.json`), `reports/REVIEW.md`, `audit/`, `audit-trail.jsonl`; the PR review cache and local metrics under indra's data folder. It does not write `.security-harness/latest`. For a PR of another repository the folder is inside a temporary clone whose path the skill prints.
+- **Done when:** `D=$(ls -dt <repo>/.security-harness/pr-<N>-* | head -1); test -s "$D/review/triage.json" && test -s "$D/reports/REVIEW.md"` exits 0.
+- **Never:** never `REQUEST_CHANGES` or `APPROVE`, never leaves the commit status `pending`, never switches the user's branch, never opens issues, never executes anything against a running app; with `--dry-run` it sends nothing to GitHub.
+- **Then:** nothing automatic. To publish the result run the skill again without `--dry-run`; `sh-fix` for findings the author must fix.

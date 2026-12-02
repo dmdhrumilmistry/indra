@@ -93,3 +93,12 @@ No publishing step is needed: an indra memory vault *is* an Obsidian vault. Open
 `<TARGET>/.security-harness/memory` (or the global vault, `indra mem where`) as a vault in
 Obsidian. To bring an existing Obsidian vault, Notion export or GitHub wiki into indra memory,
 use `indra mem import <folder>` (see the sh-memory skill).
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `[jira|github|confluence|notion] [<run dir, default: the latest run>] [<min severity, default medium>]`
+- **Needs:** the destination's MCP server connected (its tools are listed in the session), `command -v indra`, and `test -s <run dir>/verified.jsonl`.
+- **Writes:** nothing on disk except an appended memory line per item (`indra mem --vault <target>/.security-harness/memory append ...`); it creates or updates items in the destination only after an explicit yes.
+- **Done when:** `indra publish plan <run dir> --to <destination>` exits 0 and prints the plan; the items exist only after the user confirmed the list.
+- **Never:** never creates anything without an explicit yes, never publishes `evidence`, `payload`, `poc`, `data_flow`, code or secrets, never edits unrelated issues or pages.
+- **Then:** nothing.

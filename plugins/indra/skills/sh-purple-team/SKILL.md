@@ -1,7 +1,7 @@
 ---
 name: sh-purple-team
 description: "Plan and run a purple-team exercise that validates detections: pick techniques from the threat model, the detection backlog or the user, write a benign and reversible test case for each (expected telemetry, expected rule, cleanup, stop condition), get a human to approve the plan, run the cases one at a time inside an authorized indra engagement, then check what the SIEM saw and score each as detected, detected late or missed, with the reason. Use when the user asks for a purple team exercise, to validate detections, or an attack simulation. Runs test actions only inside an engagement with written scope, window and authorization; outside one it produces the plan only."
-argument-hint: "[techniques:T1059,T1110 | from:threat-model|backlog] [engagement:<id>] [source:<siem name>]"
+argument-hint: "[techniques:T1059,T1110 | from:threat-model|backlog] [engagement:<id>] [source:<siem name>] [mode:plan]"
 allowed-tools: Read, Write, Grep, Glob, Bash
 ---
 
@@ -20,6 +20,7 @@ outside them.
 - **Inside an engagement:** read its scope and window first. Anything not named in scope is out.
 - **Outside one (or the engagement has ended or not started):** write the plan only. Say that nothing was
   run and why. Never run a test case without it.
+- **With `mode:plan`** (even inside an engagement): write the plan only, stop after step 2, and run nothing.
 - Nothing against production unless the engagement's scope names it.
 
 ## 1. Pick techniques
@@ -110,3 +111,12 @@ time. For a miss, give the reason:
 
 Then tell the user the counts (detected, late, missed), the top misses with their reasons, and which skill
 takes each follow-up.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `[techniques:T1059,T1110 | from:threat-model|backlog] [engagement:<id>] [source:<siem name>] [mode:plan]`
+- **Needs:** to run test cases: `[ -n "$INDRA_ENGAGEMENT" ]` (inside an authorized engagement) and a human who approved the plan; for the plan only: nothing (`indra siem list` helps check telemetry).
+- **Writes:** `purple/<date>-<slug>/plan.md`; only after approval and inside an engagement also `results.md`.
+- **Done when:** plan: `test -n "$(find purple -name plan.md -newer <file touched before the call>)"` exits 0 and no `results.md` sits beside it; run: `test -s <that folder>/results.md` exits 0.
+- **Never:** runs test actions only inside an engagement, only the approved ones, one at a time; nothing destructive, persistent or against data; `mode:plan` runs nothing.
+- **Then:** `sh-detection-rules` for misses with reason `telemetry, no rule` or `rule too narrow`; `sh-hardening` for `no telemetry` misses.

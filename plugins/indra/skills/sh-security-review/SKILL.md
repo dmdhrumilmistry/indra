@@ -86,7 +86,7 @@ comma-separated, combinable with a preset (granular wins). For the hunt stage:
 - `hunt=<model>` flattens **all** hunters to one model (disables tiering).
 - `hunt.pattern=<model>`, `hunt.trace=<model>`, `hunt.logic=<model>` override an individual tier.
 
-Examples: `models:cheap` · `models:verify=opus,hunt=sonnet` · `models:max` ·
+Examples: `models:cheap`, `models:verify=opus,hunt=sonnet`, `models:max`,
 `models:report=sonnet,hunt.pattern=sonnet`.
 
 Resolve the effective model map at Stage 0, record it in `scope.json` under `models`, and include it in the
@@ -301,3 +301,12 @@ not paste `recon.md`, `codebase-map.json` or findings into an agent's prompt.
 - A subagent that returns nothing useful or dies: retry once with a tightened prompt; if it still fails,
   record the gap in the final report rather than blocking the whole run.
 - Never fabricate findings, PoCs, or verification verdicts. "No candidates found" is a valid, honest result.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `<target> [classes:a,b] [stage:recon|threat|hunt|chain|verify|report|remember] [depth:quick|deep] [since:<git ref>] [threats:off] [reuse:off] [memory:off] [models:<preset or stage=model,...>]`
+- **Needs:** a target folder with source (`test -d <target>`); for `stage:<name>` an earlier run (`test -s <target>/.security-harness/latest`). Optional tools degrade (`indra --version` for memory, `graft version`, `syft`, a CVE scanner).
+- **Writes:** `<target>/.security-harness/latest` (holds the run id) and `<target>/.security-harness/<run-id>/` with `scope.json`, `capabilities.json`, `recon.md`, `codebase-map.json`, `sbom.json` (when built), `threat-model.json`, `threat-model.md`, `focus-<class>.md`, `recall-<class>.md`, `attempts.md`, `findings.jsonl`, `chains.md`, `verified.jsonl`, `reports/` (`README.md`, `findings.json`, `results.sarif`, `report.html`, `report.pdf`, `report.docx` when pandoc exists); `<target>/.security-harness/memory/` (Stage 6, when `indra` exists); a `.security-harness/` line in `.gitignore`.
+- **Done when:** `RUN=$(cat <target>/.security-harness/latest); test -s "<target>/.security-harness/$RUN/reports/README.md"` exits 0. The counts are in `<target>/.security-harness/$RUN/verified.jsonl` (one JSON object per line, field `status`); a missing `verified.jsonl` means no candidate was found.
+- **Never:** no live attacks, no sending source or findings anywhere, no fabricated findings or verdicts.
+- **Then:** `sh-attack-surface` (`<target> run:<run-id>`), `sh-fix` (`run:<run dir> finding:<ids>`), `sh-hardening` (`<target> from:all`), `sh-publish` (`<destination> <run dir>`).

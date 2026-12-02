@@ -1,7 +1,7 @@
 ---
 name: sh-hardening
 description: "Hardening plans: turn security review findings, a threat model, an engagement's results and detection gaps into a prioritised list of fixes and hardening steps, each with the change to make, why (the finding, threat or gap it closes), the effort, the risk of the change, and how to verify it. Use when the user asks what to fix first, for a remediation or hardening plan, secure configuration, or how to reduce the attack surface of a system or codebase."
-argument-hint: "[target path or run] [from:findings|threat-model|engagement|all]"
+argument-hint: "[target path or run] [from:findings|threat-model|engagement|all] [incident:<report.md path>]"
 allowed-tools: Read, Write, Grep, Glob, Bash
 ---
 
@@ -21,8 +21,8 @@ change nothing yourself unless the user asks for a specific fix.
 - **Detection coverage gaps:** `indra detect coverage detections --want <techniques>` (or a
   `detections/coverage/<date>-coverage.md` from `sh-detection-coverage`): techniques wanted but missing
   point at controls that would also prevent or limit the behaviour.
-- **Incident lessons:** the post-incident review of an `sh-incident-response` report: its root cause and
-  the hardening it names.
+- **Incident lessons:** the post-incident review of an `sh-incident-response` report (pass its path as
+  `incident:<path>`): its root cause and the hardening it names.
 - **The code and configuration themselves:** read them to make each step concrete (the file, the setting,
   the line).
 
@@ -63,3 +63,12 @@ change nothing yourself unless the user asks for a specific fix.
    items up or down.
 
 Never weaken a control to make a fix easier, and never include secrets or credentials in the plan.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `[<target path or run dir>] [from:findings|threat-model|engagement|all] [incident:<report.md path>]`
+- **Needs:** nothing mandatory: it uses whatever exists (`<target>/.security-harness/<run>/verified.jsonl`, `threat-model.json`, `detections.json` of an engagement, `detections/coverage/*.md`, an incident report); `test -e <path>` for each input you name.
+- **Writes:** `hardening/<date>-plan.md` in the current folder.
+- **Done when:** `test -n "$(find hardening -name '*-plan.md' -newer <file touched before the call>)"` exits 0.
+- **Never:** changes nothing itself unless the user asks for a specific fix, never weakens a control, never puts secrets in the plan.
+- **Then:** `sh-detection-rules` for the compensating detections the plan names; `sh-fix` for items that are code changes.

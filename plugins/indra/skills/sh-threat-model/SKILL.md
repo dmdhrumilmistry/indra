@@ -46,3 +46,12 @@ model. The modelling is done by the `sh-threat-modeler` agent; the mapping by `s
 
 - Static analysis of code and documents the user controls. No live testing.
 - Never fabricate components, flows or controls. "Not found in the code" is a valid answer.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `<target> [design:<doc path>] [since:<git ref>] [models:threat=<model>] [models:recon=<model>]`
+- **Needs:** a target folder (`test -d <target>`) or a design document (`test -f <path>`).
+- **Writes:** `<target>/.security-harness/latest` and `<target>/.security-harness/<run-id>/` with `scope.json` (`mode: threat-model`), `recon.md`, `codebase-map.json`, `threat-model.json`, `threat-model.md`, `focus-<class>.md`; a copy of the threat model in `<target>/.security-harness/`.
+- **Done when:** `RUN=$(cat <target>/.security-harness/latest); test -s "<target>/.security-harness/$RUN/threat-model.json"` exits 0 and `jq -e . <that file>` exits 0 (valid JSON; the open threats are the entries of `.threats` whose `status` is `open`).
+- **Never:** static analysis of code and documents only, no live testing, no invented components, flows or controls.
+- **Then:** `sh-security-review` with `stage:hunt <target>` (hunts the open threats of this run), `sh-hardening` (`<target> from:threat-model`), `sh-detection-coverage` (`from:threat-model`), `sh-publish`.

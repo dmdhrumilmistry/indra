@@ -162,3 +162,12 @@ note gets `source: <kind>:<path>` so you can tell where it came from. To send fi
 way, to Jira, Confluence, GitHub issues or Notion, use the `sh-publish` skill.
 
 All commands accept `--json`. Names resolve by id, title, alias or slug, case-insensitively.
+
+## Contract (for sh-autopilot and other callers)
+
+- **Call with:** `record <run dir> <target>`, `recall <query> <target>`, `remember <learning> <target>` or `graph <target>`
+- **Needs:** `command -v indra` (without it the skill is skipped, never replaced by hand-written vault files); for `record` `test -s <run dir>/verified.jsonl`.
+- **Writes:** notes in `<target>/.security-harness/memory/` (the target vault) and, for portable learnings only, the global vault (`indra mem where`); `graph` writes `<run dir>/reports/memory-graph.html`.
+- **Done when:** `test -n "$(find <target>/.security-harness/memory -name '*.md' -newer <file touched before the call>)"` exits 0 (for `record` and `remember`).
+- **Never:** never stores secrets, credentials, tokens or PII in either vault; never puts target code, paths or names in the global vault; never blocks a review.
+- **Then:** nothing.
