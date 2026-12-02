@@ -76,6 +76,7 @@ indra/                           # this repository: a plugin marketplace + the i
 ├── plugins/indra/               # the indra plugin
 │   ├── skills/
 │   │   ├── indra                # /indra - the entry point, routes any appsec request
+│   │   ├── sh-autopilot         # one request in: picks a flow and runs the other skills in order
 │   │   ├── sh-security-review   # the pipeline orchestrator (stages 0-6)
 │   │   ├── sh-pr-review         # review one pull request, post inline comments
 │   │   ├── sh-threat-model      # threat model: data flows, trust boundaries, STRIDE threats
@@ -83,8 +84,11 @@ indra/                           # this repository: a plugin marketplace + the i
 │   │   ├── sh-log-triage        # blue team: alert triage and threat hunting, read-only
 │   │   ├── sh-incident-response # blue team: scope, timeline, containment plan, playbooks
 │   │   ├── sh-detection-coverage # blue team: ATT&CK coverage, detection backlog, Navigator layer
+│   │   ├── sh-threat-hunt       # blue team: hypothesis-driven hunts in logs, with a hunt log
+│   │   ├── sh-purple-team       # blue team: validate detections; tests only inside an engagement
 │   │   ├── sh-hardening         # blue team: an ordered, verifiable fix plan
 │   │   ├── sh-attack-surface    # what an attacker can reach; which CVEs and findings actually impact
+│   │   ├── sh-fix               # verified findings to root-cause fixes with regression tests, on a branch
 │   │   ├── sh-retest            # is a finding still there: reproducible, fixed or cannot confirm
 │   │   ├── sh-memory            # long-term graph memory across runs
 │   │   ├── sh-publish           # findings to Jira, Confluence, GitHub issues, Notion
@@ -222,6 +226,19 @@ Or call the pipeline directly:
 /sh-threat-model .                       # a threat model on its own
 /sh-threat-model . design:docs/payments.md   # threat-model a design before it is built
 ```
+
+### Autopilot
+
+Not sure which skill to use, or want the whole sequence? Give `sh-autopilot` a request in plain words.
+It picks a flow, runs the other skills in order with a check after each step, and writes a report:
+
+```
+/sh-autopilot secure this repo
+/sh-autopilot start my shift source:wazuh-prod
+/sh-autopilot secure this repo dry-run   # print the steps, run nothing
+```
+
+It never pushes, deploys a rule or takes a response action. See the [autopilot guide](docs/guides/autopilot.md).
 
 ### Threat model and trust boundaries
 
@@ -422,7 +439,8 @@ how remote execution stays safe.
 the board, graph workflows). **Guides:** [handling agent processes](docs/guides/processes.md) (watching, stopping, logs,
 capacity, troubleshooting), [pivoting agents](docs/guides/pivoting.md),
 [local models with Ollama](docs/guides/local-models.md),
-[reviewing pull requests from the console](docs/guides/review-loop.md), and
+[reviewing pull requests from the console](docs/guides/review-loop.md),
+[autopilot](docs/guides/autopilot.md), [blue team and detection as code](docs/guides/blue-team.md), and
 [knowledge base and integrations](docs/guides/knowledge-base.md). What is still being finished is
 tracked in [the checklist](docs/checklist.md).
 

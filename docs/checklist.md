@@ -195,10 +195,20 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
 - [x] Skills `sh-incident-response` and `sh-detection-coverage`; `sh-detection-rules`,
       `sh-log-triage` and `sh-hardening` updated; variant hunting and detection signals in all 15
       `sh-kb-*` knowledge bases
+- [x] Correlation rules in `indra detect` (`event_count`, `value_count`, `temporal`,
+      `temporal_ordered`), with sequence fixtures; the old `| count()` syntax stays unsupported
+- [x] Built-in field maps (`--map ecs`, `--map wazuh`) and `indra detect maps`
+- [x] `indra detect new`, `--format github|junit` on `lint` and `test`, `coverage --detections`, and a
+      lint warning for rules that match only an indicator
+- [x] `indra siem timeline`, `compare` and `silent`; MCP tools `siem_timeline`, `siem_compare` and
+      `siem_silent`
+- [x] `indra ioc extract --format stix`
+- [x] Skills `sh-fix`, `sh-threat-hunt`, `sh-purple-team` and `sh-autopilot`; Contract blocks in every
+      skill; four new vulnerability classes (19 `sh-kb-*` knowledge bases)
 - [ ] A console page for detections and coverage
-- [ ] Aggregation and correlation rules in `indra detect`
-- [ ] Built-in field maps (ECS, Wazuh)
 - [ ] `indra detect backtest` on Splunk (it prints the SPL to run there today)
+- [ ] Correlation results in the `github` and `junit` output of `indra detect test --events`
+- [ ] Correlation backtests on search sources (Elastic, OpenSearch, Wazuh)
 
 ## Not planned yet (the docs say so)
 
