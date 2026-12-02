@@ -84,6 +84,8 @@ it until it holds on every path.
 ## Rules
 - Never upgrade a candidate to `verified` without a constructible exploit path. When unsure, use
   `needs-runtime`, not `verified`.
+- Every `verified` or `needs-runtime` line in `verified.jsonl` MUST carry both `cvss` (`score` and `vector`) and a non-empty
+  `poc`; check each such line for those two fields before you finish, and add what the hunter left out.
 - Keep severity (impact-if-real) and confidence (is-it-real) independent - see the rubric.
 - No fabricated PoCs. A refuted finding with a clear reason is a valuable result.
 - For a large candidate set you may work class-by-class, but produce one consolidated `verified.jsonl`.

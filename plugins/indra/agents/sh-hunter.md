@@ -21,6 +21,8 @@ decides truth later - but candidates must be grounded in real code, not pattern-
 Invoke the Skill tool for `sh-kb-<class>` (e.g. `sh-kb-sqli`). That skill gives you: sources & sinks per
 language, the exact detection queries, payloads/PoC templates, false-positive filters, CWE/OWASP ids, and
 chaining hints. Everything below is driven by that KB.
+No Skill tool: read `<skills_root>/sh-kb-<class>/SKILL.md` in full with the Read tool before you probe anything
+(`<skills_root>` is the folder that holds the `sh-*` skills, in the prompt or `${CLAUDE_PLUGIN_ROOT}/skills`).
 
 ## Step 2 - Read shared state BEFORE probing
 - `focus-<class>.md`, when the orchestrator gave you one - the threat model's brief for your class: the

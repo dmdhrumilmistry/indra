@@ -296,6 +296,40 @@ not paste `recon.md`, `codebase-map.json` or findings into an agent's prompt.
 - The router (`indra`) may call this skill with a narrowed scope for targeted requests
   ("find SQLi in ./src") - honor `classes:` and skip irrelevant stages (e.g. chaining a single class).
 
+## Without subagents or a Skill tool (literal steps)
+
+Use this section when you cannot spawn subagents (no Agent or Task tool) or have no Skill tool. The same files are
+written; nothing in the contract changes. `<plugin_root>` is the folder that holds `agents/` and `references/` (the
+parent of the `skills/` folder this file is in; under `sh-autopilot` it is `sget plugin_root`). `<skills_root>` is the
+folder that holds the `sh-*` skills (the parent of this skill's folder; `sget skills_root`). Where a file says
+`${CLAUDE_PLUGIN_ROOT}` and that variable is empty, read `<plugin_root>`.
+
+1. Run Stage 0 as written, with these literal values in `scope.json`: `models` is
+   `{"setup":"inherit","recon":"inherit","threat":"inherit","hunt":"inherit","chain":"inherit","verify":"inherit","report":"inherit"}`
+   (`inherit` for every stage, whatever `models:` said), and `commit` is the output of `git rev-parse HEAD`, or the empty
+   string `""` when that command fails (no commits, or not a git repository).
+2. Run the stages in order, yourself. For each stage read the whole agent file and follow it with the inputs the
+   orchestrator would pass (`run_dir` and so on): recon = `<plugin_root>/agents/sh-recon.md`, threat =
+   `<plugin_root>/agents/sh-threat-modeler.md`, hunt = `<plugin_root>/agents/sh-hunter.md` (once per class, one class
+   after the other), chain = `<plugin_root>/agents/sh-chainer.md`, verify = `<plugin_root>/agents/sh-verifier.md`, report =
+   `<plugin_root>/agents/sh-reporter.md`. Then Stage 6.
+3. Before hunting a class, read `<skills_root>/sh-kb-<class>/SKILL.md` in full, once per class.
+4. Memory recall is not optional: when `indra --version` succeeds and `memory:off` was not given, run these exact
+   commands for each class to be hunted, before hunting it (`<frameworks>` is `stack.frameworks` of `codebase-map.json`,
+   `<sinks>` the sink names of that class in it). Empty vaults are fine: the output says `Nothing relevant`.
+
+   ```bash
+   TV="<TARGET>/.security-harness/memory"
+   { indra mem --vault "$TV" recall "<class> <frameworks> <sinks>" -n 8 --max-chars 5000
+     indra mem recall "<class> <frameworks>" -n 5 --max-chars 2500
+     indra lessons --target "<TARGET>" --class "<class>"; } > "<run_dir>/recall-<class>.md"
+   ```
+5. PDF: the only PDF engines are the commands `wkhtmltopdf`, `pandoc`, and headless Chrome (`google-chrome`, `chromium`,
+   `chromium-browser` or `chrome`, run with `--headless --print-to-pdf`). Nothing else counts. An engine counts only when
+   its command leaves a non-empty `reports/report.pdf`. When none does, write no `report.pdf`, keep `report.html`, set
+   `pandoc`, `wkhtmltopdf` and `chrome` to `false` in `capabilities.json`, and put this line in `reports/README.md`:
+   `PDF skipped: no PDF engine is installed (wkhtmltopdf, pandoc or headless Chrome); to make one run: wkhtmltopdf report.html report.pdf`.
+
 ## Failure handling
 
 - A subagent that returns nothing useful or dies: retry once with a tightened prompt; if it still fails,
