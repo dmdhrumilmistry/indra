@@ -4926,7 +4926,7 @@ level: medium
     fn new_writes_a_rule_that_lints_with_warnings_only() {
         let d = scratch("new");
         let dir = d.join("rules");
-        run_new(
+        let _ = run_new(
             &dir,
             "Suspicious \"PowerShell\" Use",
             "category=process_creation,product=windows",
