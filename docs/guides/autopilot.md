@@ -40,9 +40,9 @@ forms it understands:
 | a request in plain words | `secure this repo`, `review PR 42`, `we think host web-01 is compromised`. Every word that is not one of the forms below is part of the request, and the request chooses the flow |
 | a folder | The target. A word is the target only if it is `.`, starts with `/`, `./`, `../` or `~`, or contains a `/` and is an existing folder. The first such word wins; a later one becomes part of the request. The default is the current folder. The path may not contain a space (the run stops and says so) |
 | `source:<name>` | The SIEM source to use, as `indra siem list` names it. A name that is not configured stops the run and lists the configured names. Without it, the first configured source is used, and only if it passes `indra siem test`. In `shift` it also limits the run to that one source; without it `shift` goes through every configured source |
-| `config:<path>` | The `indra.toml` that holds the sources. A relative path is read from the folder you started in. A file that does not exist is noted and ignored |
+| `config:<path>` | The `indra.toml` that holds the sources. A relative path is read from the folder you started in. A file that does not exist is noted and ignored. indra has no environment variable for the config path, so autopilot adds `--config <path>` itself to its own commands and tells every called skill to add it to the `indra siem`, `indra ioc sweep` and `indra detect backtest` commands it runs (a `config:` line in each skill row) |
 | `flow:<name>` | Skip the guessing and run this flow |
-| `dry-run` | Print the steps it would run and which would be skipped, write them to `PLAN.md`, and stop. Nothing runs |
+| `dry-run` | Print the steps it would run and which would be skipped, write them to `PLAN.md`, and stop. No skill and no row runs. It writes only the run folder (`state.json`, `steps.md` with its header, `prelude.sh`, `marks/0`) and `PLAN.md`; there is no `REPORT.md` and no final message, the plan table is the last output |
 | `resume` | Continue the last run whose status is `running` or `stopped`. See [Resume](#resume) |
 | `ask:never\|gates\|always` | How much it asks. `gates` is the default; any other value is replaced by `gates`. See [Where it asks](#where-it-asks) |
 
@@ -52,8 +52,8 @@ runs `everything`.
 ## The flows
 
 The first row that matches your words (whole words, any case) wins, in this order: `pr` (also a PR URL or a
-number after `pr`), `incident`, `alert`, `shift`, `hunt`, `purple`, `coverage`, `rules`, `fix`, `retest`,
-`harden`, `threat-model`, `review`, `everything`. A `flow:<name>` always wins.
+number after `pr`), `incident`, `alert`, `shift`, `hunt`, `purple`, `coverage`, `rules`, `harden`, `retest`,
+`fix`, `threat-model`, `review`, `everything`. A `flow:<name>` always wins.
 
 | Flow | Say something like | What it runs |
 |---|---|---|
@@ -169,8 +169,8 @@ row that has on-failure `stop`.
 | S4-`<source>` | `shift_alerts`: writes `alerts.txt` (rules to triage) and `tuning.txt` (noisy rules, at most 3) | S1 done and the source had events in 24 hours | skip |
 | S5-`<source>` | `sh-log-triage` of the rules in `alerts.txt`, at most the incident budget left | S4 done and `alerts.txt` not empty | skip |
 | S5b-`<source>` | `shift_count`: adds them to the incident count | S5 done | skip |
-| S6-`<source>` | `sh-detection-rules` tuning request for the rules in `tuning.txt`, at most 3 rules, named `tuning-<source>` | rule budget left, `tuning.txt` not empty | skip |
-| S6b-`<source>` | `r_new_rule tuning-<source>` | S6 done | skip |
+| S6-`<source>` | `sh-detection-rules` tuning request for the rules in `tuning.txt`, at most 3 rules, named `tuning-<source>`. Done when it wrote a rule file that passes lint and test, or a `README.md` with a line starting `No rule change proposed:` (no filter was justified; the row is `done`, note `no change proposed`) | rule budget left, `tuning.txt` not empty | skip |
+| S6b-`<source>` | `r_new_rule tuning-<source>` | S6 done and a rule file exists (skipped after `no change proposed`) | skip |
 | S7 | `write_handover`: writes `HANDOVER.md` | always | stop |
 | S8 | Final report | always | stop |
 
@@ -337,11 +337,11 @@ design decision (`sh-fix`) means that finding is left, and it goes under "needs 
 | Gate | When | Question (as printed) | Answers | Default |
 |---|---|---|---|---|
 | G0 | `ask:always`, before the first row | `Autopilot will run flow <flow> on <work_dir> and write only under autopilot/<run-id> and the skills' output folders. Start?` | 1 Yes, 2 No (ends, status `stopped`) | 1 |
-| G1 | row E4 or F2, only when there are fixable ids and the folder is a git repository | `Autopilot can fix <n> verified critical or high findings (<ids>) by changing code on a new branch indra/fixes-<run-id>. Nothing is committed or pushed. Fix them now?` | 1 Yes, on the new branch, 2 No, skip the fixes | 1, but 2 when the working tree has uncommitted changes or the folder is not a git repository. Answer 2 records the row as skipped. If the branch cannot be made, the answer becomes 2 |
-| G2 | row PU2, only inside an engagement | `An engagement is active. The plan is in <purple dir>/plan.md; read it first. Answering 2 records you as its approver. Run its test cases against the engagement scope now? Each case is one benign, reversible action and every action is logged.` | 1 No, plan only, 2 Yes, run the plan | 1 |
-| G3 | row A6 (verdict `malicious`) or HU3 (verdict `confirmed`) | `The verdict is <malicious or confirmed>. Start the incident flow (scope, timeline, indicators, a response plan for humans)? The agent takes no response action.` | 1 Yes, 2 No, stop with the triage report | 1 |
-| G4 | row E0 or RV0, when a review finished less than 24 hours ago | `A security review of this code finished less than 24 hours ago (<review run id>).` | 1 Reuse it, 2 Run a new full review | 1 |
-| G5 | flow choice, when no keyword matched and `ask` is not `never` | `I could not tell what you want. Which flow?` | 1 everything, 2 review, 3 pr, 4 threat-model, 5 fix, 6 retest, 7 harden, 8 shift, 9 alert, 10 incident, 11 hunt, 12 purple, 13 coverage, 14 rules | 1 (`everything`) |
+| G1 | row E4 or F2 (`ask` is `gates` or `always`), only when there are fixable ids and the folder is a git repository | `Autopilot can fix <n> verified critical or high findings (<ids>) by changing code on a new branch indra/fixes-<run-id>. Nothing is committed or pushed. Fix them now?` | 1 Yes, on the new branch, 2 No, skip the fixes | 1, but 2 when the working tree has uncommitted changes or the folder is not a git repository. Answer 2 records the row as skipped. If the branch cannot be made, the answer becomes 2 |
+| G2 | row PU2 (`ask` is `gates` or `always`), only inside an engagement | `An engagement is active. The plan is in <purple dir>/plan.md; read it first. Answering 2 records you as its approver. Run its test cases against the engagement scope now? Each case is one benign, reversible action and every action is logged.` | 1 No, plan only, 2 Yes, run the plan | 1 |
+| G3 | row A6 (verdict `malicious`) or HU3 (verdict `confirmed`), only when that is the verdict (`ask` is `gates` or `always`) | `The verdict is <malicious or confirmed>. Start the incident flow (scope, timeline, indicators, a response plan for humans)? The agent takes no response action.` | 1 Yes, 2 No, stop with the triage report | 1. The incident flow only writes advice for humans and takes no response action, so starting it without a question (`ask:never`) is within the rules |
+| G4 | row E0 or RV0 (`ask` is `gates` or `always`), when a review finished less than 24 hours ago | `A security review of this code finished less than 24 hours ago (<review run id>).` | 1 Reuse it, 2 Run a new full review | 1 |
+| G5 | flow choice only (no row), when no keyword matched and `ask` is `gates` or `always` | `I could not tell what you want. Which flow?` | 1 everything, 2 review, 3 pr, 4 threat-model, 5 fix, 6 retest, 7 harden, 8 shift, 9 alert, 10 incident, 11 hunt, 12 purple, 13 coverage, 14 rules | 1 (`everything`) |
 
 ## How a step runs
 
@@ -349,8 +349,11 @@ Autopilot works one row at a time and carries only one value, the row id.
 
 1. `next_row` prints the next row that is not finished: its id, kind (`skill`, `cmd`, `gate` or `report`),
    the skill or command, the arguments with every placeholder filled in, the run-only-if tests, the
-   done-when check and the on-failure cell. The last line starts with `DO:`. A `RETRY:` line says the first
-   try failed and what to add to the arguments.
+   done-when check and the on-failure cell. The last line starts with `DO:`: `DO: RUN` (run the row),
+   `DO: SKIP` (record it as skipped) or `DO: FLOW COMPLETE` (no row is left: print the `final_message`
+   output; `next_row` exits 0 there). A `RETRY:` line says the first try failed and what to add to the
+   arguments. A placeholder with no value yet is printed as `(not set)`. A gate's question is printed only when
+   the gate's condition is true.
 2. `DO: SKIP ...`: it runs `skip_row <id>`, which records the row as skipped, and asks `next_row` again.
 3. `DO: RUN ...`: it opens the row with `step_begin <row id>`. This stores the open step in
    `autopilot/<run-id>/open_step` and the start time in `marks/<n>`. It refuses when another step is open or
@@ -373,15 +376,18 @@ Autopilot works one row at a time and carries only one value, the row id.
 | Case | What happens |
 |---|---|
 | Row with on-failure `skip` fails | It is recorded as `failed` and the run goes on |
-| Row with on-failure `retry` fails | It is offered once more with a `RETRY:` line. A second failure stops the run |
+| Row with on-failure `retry` fails | It is offered once more with a `RETRY:` line. A second failure stops the run (status `stopped`) |
+| Row with on-failure `skip` fails | The row stays `failed` and the flow goes on; it is not offered again |
 | Row with on-failure `stop` fails | The run stops |
 | Three failed steps in a row | The run stops. A `done` row resets the count, a `skipped` row does not |
-| The 40th skill call | `step_begin` refuses a skill row, sets the status `stopped` and goes to the report |
+| The 40th skill call | `next_row` offers no more skill rows, sets the status `stopped` and goes to the report (`step_begin` refuses a skill row too) |
 | A skill is not found | The row is `failed`, note `skill not found` (the name is tried as `indra:<name>` too) |
 
 A stopped run still gets a report: after the stop, `next_row` offers only the report row. The report lists
 every failed and skipped row with its note and says `sh-autopilot resume`. A run that reaches the end has
-status `complete`, which does not mean every row succeeded: the report lists the failed ones.
+status `complete` when no row ended failed and `complete-with-failures` when at least one did (a row that
+failed and then succeeded on its retry does not count); the report lists the failed ones. Neither is
+resumable, so for those the report gives the exact command to start the flow again instead of `resume`.
 
 ## Files it writes
 
@@ -390,18 +396,20 @@ the UTC date and time and the first words of your request (and an `x` is added u
 folder is never reused or deleted). The skills write their own output folders as they always do
 (`.security-harness/`, `detections/`, `triage/`, `incidents/`, `hunts/`, `fixes/`, `hardening/`, `purple/`),
 and the rest of the closed list above applies. Autopilot adds `autopilot/` to `.git/info/exclude` (not in
-`dry-run`), so it never shows as an untracked folder.
+`dry-run`, where the folder shows as untracked), so it never shows as an untracked folder in a real run.
 
 | File | What it holds |
 |---|---|
-| `state.json` | The run's state: status (`running`, `stopped`, `complete` or `dry-run`), the flow and how it was chosen, what it found about your machine, git state, counts, lists of finding ids, techniques, gaps and rules, the consecutive failure count |
+| `state.json` | The run's state: status (`running`, `stopped`, `complete`, `complete-with-failures` or `dry-run`), the flow and how it was chosen, what it found about your machine, git state, counts, lists of finding ids, techniques, gaps and rules, the consecutive failure count |
 | `steps.md` | The ledger: one row per step with its number, flow step, what ran (skill name, `cmd:<function>`, `gate:<G>` or `report`), start and end time, result (`done`, `skipped` or `failed`), evidence and a note |
 | `prelude.sh` | The shell file every step loads: the flow data, the helper functions and the checks. Copied from the skill with `sed`, never retyped |
 | `open_step` | The step that is open right now (number, row id, label). It exists only between `step_begin` and `step_end`; a run cut off mid-step leaves it behind, and `resume` closes it as failed |
 | `marks/` | Time markers: `0` is the start of the run, `<n>` the start of ledger step n (the checks look for files newer than it), `hunt.before` the length of `hunts/LOG.md` before a hunt |
 | `verdicts.txt` | One line per triage or hunt verdict (`kind\|file\|verdict`). The state `verdict` is the worst of them, and the report and handover list every line |
 | `PLAN.md` | With `dry-run`: the steps and which would run |
-| `REPORT.md` | The final report, written at the end of every flow, also a stopped one |
+| `REPORT.md` | The final report, written at the end of every flow that runs rows, also a stopped one (not by a dry run) |
+| `chk/` | The result of each done-when check that succeeded for a step, so a second call for the same step prints the same result and changes nothing |
+| `reopen.txt` | Written by `resume` when the report row was already recorded: the report row is run again so the report is rewritten last |
 | `HANDOVER.md` | `shift` only: the handover note |
 | `validate/` | Per drafted rule: `<rule>.lint.txt`, `<rule>.test.txt`, and with a source `<rule>.backtest.json`, `.backtest.err` and `<rule>.note.txt` (`silent in 7d`, `noisy: N hits in 7d, needs tuning`, or the hit count) |
 | `shift/<source>/` | `summary.txt`, `summary.json`, `compare.txt`, `silent.txt`, `alerts.txt`, `tuning.txt` |
@@ -422,10 +430,12 @@ skills wrote), what needs a human now, what was skipped and why, how to continue
 commands to continue, for example how to put the findings in your tracker with `sh-publish`, or
 `sh-autopilot resume`. It states that nothing was committed, pushed, deployed, blocked, isolated or rotated.
 
-`write_report` sets the final status first (`running` becomes `complete`, `stopped` stays) and leaves
-exactly two lines that start with `FILL:`. The model replaces each by one plain sentence, or deletes it.
-Then `report_check` prints the path when the file exists and no `FILL:` is left; only then is the report
-row `done`.
+`write_report` sets the final status first (`running` becomes `complete` when no row ended failed, else
+`complete-with-failures`; `stopped` stays) and writes its two summary sentences itself, in fixed patterns:
+"The <flow> flow finished <n> of <m> rows; <s> skipped; <k> failed: <ids>." and "Result: <parts>." (verified
+findings, fixed, rule drafts, coverage gaps, incidents, verdict). No `FILL:` line is left in the normal case.
+`report_check` prints the path when the file exists and no `FILL:` is left; only then is the report
+row `done`. The final message prints the same status.
 
 The last chat message is exactly the output of the `final_message` function, at most 12 lines and
 nothing else: run id, flow and status; step counts; findings, detections and SOC lines when there is
@@ -446,14 +456,17 @@ Add the target folder if the run is not in the current folder. Autopilot looks f
 resume: no autopilot run with status running or stopped`. Otherwise it loads that run's prelude, runs
 `resume_prep` (closes a step left open as `failed` with the note `interrupted`, sets the status
 `running`, clears the failure count and prints the last five ledger rows) and `probe_all` (checks again
-what is installed and which sources work), then carries on with `next_row`.
+what is installed and which sources work), then carries on with `next_row`. If the report row was already
+recorded, `resume_prep` opens it again (a `REPORT:` line), so the report is the last row and `REPORT.md` is
+rewritten.
 
 Rows whose ledger result is `done` or `skipped` are not run again, so work resumes at the first row that
 has not finished. A row that failed is run again only when its on-failure cell is `retry` and it has
 failed once; a row that failed for good stays failed. Resume does not give new tries to those, and it does
-not lift a cap: the 40-call limit still refuses skill rows, and the findings, rules and incident caps
-are in the state. A `complete` or `dry-run` run is not resumable. If the report row was already recorded
-before the stop, resume does not write the report again.
+not lift a cap. If the 40-call cap was the reason for the stop, `resume_prep` prints a `CAP:` line and keeps
+the status `stopped`: resume runs no more skills, offers only the report row, and the report says that the cap
+was reached, lists the rows not run and gives the command for a new run. The findings, rules and incident caps
+are in the state. A `complete`, `complete-with-failures` or `dry-run` run is not resumable.
 
 ## Caps
 
@@ -473,13 +486,14 @@ command for them (`sh-fix` with `finding:<ids>`, or `flow:rules` for a gap). `re
 
 ## What needs jq
 
-`shift`, `alert` and `incident` stop at the start without `jq`. For the other flows `jq` is optional but
-much is lost without it. Autopilot's state file is read and written with `jq`, or with `python3 -I` when
-there is no `jq`, and `r_counts` has the same fallback. These helpers have no fallback and fail without
-`jq`: `r_wanted` (finding classes and the coverage gap list), `validate` (the backtest hit count),
-`r_fix_pick`, `r_retest_ids`, `r_tm_ok`, the SOC helpers (summary, alert list, indicator extraction, sweep,
-timeline), and the critical and high counts in the report. A row that fails for this reason is recorded
-`failed` with the note `jq missing`. With neither `jq` nor `python3`, it stops and asks you to install one.
+`shift`, `alert`, `incident` and `hunt` stop at the start without `jq`. For the other flows `jq` is optional.
+Autopilot's state file is read and written with `jq`, or with `python3 -I` when there is no `jq`, and these
+have the same python fallback: `r_counts`, `r_wanted` (without `jq` it uses the starter technique list when
+it has no verified finding to read), `validate` (the backtest hit count), `r_fix_pick`, `r_retest_ids`,
+`r_tm_ok`, `siem_names` and `siem_kind`. These have no fallback and need `jq`, which is why the four flows
+above stop without it: the SOC helpers (summary, alert list, indicator extraction, timeline) and the
+`EVENTS` test. The critical and high counts in the report are left out without `jq`. With neither `jq` nor
+`python3`, it stops and asks you to install one.
 
 ## Probes
 
@@ -508,7 +522,7 @@ care and on the model only for the skills themselves:
 - **One row at a time.** The model never plans a sequence. It runs `next_row` and does exactly what is
   printed, with the arguments already filled in.
 - **Choices are tables.** Picking the flow, the downgrades, the gates and the budgets are tables or
-  functions (`pick_flow`, `downgrades`, `gate_text`), and the row marked "otherwise" is the answer when
+  functions (`pick_flow` over the keyword data `pick_data`, `downgrades`, `gate_text`), and the row marked "otherwise" is the answer when
   nothing fits.
 - **Checks are commands.** Whether a step worked is the exit code of a check, never the model's reading of
   a skill's summary. The ledger, the counts, the lists, the report and the final message are written by

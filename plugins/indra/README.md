@@ -121,7 +121,7 @@ the map, and `since:<ref>` reviews only what changed, so repeat reviews cost far
 - `sh-fix`: turns verified findings into root-cause fixes with a regression test for each, on a branch. It never commits to the default branch and never pushes.
 - `sh-autopilot`: takes any security request, picks a flow (everything, review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple) and runs the other skills in order, with a check after each step, a ledger, `resume` and `dry-run`. See the [autopilot guide](../../docs/guides/autopilot.md).
 
-Every skill ends with a Contract block (call with, needs, writes, done when, never, then) that autopilot reads.
+Every skill ends with a Contract block (call with, needs, writes, done when, never, then). The autopilot does not read these blocks while it runs: the done-when checks in its flow data were written from them.
 
 With the indra console, Settings > MCP & tools gives agents any third-party MCP server and read-only Wazuh, Elastic, OpenSearch, Splunk or log-file data sources; `indra siem search`, `summary`, `timeline`, `compare` and `silent` read the data sources from a terminal, `indra ioc` extracts (also as STIX) and sweeps indicators, and `indra detect` scaffolds, lints, tests, converts and backtests Sigma rules, including threshold and sequence correlation rules.
 

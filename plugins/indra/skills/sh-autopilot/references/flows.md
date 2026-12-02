@@ -15,7 +15,9 @@ In a table, `<name>` is a placeholder: `next_row` fills it (SKILL.md section 5.2
 conditions from the prelude function `cond`; when a cell lists several, all must be true. The ledger label of a row is
 written by `step_begin` from the data: the skill name, `cmd:<function>`, `gate:<G>` or `report`.
 
-On failure: `retry` = try once more, then stop the run; `skip` = go on; `stop` = stop the run (the report row still runs).
+On failure: `retry` = try once more, and when the second try fails stop the run; `skip` = go on; `stop` = stop the run (the report row still runs).
+Three failed rows in a row stop the run whatever the cell says. A rule row that must exist before its validation row has the
+condition `HAS_RULE:<name>` (a `*.yml` in `detections/<name>/`); `chk_rules` also accepts a README line `No rule change proposed:` with no rule file.
 
 ## Prelude
 
@@ -198,7 +200,7 @@ skip_row(){ # ROWID: records a row whose run-only-if test is false as skipped
   conds=$(fill "$(row_line "$id" | cut -d'|' -f5)")
   if c=$(cond_all "$conds"); then echo "REFUSED: every run-only-if test of $id is true: run the row (step_begin $id)"; return 1; fi
   step_begin "$id" || return 1
-  case "$c" in NOITEMS) step_end skipped "" "nothing to do: no items";; MEMORY) step_end skipped "" "MEMORY is false: the run is already recorded in the memory vault, or there is no indra or no verified.jsonl";; *) step_end skipped "" "$c is false";; esac; }
+  case "$c" in NOITEMS) step_end skipped "" "nothing to do: no items";; MEMORY) step_end skipped "" "MEMORY is false: the run is already recorded in the memory vault, or there is no indra or no verified.jsonl";; HAS_RULE:*) step_end skipped "" "no rule file to validate (no change proposed, or none written)";; *) step_end skipped "" "$c is false";; esac; }
 resume_prep(){ # first thing after "resume": closes a step left open, re-opens a recorded report row, sets status running (stopped when the skill cap was hit)
   local id kind d s f
   if [ -s "$AD/open_step" ]; then step_end failed "" "interrupted: the step was still open when the run was resumed"; fi
@@ -207,7 +209,7 @@ resume_prep(){ # first thing after "resume": closes a step left open, re-opens a
     if [ $((d+s+f)) -gt 0 ]; then echo "$id|$((d+s))|$f" >> "$AD/reopen.txt"; echo "REPORT: row $id was already recorded; it is opened again so that REPORT.md is rewritten last"; fi
   done < <(flow_rows)
   sset consecutive_failures 0
-  if cap_hit; then sset status '"stopped"'; echo "CAP: $SKILL_CAP skill calls were already used. Resume runs no more skills: only the rows that are not skills and the report are run, and the report says the cap was reached."
+  if cap_hit; then sset status '"stopped"'; echo "CAP: $(pl "$SKILL_CAP" "skill call" "skill calls") already used. Resume runs no more skills: only the report row is run, and the report says the cap was reached."
   else sset status '"running"'; fi
   tail -n 5 "$AD/steps.md"; }
 # reopen_base ID: "done+skipped failed" counts of row ID at the moment its report row was last re-opened by resume ("0 0" when never)
@@ -683,9 +685,9 @@ hunt:hunt,hunting,threat hunt,threat hunting
 purple:purple,purple team,validate detections,validate our detections,simulate,simulation
 coverage:coverage,att&ck,attack matrix,navigator,not detecting,detection gaps
 rules:detection rule,detection rules,sigma,write a rule,siem rule,detection engineering
-fix:fix,fixes,remediate,patch,patching
-retest:retest,re-test,is it fixed,still exploitable,still there,confirm the fix
 harden:harden,hardening,what to fix first,remediation plan,secure configuration
+retest:retest,re-test,is it fixed,still exploitable,still there,confirm the fix
+fix:fix,fixes,remediate,patch,patching
 threat-model:threat model,threat-model,threat modeling,threat modelling,stride,data flow diagram,trust boundaries
 review:review,audit,pentest,pen test,penetration test,find vulnerabilities,vulnerability,vulnerabilities,scan,security review
 everything:everything,all,autopilot,end to end,end-to-end,secure,full security,security pass,run it all,do it all,do everything,defend
@@ -762,7 +764,7 @@ write_handover(){ local H="$AD/HANDOVER.md" s f v
 # needs_human: the numbered "what needs a human now" list, built from the state, the ledger and the files
 NH=0; nh(){ NH=$((NH+1)); echo "$NH. $1"; }
 # new_invocation: the exact command that starts this flow again from the beginning
-new_invocation(){ echo "sh-autopilot $WD flow:$(sget flow)${SRC:+ source:$(sget source_given)}$([ -n "$(sget siem_config)" ] && echo " config:$(sget siem_config)")${REQ:+ $REQ}" | sed 's/ source:$//'; }
+new_invocation(){ local g c; g=$(sget source_given); c=$(sget siem_config); echo "sh-autopilot $WD flow:$(sget flow)${g:+ source:$g}${c:+ config:$c}${REQ:+ $REQ}"; }
 # again_hint: resume only for a run whose status is stopped (and not at the skill cap); anything else gets the new invocation
 again_hint(){ if [ "$(sget status)" = stopped ] && ! cap_hit; then echo "run: sh-autopilot resume"; else echo "start it again with: $(new_invocation)"; fi; }
 # failed_rows: "row id|note" of every row whose last ledger result is failed and that was not recorded done or skipped later
@@ -792,13 +794,13 @@ needs_human(){ local I n k p v w id nt; NH=0
   [ -s "$AD/HANDOVER.md" ] && nh "Read the shift handover: $AD/HANDOVER.md."
   while IFS='|' read -r id nt; do nh "Step $id failed: $nt. Fix the cause (see section 10 of sh-autopilot), then $(again_hint)"; done < <(failed_rows)
   if [ "$(sget status)" = stopped ]; then
-    if cap_hit; then nh "The run reached the cap of $SKILL_CAP skill calls and ran no more skills. Resume does not lift the cap. Rows not run: $(rows_left). Start them in a new run: $(new_invocation)"
+    if cap_hit; then nh "The run reached the cap of $(pl "$SKILL_CAP" "skill call" "skill calls") and ran no more skills. Resume does not lift the cap. Rows not run: $(rows_left). Start them in a new run: $(new_invocation)"
     else nh "The run stopped before the end: see What was skipped and why, then run: sh-autopilot resume"; fi; fi
   [ "$NH" -gt 0 ] || nh "Nothing"; }
 how_to_continue(){ local g
   [ -s "$RD/verified.jsonl" ] && echo "- Put the findings in your tracker: skill sh-publish with args: github $RD medium (or jira, confluence, notion). It asks before creating anything. Autopilot never runs sh-publish."
   [ "$(sget flow)" = pr ] && echo "- To post this review to the pull request and set the status, run: sh-pr-review $(sget pr) (without --dry-run)."
-  if [ "$(sget status)" = stopped ]; then if cap_hit; then echo "- The skill-call cap ($SKILL_CAP) was reached and resume does not lift it. Start the rows not run in a new run: $(new_invocation)"; else echo "- sh-autopilot resume"; fi; fi
+  if [ "$(sget status)" = stopped ]; then if cap_hit; then echo "- The skill-call cap ($(pl "$SKILL_CAP" "skill call" "skill calls")) was reached and resume does not lift it. Start the rows not run in a new run: $(new_invocation)"; else echo "- sh-autopilot resume"; fi; fi
   [ -n "$(sget lists.new_rules)" ] && echo "- Check the rule files in CI: indra detect lint detections --strict and indra detect test detections --strict (newer indra: add --format github)."
   for g in $(sget lists.gaps | tr ',' ' '); do case ",$(sget lists.new_rules)," in *",ap-$(printf '%s' "$g" | tr 'A-Z.' 'a-z-'),"*) ;; *) echo "- sh-autopilot flow:rules write a detection for $g";; esac; done
   [ "$(sget flow)" != everything ] && echo "- For the whole sequence: sh-autopilot everything"
@@ -814,7 +816,7 @@ write_report(){ [ "$(cut -d'|' -f3 "$AD/open_step" 2>/dev/null)" = report ] || {
   if [ -f "$RD/verified.jsonl" ] && command -v jq >/dev/null 2>&1; then CRIT=$(jq -rs '[.[]|select(.status=="verified" and .severity=="critical")]|length' "$RD/verified.jsonl"); HIGH=$(jq -rs '[.[]|select(.status=="verified" and .severity=="high")]|length' "$RD/verified.jsonl"); fi
   if [ -f "$RD/retests.jsonl" ]; then RT=$(grep -c . "$RD/retests.jsonl"); RTF=$(grep -c '"verdict":"fixed"' "$RD/retests.jsonl"); fi
   diff="none, no code was changed"; if [ "$(sget git.is_repo)" = true ] && [ -n "$(sget fix_branch)" ]; then diff=$(git -C "$TARGET" diff --stat HEAD 2>/dev/null); [ -n "$diff" ] || diff="none"; fi
-  nd=$(( $(led_total done) + 1 )); ns=$(led_total skipped); m=$(flow_rows | grep -c .); nl=$(rows_left)
+  nd=$(( $(awk -F'|' -v ids=" $(flow_rows | awk -F'|' '$2=="report"{print $1}' | tr '\n' ' ')" '{a=$3;b=$7;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",b); if(b=="done" && index(ids," "a" ")==0)c++} END{print c+0}' "$AD/steps.md") + 1 )); ns=$(led_total skipped); m=$(flow_rows | grep -c .); nl=$(rows_left)
   s1="The $(sget flow) flow finished $nd of $m rows; $ns skipped; $(echo "$fr" | grep -c .) failed${fr:+: $fr}."
   [ "$(sget status)" = stopped ] && s1="$s1 The run stopped and these rows were not run: ${nl:-none}."
   pt=""; [ "$V" -gt 0 ] && pt="$pt; $V verified findings ($CRIT critical, $HIGH high)"; [ "$FX" -gt 0 ] && pt="$pt; $FX fixed on branch ${FB:-none}"; [ "$RU" -gt 0 ] && pt="$pt; $(pl "$RU" "rule draft" "rule drafts")"
@@ -842,7 +844,8 @@ write_report(){ [ "$(cut -d'|' -f3 "$AD/open_step" 2>/dev/null)" = report ] || {
     echo "Nothing was committed, pushed, deployed, blocked, isolated or rotated."; echo
     echo "## What needs a human now"; needs_human; echo
     echo "## What was skipped and why"
-    awk -F'|' '{r=$7;gsub(/ /,"",r); if(r=="skipped"||r=="failed"){a=$3;n=$9;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",n);print "- "a" ("r"): "n; c++}} END{if(!c)print "Nothing was skipped and no step failed."}' "$AD/steps.md"
+    awk -F'|' '{r=$7;gsub(/ /,"",r); if(r=="skipped"||r=="failed"){a=$3;n=$9;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",n);print "- "a" ("r"): "n; c++}} END{if(!c)print "No step was skipped and no step failed."}' "$AD/steps.md"
+    if [ "$(sget status)" = stopped ] && [ -n "$nl" ]; then echo "- Not run, because the run stopped$(cap_hit && echo " at the cap of $(pl "$SKILL_CAP" "skill call" "skill calls")"): $nl"; fi
     echo; echo "## How to continue"; how_to_continue
   } > "$R"
   echo "report written: $R (status $(sget status)). Run report_check; replace or delete a FILL: line only if one is left"; grep -n 'FILL:' "$R"; true; }
@@ -874,10 +877,10 @@ What the functions do, in one line each:
 | `next_row` | prints the next row of the chosen flow (arguments filled in) and what to do with it (last line `DO:`) |
 | `step_begin ROWID`, `step_end RESULT EVIDENCE NOTE`, `skip_row ROWID` | the ledger. The open step number is kept in `$AD/open_step`; `step_begin` refuses when a step is open or when the id is not the next row; `step_end` refuses when none is open; `skip_row` records a row whose test is false |
 | `step_ok id`, `led id result`, `skill_calls` | ledger questions (finished? how many rows with that result? how many skill calls?) |
-| `pick_flow`, `set_flow NAME HOW`, `downgrades` | Step 1: the flow named by the request, storing it, and the downgrade table (a `STOP:` line ends the run) |
+| `pick_data`, `pick_flow`, `pick_table`, `set_flow NAME HOW`, `downgrades` | Step 1: `pick_data` is the keyword table, `pick_flow` reads it, `pick_table` prints it as the table of SKILL.md Step 1; `set_flow` stores the flow; `downgrades` is the downgrade table (a `STOP:` line ends the run) |
 | `gate_text G`, `gate_answer G [DIGIT]` | `gate_text` prints the exact question of a gate with the values filled in. `gate_answer` records a gate answer (no digit: the default), does what it means, prints the `NEXT:` line to run; the note of the row gets `G1=1 (default)` by itself |
 | `cond NAME`, `dyn NAME` | the "run only if" tests; `dyn` is true when the value is only known while the flow runs |
-| `chk_*` | the "done when" checks; each prints the evidence path and exits 0 when the step is done. They read the open step; give them no number. `chk_triage`, `chk_incident`, `chk_hunt`, `chk_purple` and `chk_pr` also set their state value |
+| `chk_*` | the "done when" checks; each prints the evidence path and exits 0 when the step is done. They read the open step; give them no number. Each runs once per open step (`chk_run`): a second call for the same step changes nothing and prints the same result. `chk_triage`, `chk_incident`, `chk_hunt`, `chk_purple` and `chk_pr` also set their state value; `chk_rules` also accepts a tuning outcome with no rule file (README line `No rule change proposed:`) and notes it |
 | `mem_recorded` | exit 0 when the memory vault already holds notes with `source: <run-id>` (what `indra mem record-run` leaves); the condition `MEMORY` uses it |
 | `newest DIR NAME [N]` | newest file named NAME under DIR written after the marker of the open step (or of ledger number N) |
 | `set_run_dir` | point `review.run_dir` at the folder named in `<target>/.security-harness/latest` |
@@ -889,9 +892,11 @@ What the functions do, in one line each:
 | `s_summary`, `s_compare`, `s_silent`, `shift_alerts SOURCE KIND`, `shift_count SOURCE`, `write_handover`, `siem_names`, `siem_kind NAME` | the shift flow |
 | `r_alert_start`, `r_alert_iocs`, `r_alert_verdict`, `r_incident_notes`, `r_incident_iocs`, `r_incident_sweep`, `r_sweep DIR`, `r_timeline DIR`, `r_from_alert`, `r_from_hunt`, `go_incident`, `r_stix`, `r_handoff`, `r_hunt_before` | alert, incident and hunt helpers |
 | `r_have_verified`, `r_tm_ok`, `r_pr_verdict` | small row commands |
+| `vq MODE FILE`, `json_ok FILE` | the jq queries on `verified.jsonl` and the JSON check, each with a python3 fallback when jq is missing |
+| `cfg_reminder`, `nv VALUE`, `cap_hit`, `failed_rows`, `rows_left`, `again_hint`, `new_invocation`, `pl N ONE MANY`, `tl_clean FILE` | the config reminder `next_row` prints for skill rows, `(not set)` for empty placeholders, the skill-call cap test, report helpers (failed rows, rows never run, resume or new-run advice, plurals) and the colour-code cleaner of `r_timeline` |
 | `plan` | the dry-run table of the chosen flow, written to `$AD/PLAN.md` |
 | `needs_human`, `how_to_continue`, `write_report`, `report_check`, `final_message` | the final report and the closing message |
-| `resume_prep` | after `resume`: closes a step left open, sets the status `running` |
+| `resume_prep` | after `resume`: closes a step left open, re-opens a report row that was already recorded (`reopen.txt`), sets the status `running` (stays `stopped` when the skill-call cap was hit: only the report is run) |
 | `flow_table FLOW`, `flow_sync_check FILE...`, `fill TEXT` | for whoever edits the flows (generate a table, check tables against the data) and the placeholder filler |
 
 ## Flow tables (generated from the data by `flow_table`)
