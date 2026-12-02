@@ -7,8 +7,9 @@ section from this file.
 
 - **Autopilot.** `sh-autopilot` takes any security request, picks a flow (everything, review, pr,
   threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple) and runs the
-  other skills in order. A command checks each step, a ledger and state under `autopilot/<run-id>/` let
-  it `resume`, `dry-run` prints the plan, and six fixed gates are the only questions. It has caps, never
+  other skills in order. The rows of every flow are data in a shell prelude, `next_row` prints one row at a
+  time, a command checks each step, a ledger and state under `autopilot/<run-id>/` let it `resume`,
+  `dry-run` prints the plan, and six fixed gates (G0 to G5) are the only questions. It has caps, never
   pushes, never deploys a rule and takes no response action.
 - **Thresholds and correlation rules.** `indra detect` reads Sigma correlation rules: `event_count`,
   `value_count`, `temporal` and `temporal_ordered`, with `group-by`, `timespan` and `condition`. They
@@ -37,7 +38,7 @@ section from this file.
   a starter library and keeps a hunt log. `sh-purple-team` validates detections and runs test actions only
   inside an authorized engagement.
 - **Contract blocks.** Every skill ends with a Contract block: call with, needs, writes, done when,
-  never, then. Autopilot reads it to run a skill and to check that it finished.
+  never, then. Autopilot's done-when checks are written from it.
 
 ## v0.20.0
 
