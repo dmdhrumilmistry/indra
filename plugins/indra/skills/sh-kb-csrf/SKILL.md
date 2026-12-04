@@ -46,11 +46,12 @@ State-changing route handlers (`POST`/`PUT`/`PATCH`/`DELETE`, or `GET` that muta
 5. Check **how** the token is validated, not just that one exists: validation skipped when the token is absent
    (`if token and ...`), skipped for some methods or content types, token not bound to the session/user (any valid
    token accepted), token compared to a cookie the attacker can set via a sibling subdomain (double-submit
-   without HMAC signing), or checked only on `POST` while `PUT`/`DELETE`/method-override (`_method`,
+   without HMAC signing; a token read only from a cookie, never from a header or form field, is the same flaw),
+   or checked only on `POST` while `PUT`/`DELETE`/method-override (`_method`,
    `X-HTTP-Method-Override`) reach the same handler.
 6. Check **non-obvious state changes**: `GET` endpoints that mutate (logout, unsubscribe, approve, delete, OAuth
    link/connect callbacks, "confirm email change" links), login CSRF (forcing a victim into the attacker's
-   account), password-less settings changes, API-key creation, webhook/redirect-URI registration.
+   account; the login form needs a pre-session token, and the session must be regenerated after login), password-less settings changes, API-key creation, webhook/redirect-URI registration.
 7. CORS interplay: `Access-Control-Allow-Origin` reflecting `Origin` with `Allow-Credentials: true` turns CSRF-style
    writes into full cross-origin reads; check it together with the cookie flags. Cross-site WebSocket upgrades
    authenticated by cookie with no `Origin` check (cross-site WebSocket hijacking) are the same class.
@@ -81,6 +82,10 @@ resource (profile edit exempt means email change may be too) and the GET twin of
 - `SameSite=Lax` is not a full defense: same-site attackers (sibling subdomain, XSS elsewhere on the site), `GET`
   mutations via top-level navigation, and the brief Lax+POST allowance Chrome gives cookies with no explicit
   `SameSite` still apply. Report with reduced severity, and say which condition is needed.
+- `SameSite` is scoped to the registrable domain (site), not the origin: a sibling subdomain (including a
+  taken-over one) is same-site and bypasses it. Chromium defaults to `Lax`; Firefox and Safari do not, so a
+  cookie with no explicit attribute is still sent cross-site there. It also does not stop client-side CSRF
+  (a same-origin script issuing a request from an attacker-controlled URL fragment or parameter).
 - Real evidence of a finding: cookie-authenticated state change, no validated token or `Origin`/`Referer` check
   (or one with a bypass), a cookie policy that sends it cross-site, and no preflight requirement. Impact must be
   stated (what the forged request changes).
@@ -112,4 +117,7 @@ attacker OAuth/app -> persistence; often combined with `access-control` to hit p
 ## Mitigation
 Enable framework CSRF protection on all state-changing routes (don't blanket-exempt); require a
 synchronizer or double-submit token; set session cookies `SameSite=Lax`/`Strict` + `Secure`; prefer
-non-ambient auth for APIs; require a custom header for JSON APIs and lock down CORS.
+non-ambient auth for APIs; reject unsafe methods whose `Sec-Fetch-Site` is `cross-site` (Fetch Metadata, with an
+`Origin`/`Referer` fallback for older browsers; start in log-only mode); for double-submit, HMAC-sign the token
+to the session and use the `__Host-` cookie prefix; compare tokens in constant time; never put tokens in URLs
+or logs; require a custom header for JSON APIs and lock down CORS.

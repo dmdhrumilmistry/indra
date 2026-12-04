@@ -109,6 +109,12 @@ bypass or OAuth `redirect_uri` hop, which raises its severity.
 CWE-601. OWASP A01:2021. Usually **medium** standalone; **high** when it leaks OAuth codes/tokens or is a
 step in account takeover.
 
+## Forwards and PHP note
+Server-side forwards (`RequestDispatcher.forward`, `forward:` view prefix, internal rewrites) from a user-supplied
+target can reach privileged handlers that skip the access check, so treat them as `access-control` sinks. In PHP,
+code after `header("Location: ...")` keeps running unless `exit`/`die` follows, so an auth check that "redirects" can
+still execute the protected action.
+
 ## Chaining hints
 Open redirect + OAuth `redirect_uri` -> steal authorization code -> account takeover; + token/Referer leak
 -> session theft (`auth`); + `ssrf` allowlist bypass (redirect from allowed host to internal); boosts
@@ -117,4 +123,5 @@ phishing credibility. Frequently the first hop in takeover chains.
 ## Mitigation
 Avoid user-controlled redirect targets; if needed, allowlist exact destination hosts or force
 same-origin/relative paths (reject `//`, `/\`, absolute URLs, and non-http schemes) after canonicalization;
-for OAuth, exact-match `redirect_uri` against pre-registered values; show an interstitial for external links.
+redirect to the exact validated string (not a re-normalized copy), parsing with a browser-compatible URL parser and
+comparing scheme, host, and port while rejecting userinfo; map opaque ids to known URLs; for OAuth, exact-match `redirect_uri` against pre-registered values; show an interstitial for external links.
