@@ -83,6 +83,7 @@ Every path and step: [docs/uninstall.md](docs/uninstall.md).
 | Pull request review | [docs/pr-review.md](docs/pr-review.md) |
 | Blue team: detections, triage, hunting, incidents | [docs/guides/blue-team.md](docs/guides/blue-team.md) |
 | The `indra` CLI and console | [docs/cli-overview.md](docs/cli-overview.md), [tools/indra/README.md](tools/indra/README.md) |
+| Writing and testing skills, repeating the benchmark | [docs/guides/writing-skills.md](docs/guides/writing-skills.md) |
 | Knowledge bases and their updates | [docs/guides/knowledge-base.md](docs/guides/knowledge-base.md), [docs/knowledge-base-updates.md](docs/knowledge-base-updates.md) |
 | Packaging, architecture, what is next | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md), [docs/architecture.md](docs/architecture.md), [docs/checklist.md](docs/checklist.md) |
 

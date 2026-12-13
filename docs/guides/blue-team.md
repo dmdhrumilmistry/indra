@@ -858,6 +858,24 @@ fix the verified SQL injection findings and add regression tests
   works on a branch, leaves the changes uncommitted, never commits to the default branch and never
   pushes.
 
+Each skill writes its result from a template and checks it before it says it is done:
+
+| Skill | Writes | Check |
+|---|---|---|
+| `sh-log-triage` | `triage/<date>-<topic>.md`, last line `Overall verdict: benign\|suspicious\|malicious` | `indra skills check sh-log-triage <file>` |
+| `sh-incident-response` | `incidents/<date>-<slug>/` with `timeline.md`, `report.md`, `iocs.txt`; a playbook in `playbooks/<scenario>.md` | `indra skills check sh-incident-response:report <file>` (also `:timeline`, `:playbook`) |
+| `sh-detection-rules` | `detections/<name>/` | `indra detect lint` and `indra detect test`; `indra skills check sh-detection-rules <README>` for the README (`:norule` for the two outcomes below) |
+| `sh-detection-coverage` | `detections/coverage/<date>-coverage.md` and a Navigator layer | `indra skills check sh-detection-coverage <file>` |
+| `sh-threat-hunt` | `hunts/<date>-<slug>.md` and a line in `hunts/LOG.md` | `indra skills check sh-threat-hunt <file>` |
+| `sh-purple-team` | `purple/<date>-<slug>/plan.md`, and `results.md` inside an engagement | `indra skills check sh-purple-team:plan <file>` (or `:results`) |
+| `sh-hardening` | `hardening/<date>-plan.md` | `indra skills check sh-hardening <file>` |
+| `sh-fix` | `fixes/<date>-<slug>.md` | `indra skills check sh-fix <file>` |
+
+`sh-detection-rules` has two outcomes with no rule file. When a tuning request needs no change, it
+writes only a `README.md` with a line `No rule change proposed: <reason>`. When the source lacks the
+fields a rule needs, it writes only a `README.md` with a line `No rule written: telemetry missing: <what>`.
+Both are valid results, not failures.
+
 To run several of these in order from one request, use `sh-autopilot`: see [autopilot](autopilot.md).
 
 ## API

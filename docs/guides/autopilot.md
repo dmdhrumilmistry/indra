@@ -169,7 +169,7 @@ row that has on-failure `stop`.
 | S4-`<source>` | `shift_alerts`: writes `alerts.txt` (rules to triage) and `tuning.txt` (noisy rules, at most 3) | S1 done and the source had events in 24 hours | skip |
 | S5-`<source>` | `sh-log-triage` of the rules in `alerts.txt`, at most the incident budget left | S4 done and `alerts.txt` not empty | skip |
 | S5b-`<source>` | `shift_count`: adds them to the incident count | S5 done | skip |
-| S6-`<source>` | `sh-detection-rules` tuning request for the rules in `tuning.txt`, at most 3 rules, named `tuning-<source>`. Done when it wrote a rule file that passes lint and test, or a `README.md` with a line starting `No rule change proposed:` (no filter was justified; the row is `done`, note `no change proposed`) | rule budget left, `tuning.txt` not empty | skip |
+| S6-`<source>` | `sh-detection-rules` tuning request for the rules in `tuning.txt`, at most 3 rules, named `tuning-<source>`. Done when it wrote a rule file that passes lint and test, or a `README.md` with a line starting `No rule change proposed:` (no filter was justified; the row is `done`, note `no change proposed`). A `README.md` line starting `No rule written: telemetry missing:` also counts as done (note `no rule: telemetry missing`) | rule budget left, `tuning.txt` not empty | skip |
 | S6b-`<source>` | `r_new_rule tuning-<source>` | S6 done and a rule file exists (skipped after `no change proposed`) | skip |
 | S7 | `write_handover`: writes `HANDOVER.md` | always | stop |
 | S8 | Final report | always | stop |
@@ -365,7 +365,10 @@ Autopilot works one row at a time and carries only one value, the row id.
    report.
 5. It runs the done-when check the row printed. A `chk_*` function, a `test` command or a function; exit
    code 0 is `done`, anything else is `failed`. It never decides this by reading a skill's own summary.
-   The checks read the open step, so they take no number.
+   The checks read the open step, so they take no number. When the binary has `indra skills check`, the
+   `chk_*` functions also run the called skill's own output check on the file it wrote. A failed check
+   prints what is missing, and a retried row gets those lines as `fix:` in its arguments. With an older
+   binary that check is skipped.
 6. It closes the row with `step_end <done|skipped|failed> "<evidence>" "<note>"`. This appends the ledger
    row and removes `open_step`. The flow step and what ran are written from the flow data, never typed.
    If `step_end` prints `STOP` the run is over (status `stopped`) and only the report is left. If it

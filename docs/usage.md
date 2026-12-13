@@ -36,6 +36,7 @@ It picks a flow, runs the other skills in order with a check after each step, an
 ```
 
 It never pushes, deploys a rule or takes a response action. See the [autopilot guide](guides/autopilot.md).
+Other skills write a report to a file and check it with `indra skills check <skill> <file>`.
 
 ### Threat model and trust boundaries
 
@@ -92,7 +93,14 @@ Everything lands under `<target>/.security-harness/<run-id>/`:
 
 - `recon.md`, `codebase-map.json` - the map (stack, SBOM, CVEs, attack surface).
 - `findings.jsonl` → `chains.md` → `verified.jsonl` - the working state (see `references/state-files.md`).
+- `hits-<class>.txt` - every search hit a hunter looked at, one line each with its outcome.
 - `reports/` - `README.md`, `findings.json`, `results.sarif`, `report.html`, `report.pdf` (+ `report.docx`).
+  Duplicates and false positives are listed as refuted; `info` records and the hunters' hardening notes are
+  in the appendix.
+
+After every stage the review runs `indra review check <run-dir> --stage <stage>` and fixes what it
+reports, at most three rounds. You can run it yourself on a finished run: `indra review check
+<target>/.security-harness/<run-id>`. See [How it works](how-it-works.md#checks).
 
 Each published finding carries a payload, a PoC, the verification verdict, CWE/OWASP ids, CVSS, and a
 code-level mitigation.

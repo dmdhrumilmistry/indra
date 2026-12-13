@@ -10,18 +10,47 @@ The review pipeline stage by stage, what the repository contains, the vulnerabil
 3. **Threat model** (`sh-threat-modeler`) - data flows, trust boundaries and their controls, STRIDE threats
    ranked by risk, and a hunt plan with a focus brief per class (skipped with `threats:off`).
 4. **Hunt** (`sh-hunter` ×N, parallel) - one hunter per class with an open threat loads its `sh-kb-*` knowledge base,
-   traces attacker input from source to sink, and records candidates. A shared **attempts ledger** stops
-   agents from repeating each other's probes.
+   traces attacker input from source to sink, and records candidates. It writes every search hit to
+   `hits-<class>.txt` and gives each hit one outcome: a finding, guarded, not reachable, unsure, or another
+   class's. A hit that is guarded but worth fixing becomes a hardening note in its ledger block. A
+   class-ownership table and a search-before-filing step mean one root cause is filed once, by the class
+   that owns it. A shared **attempts ledger** stops agents from repeating each other's probes.
    With `indra` available, the orchestrator first recalls each class's past findings, guards and
    false positives from long-term memory and hands them to that hunter.
 5. **Chain** (`sh-chainer`) - compose findings into higher-severity attack paths.
-6. **Verify** (`sh-verifier`) - refute first, then confirm exploitability from evidence, build PoCs, assign
-   CVSS, and cut false positives.
-7. **Report** (`sh-reporter`) - produce the deliverables.
+6. **Verify** (`sh-verifier`) - work through a checklist for each candidate: refute first, then confirm
+   exploitability from evidence, build a PoC, look up CVSS in a table (no arithmetic), and cut false
+   positives. Records of one root cause are marked as duplicates of the one it keeps.
+7. **Report** (`sh-reporter`) - generate `findings.json` and `results.sarif` with one script, write
+   `README.md` from a template and render `report.html`. Duplicates and false positives are listed as
+   refuted, and `info` records and the hunters' hardening notes go in an appendix.
 8. **Remember** (optional, `sh-memory`) - record verified findings, false positives and a few
    learnings into the long-term memory graph for the next run.
 
-Subagents share nothing but files; the contract is in `plugins/indra/references/state-files.md`.
+Subagents share nothing but files; the contract is in `plugins/indra/references/state-files.md`. A whole
+miniature run, every file filled in, is in `plugins/indra/references/worked-example.md`.
+
+### Checks
+
+Each stage is followed by `indra review check "<run_dir>" --stage <stage>`. It prints one line per
+problem and names the file, the record and the field. The orchestrator sends the errors back to the agent
+of that stage, at most three rounds, then follows the stage table (stop, or continue without that output)
+and lists what still fails in the report.
+
+| Stage | What it verifies |
+|---|---|
+| setup | `scope.json` and `capabilities.json` parse and have their fields |
+| recon | the map parses; entry points and sinks have their fields; cited files and lines exist |
+| threat | `threat-model.json` parses and has its keys; focus briefs are not empty |
+| hunt | each finding has its fields and a valid id; the cited file and line exist; `evidence` quotes the cited file and sits within 3 lines of the cited line (the error names the right line); every class has a ledger block; every hit in `hits-<class>.txt` has an outcome |
+| chain | `chains.md` names only ids that exist |
+| verify | every candidate has a status and a verdict with a rationale; verified and needs-runtime records have CVSS, PoC and mitigation; a false positive names its guard, or starts with `duplicate of`; duplicates left unmarked give a warning |
+| report | `README.md` names every published id; `findings.json` and `results.sarif` parse; `report.html` exists |
+
+The check does not judge the threat model against the code: it checks its shape, not whether the trust
+boundaries are right. Without `indra` on the PATH each agent walks a short manual checklist instead.
+Skills that write other files check them with `indra skills check`; see
+[Writing skills](guides/writing-skills.md).
 
 ## What's inside
 
@@ -70,10 +99,13 @@ by the recon stage.
 
 ## Extending
 
-Add a new vulnerability class by creating `skills/sh-kb-<class>/SKILL.md` following the shared template
-(When to hunt · Sources & sinks · Detection recipe · Payloads/PoC · False-positive filters · CWE/OWASP ·
-Chaining hints · Mitigation), then add its slug to the `class` enum in `references/finding-schema.json`
-and the routing table in `skills/indra/SKILL.md`.
+Add a new vulnerability class by creating `plugins/indra/skills/sh-kb-<class>/SKILL.md` following the
+shared template (When to hunt · Procedure · Finding or not · Worked example with a safe near-twin ·
+Severity for this class · Sources · Sinks · Payloads/PoC · Variant hunting · False-positive filters ·
+CWE/OWASP · Chaining hints · Detection signals · Mitigation), then add its slug to the `class` enum in
+`references/finding-schema.json`, the ownership table in `agents/sh-hunter.md` and the routing table in
+`skills/indra/SKILL.md`. Run `indra skills lint` and `indra skills sync`. The rules are in
+[Writing skills](guides/writing-skills.md).
 
 ## Roadmap
 

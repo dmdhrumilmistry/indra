@@ -119,6 +119,14 @@ file = "docs/guides/autopilot.md"
 
 [[page]]
 group = "Guides"
+slug = "writing-skills"
+title = "Writing skills"
+description = "Rules for skills any model can follow: steps, decision tables, worked examples, templates, output checks, and how to repeat the benchmark with another model."
+[[page.source]]
+file = "docs/guides/writing-skills.md"
+
+[[page]]
+group = "Guides"
 slug = "mdm"
 title = "Rolling out with MDM"
 description = "Jamf, Intune and other MDM tools: one enrollment key for many machines, and organization-wide default or enforced settings."

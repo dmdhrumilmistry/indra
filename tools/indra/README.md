@@ -20,8 +20,8 @@ and Indra, king of the devas, is a fitting name for the thing that commands the 
 | `indra ls`, `indra check` | The console's picture in the terminal, and a config check. |
 | `indra nodes`, `indra run` | Agents on this machine and on remote ones over SSH: node health, and multi-step workflows run in dependency order across them. |
 | `indra init` | A commented `indra.toml` for custom harnesses, runners and presets. |
-| `indra review`, `indra publish`, `indra mem record-run` | The deterministic parts of a review: the PR review cache, local metrics, posting to GitHub, publish plans, recording a run into memory. See [Review tooling](#review-tooling). |
-| `indra skills` | Sync the skills mirror, or install the skills for Claude Code, Codex or opencode. |
+| `indra review`, `indra publish`, `indra mem record-run` | The deterministic parts of a review: the PR review cache, local metrics, posting to GitHub, checking a run, publish plans, recording a run into memory. See [Review tooling](#review-tooling). |
+| `indra skills` | Sync the skills mirror, install the skills for Claude Code, Codex or opencode, check a skill's report against its output rules, and lint every SKILL.md. |
 
 The [security harness](../../README.md) is the default profile, any Claude Code project is
 picked up automatically, and any other harness is a few lines of TOML.
@@ -1418,7 +1418,10 @@ skills need no interpreter on any platform:
 | `indra detect new\|lint\|test\|convert\|backtest\|coverage\|maps <rules>` | Sigma rules as code: scaffold a rule and its fixtures, check them, run them against fixtures (`rule.match.jsonl`, `rule.nomatch.jsonl`) or a log sample, print an untested Lucene or SPL draft, count matches on a data source (read-only; Splunk is refused and the SPL printed), and report ATT&CK coverage (also against an engagement's detection check) or a Navigator layer. Thresholds and sequences are Sigma correlation rules (`event_count`, `value_count`, `temporal`, `temporal_ordered`). `--map ecs\|wazuh` uses a built-in field map; `--format text\|json\|github\|junit` on `lint` and `test` is for CI. See [Blue team](../../docs/guides/blue-team.md). |
 | `indra ioc extract\|sweep` | Pull IPs, URLs, domains, hashes, e-mail addresses and CVE ids out of any text (defanged input is refanged; output as a table, JSON, CSV or a STIX 2.1 bundle), or search a data source read-only for them (at most 200 indicators). |
 | `indra siem summary\|timeline\|compare\|silent <source>` | Read-only views of a data source. `summary`: a shift-handover summary (events by rule, host, ATT&CK technique, level and hour, noisy rules flagged). `timeline`: events oldest first, for one host or around a moment, as text, Markdown or JSON. `compare`: rules and hosts new since a baseline, spikes, and rules gone quiet. `silent`: hosts that stopped sending. |
+| `indra review check <run_dir> [--stage setup\|recon\|threat\|hunt\|chain\|verify\|report\|all] [--target T] [--json]` | Check a review run directory stage by stage and say exactly what is missing or wrong: fields, cited files and lines, evidence that must quote the cited file within 3 lines of the cited line (the error names the right line), hit lists, duplicates, the report files. Exits 1 on an error. The review runs it after every stage. |
 | `indra skills sync [--check]`, `indra skills install --to agents\|claude\|opencode` | Keep the repository's `skills/` mirror current, or install the skills where an agent looks for them. |
+| `indra skills check <SKILL[:BLOCK]> <FILE> [--list] [--json]` | Apply the `output-check` rules a skill declares for its report (heading, nonempty, table, line, forbid, min-words) to a file. `--list` prints the blocks and rules. See [Writing skills](../../docs/guides/writing-skills.md). |
+| `indra skills lint [DIR]` | Check every SKILL.md: frontmatter, name, `output-check` rules, ASCII only. |
 
 Maintainer commands: `indra dev site` builds the website (`site/` plus the docs pages listed in
 `site/pages.toml`, rendered from the Markdown, with a broken-link check), and `indra dev dashes
