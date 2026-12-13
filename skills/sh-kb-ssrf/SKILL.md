@@ -15,6 +15,130 @@ image-optimizer endpoints (e.g. Next `remotePatterns`), RSS/feed import, git/pac
 integrations with user-set base URLs, XML/SVG with remote refs, media processing (ffmpeg/ImageMagick
 reading `http`/playlist/`url(` references).
 
+## Procedure (do these in order)
+
+Work through every step. Write each hit into your work list as `file:line`, and close each one as
+`found`, `clean` or `inconclusive` before you finish.
+
+1. **Find the outbound clients.** Run (Graft form: `graft grep "<same pattern>" --json`):
+
+   ```bash
+   grep -rnE "requests\.(get|post|put|patch|delete|head|request)\(|urlopen\(|httpx\.|aiohttp|urllib3|fetch\(|axios|got\(|http\.(Get|Post|NewRequest)|HttpClient|RestTemplate|WebClient|OkHttpClient|curl_exec|file_get_contents\(|URI\.open|Net::HTTP|open-uri" <source folders>
+   ```
+
+2. **Find the renderers and processors that fetch by themselves.** Run:
+
+   ```bash
+   grep -rnEi "wkhtmltopdf|puppeteer|playwright|page\.goto|setContent|weasyprint|imagemagick|convert |ffmpeg|svg|oembed|unfurl" <source folders>
+   ```
+
+3. **Classify the destination of each hit.** Read the URL argument and write one of: `constant`
+   (literal or config value only), `path-only` (constant host, user part after the first `/`),
+   `host` (user controls the host or the whole URL). `constant`: close as `clean`.
+4. **Trace the user part back** to a request value or a stored value. One hop per assignment.
+5. **Find the guard.** Look between the source and the client call for a scheme check, a host
+   allowlist, DNS resolution with an IP range check, and the redirect setting. Write down which exist
+   and their lines.
+6. **Rate the guard** with the decision table. These do not count as guards: a blocklist of names or
+   IPs, `startswith`/`endswith`/`in` on the host string, a check of only the first URL when redirects
+   are followed, a check done by a different URL parser than the client uses.
+7. **Redirects.** Python `requests`, Go `http.Client`, Node `fetch` and axios follow redirects by
+   default; PHP curl only with `CURLOPT_FOLLOWLOCATION`; `httpx` does not. Write "redirects followed:
+   yes/no" in the hop for the client call.
+8. **What comes back.** Write one of: `full` (body returned), `partial` (status, size, title, timing),
+   `blind`. It sets the severity row.
+9. **Second order.** Find URLs that are stored and fetched later:
+   `grep -rnEi "(webhook|callback|avatar|feed|import|endpoint)_?url" <source folders>`. For each field,
+   find the write (is it validated at save time?) and the worker, cron job or retry that reads it. A
+   check at save time does not cover a DNS change before the fetch.
+10. **Siblings and variants.** Open every caller of the fetch helper you found, the worker next to the
+    request path, and the other fetch features (preview, import, export to PDF). Log each one.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| What the code shows | Outcome |
+|---|---|
+| User controls the host or whole URL; no guard at all | `candidate`, confidence 80+ |
+| User controls the host; the guard is a name or IP blocklist, a `startswith`/`endswith`/substring test, or a scheme-only check | `candidate`, confidence 80+; name the weak guard |
+| A host allowlist or IP check exists, but redirects are followed and not re-checked | `candidate`, confidence 80+ |
+| The check parses the URL one way (regex, manual split) and the client another | `candidate`, confidence 50 to 79 |
+| IP range check after DNS resolution exists, but the request is made by host name again (rebinding window), or only A records are checked | `candidate`, confidence 50 to 79 |
+| `path-only`, and the user part can contain `@`, `//`, `\` or `..` before it is joined | `candidate`, confidence 50 to 79 |
+| A stored URL is fetched by a worker and you could not find the save-time or fetch-time check | `inconclusive: check for <field> not found` |
+| Destination is a constant, or a constant base plus a user part that is an integer or matches a strict pattern | `clean`; name the cast or pattern |
+| Scheme allowlist, plus a public-IP check on every resolved record, plus the request pinned to the checked address, plus redirects off or re-checked | `clean`; name each line |
+| The URL is only used in the browser (returned to the page, never fetched by the server) | `clean` for this class; note it for `open-redirect` or `xss` |
+| Otherwise | `inconclusive: <what you could not read>` |
+
+## Worked example
+
+`app/webhooks.py`, lines 8 to 18. There is a check before the fetch, so a quick read calls it guarded.
+
+```python
+ 8  BLOCKED = ("localhost", "127.0.0.1", "169.254.169.254")
+ 9
+10  @bp.route("/api/webhooks/test", methods=["POST"])
+11  @login_required
+12  def test_webhook():
+13      url = request.json["url"]
+14      host = urlparse(url).hostname or ""
+15      if host in BLOCKED:
+16          abort(400)
+17      resp = requests.post(url, json={"ping": True}, timeout=5)
+18      return jsonify(status=resp.status_code, body=resp.text[:2000])
+```
+
+Step 3: destination class `host` (the whole URL is the user's).
+
+| Hop | Where | What happens to the value |
+|---|---|---|
+| 1 | app/webhooks.py:13 | `url` read from the JSON body |
+| 2 | app/webhooks.py:15 | host compared with three literal names; no resolution, no range check |
+| 3 | app/webhooks.py:17 | `requests.post` to the user URL; redirects followed: yes |
+| 4 | app/webhooks.py:18 | response returned: `full` |
+
+Decision table: the guard is a name blocklist: row 2, `candidate`, confidence 80+. It misses `[::1]`,
+`0.0.0.0`, `2130706433`, private ranges, a DNS name that resolves inside, and a redirect. Internal
+access with the response returned and a login needed: severity `high`. The finding line:
+
+```json
+{"id": "SH-SSRF-001", "class": "ssrf", "title": "SSRF in POST /api/webhooks/test: user URL fetched behind a three-name blocklist", "severity": "high", "cwe": ["CWE-918"], "owasp": ["A10:2021-Server-Side Request Forgery"], "file": "app/webhooks.py", "line": 17, "source": "app/webhooks.py:13 request.json[\"url\"] - JSON body, any logged-in user", "sink": "app/webhooks.py:17 requests.post(url, ...) - whole URL from the user, redirects followed", "data_flow": [{"file": "app/webhooks.py", "line": 13, "note": "url read from the JSON body"}, {"file": "app/webhooks.py", "line": 15, "note": "host compared with three literal names only; no DNS resolution, no IP range check"}, {"file": "app/webhooks.py", "line": 17, "note": "requests.post sends to the user URL and follows redirects by default"}, {"file": "app/webhooks.py", "line": 18, "note": "status and the first 2000 characters of the response go back to the caller"}], "why_it_matters": "A logged-in user can make the server call internal addresses and read the responses, because the blocklist misses other spellings of loopback, private ranges, DNS names that point inside, and redirects.", "payload": "{\"url\": \"http://[::1]:8080/admin\"}", "mitigation": "Allow only http and https, resolve the host, reject loopback, private, link-local and metadata addresses for every A and AAAA record, connect to the checked address, and pass allow_redirects=False or re-check each hop.", "evidence": "app/webhooks.py:17\nresp = requests.post(url, json={\"ping\": True}, timeout=5)\napp/webhooks.py:15\nif host in BLOCKED:\nNot checked: whether the deployment can reach a cloud metadata address.", "confidence": 85, "status": "candidate"}
+```
+
+The safe near-twin also calls `requests` with a built URL, so a pattern matcher flags it. The host is
+a constant and the user part is an integer:
+
+```python
+31  def fetch_invoice(invoice_id):
+32      url = f"{current_app.config['BILLING_API']}/v1/invoices/{int(invoice_id)}"
+33      return requests.get(url, timeout=5).json()
+```
+
+```
+## [ssrf] app/billing.py - 2026-01-15T10:40:00Z
+- technique: grep requests.*; classified the destination of each call
+- scope: app/billing.py fetch_invoice and its two callers
+- result: clean
+- notes: host is the config constant BILLING_API (app/billing.py:32); the only user part is int-cast on the same line, so it cannot change host, scheme or path
+```
+
+## Severity for this class
+
+| What the request can reach | Severity |
+|---|---|
+| Cloud metadata or instance credentials, or an internal admin or control API with no login of its own | critical |
+| Internal network services, response returned (`full`) | high (medium when a login is needed) |
+| Internal network, `partial` or `blind` only (port and host discovery, side effects) | medium |
+| Only public hosts can be reached (egress filtered), no internal access shown | low |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
+
 ## Sources
 Any user-supplied URL/host/IP/port: request params/body, redirect targets, `Location` following,
 filenames that become URLs, hostnames in config uploaded by users, **stored URLs fetched later by a job or
@@ -30,17 +154,6 @@ inside fetched content (HTML `<img>`/`<link>` that a renderer then loads).
   **.NET**: `HttpClient`, `WebClient`, `WebRequest.Create`.
 - Also: SVG/XML parsers, PDF generators (wkhtmltopdf/headless Chrome - also `file://` and in-page JS fetches),
   image libraries fetching remote, `git clone <user-url>`, `curl`/`wget` shelled out.
-
-## Detection recipe
-1. `graft grep "requests\.|urlopen|fetch\(|axios|got\(|http\.Get|http\.NewRequest|HttpClient|RestTemplate|WebClient|curl_exec|file_get_contents|URI\.open|Net::HTTP|page\.goto" --json`.
-2. Check whether the destination URL/host derives from user input (whole URL, host, or only a path - see filters).
-3. Look for the (usually missing) allowlist / SSRF guard: DNS-resolve + IP range check, scheme check,
-   blocking of `169.254.169.254`, `127.0.0.1`, `::1`, `metadata.google.internal`, RFC1918, `.internal`.
-4. Check redirect handling: Python `requests` and Go `http.Client` follow redirects by default, Node `fetch`
-   and axios do too, PHP curl only with `CURLOPT_FOLLOWLOCATION`, `httpx` does not by default. A guard on the
-   first URL alone is bypassed by a 302 to an internal address.
-5. Check whether the response is returned to the user (full read), partly reflected (status/size/title), or
-   blind (only side effect/timing); it sets severity and the PoC style.
 
 ## Payloads / PoC
 - Cloud metadata: `http://169.254.169.254/latest/meta-data/iam/security-credentials/` (AWS; IMDSv2 needs a
@@ -91,9 +204,8 @@ inside fetched content (HTML `<img>`/`<link>` that a renderer then loads).
   internal ranges from where the code runs, and no per-hop post-DNS IP check intervenes. A user-controlled URL
   fetched only client-side (browser) is not SSRF.
 
-## CWE / OWASP / severity
-CWE-918. OWASP A10:2021. **critical** when it reaches cloud metadata/credentials or internal admin;
-**high** for internal network access; medium if only blind/limited.
+## CWE / OWASP
+CWE-918. OWASP A10:2021-SSRF. Severity: use the table in "Severity for this class" above.
 
 ## Chaining hints
 SSRF -> cloud metadata -> IAM credentials -> account/infra takeover; SSRF -> internal unauth admin API ->

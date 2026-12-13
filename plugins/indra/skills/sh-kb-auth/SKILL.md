@@ -39,6 +39,116 @@ sessions, tokens, password handling, and account recovery.
 - **Stored/second-order**: attacker-registered username or email that later collides with a privileged identity
   (case, Unicode normalization, trailing space, `+` alias); invite/verification tokens reused across accounts.
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`.
+
+1. **Find every place an identity is established.** From `codebase-map.json` or by grep:
+   `G 'login|signin|sign_in|authenticate|session\[|set_cookie|jwt\.|jsonwebtoken|verify_?token|decode\(|current_user|api[_-]?key|reset|forgot|magic|otp|mfa|totp|impersonat' .`
+   Write one work-list row per flow: web login, API token check, API key check, SSO or OAuth callback, magic
+   link, password reset request, password reset confirm, MFA step, logout, impersonation.
+2. **Token verification (JWT and similar).** For each decode or verify call, read its arguments:
+   `G 'jwt\.decode|jwt\.verify|verify_signature|algorithms?=|alg|none|decode\(.*verify|ignoreExpiration|parseUnsecuredClaims|parseClaimsJwt\(' .`
+   Answer: signature verified (yes/no)? algorithm list fixed in code (yes/no)? expiry checked (yes/no)? key from
+   config or secret store, not a literal (yes/no)? Any `no` goes to the decision table.
+3. **Compare every login-like path with the main one.** For each row of step 1 that issues or accepts an
+   identity, write: verifies credential or token (line), checks MFA (line), checks lockout or rate limit (line).
+   A path that skips what the main path does goes to row 2.
+4. **Password storage and comparison.**
+   `G 'md5|sha1|sha256|hashlib|bcrypt|argon2|scrypt|pbkdf2|password_hash|check_password|== *password|password *==|strcmp|compare' .`
+   Record the hash function used for passwords and how reset tokens, API keys and OTPs are compared.
+5. **Reset and one-time tokens.** Read the reset request and confirm handlers. Record: how the token is made
+   (which random source), its expiry, whether it is deleted or marked used on success, and where the link
+   host comes from (`Host` or `X-Forwarded-Host` header = attacker-controlled).
+6. **Session handling.** Is a new session id issued at login (`session.regenerate`, `session.clear()` then
+   set, `rotate`, `cycle_key`)? Are `Secure`, `HttpOnly`, `SameSite` set? Does logout destroy the server-side
+   session? Do password and email changes revoke other sessions and tokens?
+7. **Missing checks.** For password change, email change, MFA disable and API-key creation: is the current
+   password or a fresh login required? For login, reset, OTP: is there any attempt limit?
+8. **Second-order identity.** Check that usernames and emails are normalized the same way at registration and
+   at login (case, Unicode, trailing spaces), and that an unverified email cannot claim an existing account
+   through SSO linking.
+9. **Variants and ledger.** For each candidate, repeat step 2 or 3 for every other auth helper and middleware
+   in the code base. Write one `attempts.md` block per flow, including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | A token is decoded with signature verification off, with `alg` taken from the token, or with `none` accepted, and the result identifies the caller | candidate, 80+ |
+| 2 | A login-like path issues or accepts an identity without the credential, MFA or lockout check the main path has | candidate, 80+ |
+| 3 | The signing key or session secret is a literal in source or a config default that reaches production | not filed by this class: outcome `-> other class: secrets` and a ledger note `for secrets: <file>:<line> ...` (file it here, 80+, only when `secrets` is not in `scope.json` `classes`) |
+| 4 | Passwords stored plain, or hashed with MD5, SHA-1 or unsalted SHA-256 | candidate, 80+ |
+| 5 | Reset or OTP token from a non-cryptographic random source, with no expiry, or reusable after success | candidate, 50 to 79 (80+ when two of the three hold) |
+| 6 | Reset link host built from a request header | candidate, 50 to 79 |
+| 7 | No new session id at login, or logout leaves the server session valid | candidate, 50 to 79 |
+| 8 | No attempt limit on login, reset or OTP anywhere in code or config you can read | candidate, under 50 (say that a gateway limit was not visible) |
+| 9 | Password or email change without the current password, or without revoking other sessions | candidate, 50 to 79 |
+| 10 | `jwt.decode` without verification used only to read a claim for logging or routing, and verification happens before any trust decision | clean (name the verifying line) |
+| 11 | Missing cookie flag only, in a dev-only config file | clean (say which file) |
+| 12 | The flow hands off to an identity provider or library you cannot read | inconclusive: name it |
+| 13 | Otherwise | inconclusive: say which question of steps 2 to 7 has no answer |
+
+## Worked example
+
+`app/api_auth.py` (the API path) and `app/web_auth.py` (the web path):
+
+```python
+# app/api_auth.py
+ 6  def load_api_user():
+ 7      header = request.headers.get("Authorization", "")
+ 8      token = header.removeprefix("Bearer ")
+ 9      claims = jwt.decode(token, options={"verify_signature": False})
+10      g.user_id = claims["sub"]
+
+# app/web_auth.py
+12  def load_web_user():
+13      token = request.cookies.get("session_token", "")
+14      claims = jwt.decode(token, SECRET, algorithms=["HS256"])
+15      g.user_id = claims["sub"]
+```
+
+A reader who checks only the main login sees `web_auth.py` verifying and stops. Step 3 forces the comparison:
+
+- Step 1 rows: web cookie check, API token check. Step 2 for `api_auth.py:9`: signature verified `no`.
+  For `web_auth.py:14`: `yes`, algorithm fixed `yes`.
+- Step 3: the API path accepts an identity without the check the web path has. Rows 1 and 2 match: 80+.
+
+```json
+{"id": "SH-AUTH-001", "class": "auth", "title": "API token decoded without signature verification: any caller can forge an identity", "severity": "critical", "cwe": ["CWE-347", "CWE-287"], "owasp": ["A07:2021-Identification and Authentication Failures"], "file": "app/api_auth.py", "line": 9, "source": "app/api_auth.py:8 Authorization header of any request to an /api route", "sink": "app/api_auth.py:10 g.user_id is set from the unverified token claim", "data_flow": [{"file": "app/api_auth.py", "line": 8, "note": "token read from the Authorization header, fully attacker-controlled"}, {"file": "app/api_auth.py", "line": 9, "note": "jwt.decode called with verify_signature False: the signature is not checked"}, {"file": "app/api_auth.py", "line": 10, "note": "claims['sub'] becomes g.user_id for the rest of the request"}], "why_it_matters": "Anyone can write a token with another user's id and act as that user on every API route.", "payload": "Authorization: Bearer <header>.<base64 of {\"sub\": 1}>.x  (signature part can be anything)", "mitigation": "Verify the token: jwt.decode(token, SECRET, algorithms=[\"HS256\"]) with no verify_signature override, as the web path at app/web_auth.py:14 does.", "evidence": "app/api_auth.py:9\n    claims = jwt.decode(token, options={\"verify_signature\": False})\napp/web_auth.py:14 (the web path verifies)\n    claims = jwt.decode(token, SECRET, algorithms=[\"HS256\"])\nNot checked: whether a gateway in front of /api validates tokens first.", "confidence": 90, "status": "candidate"}
+```
+
+Safe twin: if line 9 were `claims = jwt.decode(token, SECRET, algorithms=["HS256"])`, row 13 is not reached,
+no row matches a defect, and the ledger block is:
+
+```
+## [auth] app/api_auth.py API token check - run-20260101-000000 #1
+- technique: read every jwt.decode call; compared the API path with the web path (verify, alg, expiry, key)
+- scope: app/api_auth.py load_api_user, app/web_auth.py load_web_user
+- result: clean
+- notes: signature verified with a fixed algorithm at app/api_auth.py:9; key from config, checked in step 2
+```
+
+## Severity for this class
+
+| What the flaw gives | Severity |
+|---|---|
+| Log in as any user, or forge a token, with no credentials | critical |
+| Take over one account with user interaction or a guessable or leaked value (reset poisoning, predictable token) | high |
+| Offline cracking made easy (weak or unsalted password hash), missing lockout on login or OTP | high |
+| Session fixation, sessions that survive logout or password change | medium |
+| Missing `Secure` or `HttpOnly` on the session cookie in the production configuration | low |
+| Username or email enumeration (a sign-up, login or reset message that says whether an account exists), no rate limit on a form with nothing else wrong | not a finding (a `- hardening:` ledger line) |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
+
 ## Sinks / patterns (grep targets)
 `jwt.decode(`/`verify(`, `algorithms=`, `verify=False`, `verify_signature`, `md5(`/`sha1(` near "password",
 `==` comparing tokens/HMACs (vs `hmac.compare_digest`/`crypto.timingSafeEqual`), `session[`, `set_cookie`,
@@ -61,19 +171,6 @@ Guard APIs and their unsafe forms, by stack:
   `==` on tokens vs `ActiveSupport::SecurityUtils.secure_compare`.
 - **C#/ASP.NET**: `ValidateIssuer/Audience/Lifetime/IssuerSigningKey = false`, `RequireSignedTokens = false`,
   `SignatureValidator` that returns the token unvalidated; cookie `ExpireTimeSpan` huge with `SlidingExpiration`.
-
-## Detection recipe
-1. Find the login, logout, session-issue, password-store, and reset flows from `codebase-map.json`.
-2. For JWT: check the verify call actually verifies signature + `exp` + expected `alg`, and the secret's source.
-3. For sessions: is the id regenerated on privilege change/login? cookie flags set? entropy adequate?
-4. For passwords: which hash + salt? is comparison constant-time? is there lockout/rate limiting?
-5. For reset: token entropy, expiry, single-use, and whether the reset link host comes from a request header.
-6. For every login-like path (SSO callback, magic link, mobile/legacy API, impersonation, token exchange), confirm
-   it ends in the same session-issue code and the same MFA/lockout checks as the main login.
-7. For every state-changing account action (password, email, MFA, API key), check re-authentication and that other
-   sessions/tokens are revoked afterwards.
-8. Verify the secret's origin: grep `SECRET_KEY|JWT_SECRET|secret\s*[:=]` in source, `.env.example`, config and
-   Docker/compose files for a real-looking default that ships to production.
 
 ## Variant hunting
 Once one weak spot is found, grep the same helper across the code base: every caller of the unsafe `decode`, every

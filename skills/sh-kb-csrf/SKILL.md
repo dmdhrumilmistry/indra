@@ -14,6 +14,114 @@ cookie and performs the action as the victim. Requires cookie-based auth and a m
    JS must attach (`Authorization: Bearer`) - pure Bearer-in-header APIs are generally not CSRF-able.
 3. There is **no** effective anti-CSRF defense on that route.
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`.
+
+1. **How does the browser prove who the user is?** Find it once:
+   `G 'session|set_cookie|cookie|Authorization|Bearer|localStorage|sessionStorage' .`
+   Write `cookie` (session cookie or cookie-carried token, sent automatically) or `header` (a token the
+   front end adds to each request). If every state-changing route needs a `header` credential, log the class
+   `clean` with that reason and stop.
+2. **Global posture.** Is framework CSRF protection on for the whole app?
+   `G 'CsrfViewMiddleware|csrf_exempt|CSRFProtect|csrf\.exempt|WTF_CSRF|csurf|lusca|csrf\(\)\.disable|ignoringRequestMatchers|VerifyCsrfToken|\$except|protect_from_forgery|skip_before_action *:verify_authenticity_token|ValidateAntiForgeryToken|IgnoreAntiforgeryToken|AutoValidateAntiforgeryToken' .`
+   Write `on globally`, `off`, or `per route`, with the `file:line` that sets it.
+3. **Exemptions.** List every exemption hit from step 2 with the route it covers.
+4. **State-changing routes.** List routes that change state: every POST, PUT, PATCH, DELETE, and every GET whose
+   handler writes (logout, delete, approve, unsubscribe, confirm, connect or link).
+   `G 'methods=\[[^]]*(GET)[^]]*\]|\.get\(|@GetMapping|Route::get' .` then read each GET handler for a write.
+5. **For each state-changing route, fill three cells:** token checked (yes with line, or no)? credential is
+   `cookie`? what the action changes.
+6. **Cookie flags and CORS.**
+   `G 'SameSite|samesite|SESSION_COOKIE_SAMESITE|Access-Control-Allow-Origin|Access-Control-Allow-Credentials|supports_credentials|credentials *: *true|allowCredentials' .`
+   Write the session cookie's SameSite value (`Strict`, `Lax`, `None`, or `not set`), and whether CORS reflects
+   the request `Origin` together with credentials.
+7. **How the token is checked.** Where a token check exists, read it: skipped when the token is missing
+   (`if token and`)? only for POST? compared with a cookie value with no signature? method override
+   (`_method`, `X-HTTP-Method-Override`) reaching the handler another way?
+8. **Missing checks around it.** Login form (login CSRF), OAuth link and callback routes (is `state` checked?),
+   WebSocket upgrade authenticated by cookie with no `Origin` check.
+9. **Variants and ledger.** For each candidate, list every other exemption and every other route in the same
+   file. Write one `attempts.md` block per route group, including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches. CSRF is ONE finding for the whole application: file the first
+route that matches a candidate row, list up to five more routes in its `evidence` (each as
+`path:line` plus the pasted route line), and give every other matching hit the outcome
+`-> other class: <that id>`.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | Credential is `header` only (no cookie auth, no HTTP Basic) for this route | clean (say where the header is required) |
+| 2 | Route changes state, credential is `cookie`, token check absent or exempted, SameSite is `None` or the route is a GET | candidate, 80+ |
+| 3 | Route changes state, credential is `cookie`, token check absent or exempted, SameSite `Lax`, `Strict` or not set, method is not GET | candidate, 50 to 79 (say that the browser default may block it) |
+| 4 | Token check exists but is skipped when the token is missing, is not tied to the session, or covers only some methods the handler accepts | candidate, 50 to 79 |
+| 5 | CORS reflects any `Origin` and allows credentials | not filed by this class: outcome `-> other class: misconfig` and a ledger note `for misconfig: <file>:<line> ...` (file it here, 80+, only when `misconfig` is not in `scope.json` `classes`) |
+| 6 | OAuth link or callback without a `state` check; cookie-authenticated WebSocket without an `Origin` check | candidate, 50 to 79 |
+| 7 | The exempt route is a webhook or API authenticated by a signature or key in the request, not by cookie | clean (name the signature check) |
+| 8 | Route requires a custom header or JSON content type that the server enforces, and CORS does not allow other origins | clean (name the enforcing line) |
+| 9 | Framework protection is on globally and the route has no exemption | clean |
+| 10 | The action has no effect worth forging (changes nothing, a display preference, logout) | clean; when the missing token is still worth fixing, write `- hardening: <one sentence> (<file>:<line>)` in the ledger block |
+| 11 | Otherwise | inconclusive: say which cell of step 5 is empty |
+
+## Worked example
+
+`app/settings_views.py` (Django; `settings.py` enables `CsrfViewMiddleware` and sets
+`SESSION_COOKIE_SAMESITE = "None"` at `settings.py:48` because the app is embedded in a partner site):
+
+```python
+14  @login_required
+15  def update_profile(request):
+16      form = ProfileForm(request.POST, instance=request.user)
+17      if form.is_valid():
+18          form.save()
+19      return redirect("/settings")
+20
+21  @csrf_exempt
+22  @login_required
+23  def change_email(request):
+24      if request.method == "POST":
+25          request.user.email = request.POST["email"]
+26          request.user.save()
+27      return redirect("/settings")
+```
+
+- Step 1: session cookie, so `cookie`. Step 2: `on globally`. Step 3: one exemption, `change_email`, line 21.
+- Step 5 for `change_email`: token checked `no` (exempt), credential `cookie`, changes the account email.
+  Step 6: SameSite is `None` (`settings.py:48`). Row 2: candidate, 80+.
+- `update_profile`: no exemption, global protection applies. Row 9: clean.
+
+```json
+{"id": "SH-CSRF-001", "class": "csrf", "title": "Email change endpoint is exempt from CSRF protection and uses a cookie session", "severity": "high", "cwe": ["CWE-352"], "owasp": ["A01:2021-Broken Access Control"], "file": "app/settings_views.py", "line": 21, "source": "A cross-site form post from any page the victim visits while logged in", "sink": "app/settings_views.py:25 the account email is replaced", "data_flow": [{"file": "app/settings_views.py", "line": 21, "note": "@csrf_exempt removes the framework token check for this view"}, {"file": "app/settings_views.py", "line": 22, "note": "@login_required: identity comes from the session cookie, sent automatically by the browser"}, {"file": "app/settings_views.py", "line": 25, "note": "request.POST['email'] saved as the account email; no current password asked"}], "why_it_matters": "A page the victim visits can change the email on their account, and the attacker then resets the password through that email.", "payload": "<form action=\"https://app.example/settings/email\" method=\"POST\"><input name=\"email\" value=\"attacker@example.net\"></form><script>document.forms[0].submit()</script>", "mitigation": "Remove @csrf_exempt so the middleware token check applies, and ask for the current password before changing the email.", "evidence": "app/settings_views.py:21\n@csrf_exempt\napp/settings_views.py:25\n    request.user.email = request.POST[\"email\"]\nsettings.py:48\nSESSION_COOKIE_SAMESITE = \"None\"\nNot checked: whether a proxy in front of the app adds an Origin check.", "confidence": 80, "status": "candidate"}
+```
+
+The ledger block for the safe sibling:
+
+```
+## [csrf] app/settings_views.py settings routes - run-20260101-000000 #1
+- technique: global posture, exemption list, three-cell table per state-changing route
+- scope: app/settings_views.py update_profile, change_email
+- result: found: SH-CSRF-001
+- notes: update_profile is clean: CsrfViewMiddleware applies and the view has no exemption
+```
+
+## Severity for this class
+
+| What a forged request does | Severity |
+|---|---|
+| Changes email, password, MFA or recovery data; adds an API key or admin; moves money | high |
+| Changes or deletes the user's data; links an attacker's external account | medium to high, by the data |
+| Login CSRF, logout, low-value toggles | low to medium |
+| Credentialed CORS that lets another origin read responses | high |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
+
 ## Sinks / patterns (grep targets)
 State-changing route handlers (`POST`/`PUT`/`PATCH`/`DELETE`, or `GET` that mutates) that:
 - lack CSRF middleware/decorator, or explicitly disable it: `csrf_exempt`, `@csrf.exempt`,
@@ -36,24 +144,6 @@ State-changing route handlers (`POST`/`PUT`/`PATCH`/`DELETE`, or `GET` that muta
     `protect_from_forgery with: :null_session` (unauthenticated on failure, still verify) or `:exception` missing,
     `skip_forgery_protection`. ASP.NET: missing `[ValidateAntiForgeryToken]`/`AutoValidateAntiforgeryToken`,
     `[IgnoreAntiforgeryToken]` on cookie-auth actions.
-
-## Detection recipe
-1. From `codebase-map.json`, list state-changing endpoints and their auth mechanism.
-2. Check the global CSRF posture: is protection enabled framework-wide? Then find per-route exemptions.
-3. Check cookie flags: `SameSite=Lax/Strict` blocks most cross-site POSTs; `SameSite=None` re-opens it.
-4. Confirm the endpoint doesn't already require a non-ambient token or a custom header (which forces a
-   preflight and blocks simple cross-site requests).
-5. Check **how** the token is validated, not just that one exists: validation skipped when the token is absent
-   (`if token and ...`), skipped for some methods or content types, token not bound to the session/user (any valid
-   token accepted), token compared to a cookie the attacker can set via a sibling subdomain (double-submit
-   without HMAC signing), or checked only on `POST` while `PUT`/`DELETE`/method-override (`_method`,
-   `X-HTTP-Method-Override`) reach the same handler.
-6. Check **non-obvious state changes**: `GET` endpoints that mutate (logout, unsubscribe, approve, delete, OAuth
-   link/connect callbacks, "confirm email change" links), login CSRF (forcing a victim into the attacker's
-   account), password-less settings changes, API-key creation, webhook/redirect-URI registration.
-7. CORS interplay: `Access-Control-Allow-Origin` reflecting `Origin` with `Allow-Credentials: true` turns CSRF-style
-   writes into full cross-origin reads; check it together with the cookie flags. Cross-site WebSocket upgrades
-   authenticated by cookie with no `Origin` check (cross-site WebSocket hijacking) are the same class.
 
 ## Variant hunting
 Once one exempt or unprotected route is found: list every other route in the same router/controller/blueprint that

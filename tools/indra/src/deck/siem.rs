@@ -563,6 +563,40 @@ pub fn terms(text: &str) -> Vec<String> {
     out
 }
 
+/// The first Lucene-style field expression (`rule.level:>=10`) in a query, if
+/// any. URL schemes (`http://x`) and Windows drives (`C:\x`) are not fields.
+pub fn field_token(text: &str) -> Option<String> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"^[A-Za-z_@][\w.@-]*:[^\s]").expect("regex"));
+    text.split_whitespace()
+        .map(|t| t.trim_start_matches('('))
+        .find(|t| {
+            if !re.is_match(t) {
+                return false;
+            }
+            let (head, tail) = t.split_once(':').unwrap_or((t, ""));
+            let url = tail.starts_with("//")
+                || head.eq_ignore_ascii_case("http")
+                || head.eq_ignore_ascii_case("https");
+            let drive = head.len() == 1 && (tail.starts_with('\\') || tail.starts_with('/'));
+            !url && !drive
+        })
+        .map(str::to_string)
+}
+
+/// The note for a log-file source when the query has a field expression: files
+/// match plain terms, so the field is searched as literal text.
+pub fn files_note(cfg: &SiemCfg, text: &str) -> Option<String> {
+    if cfg.kind != "files" {
+        return None;
+    }
+    let tok = field_token(text)?;
+    Some(format!(
+        "note: '{}' is a log-file source: it matches plain terms and \"quoted phrases\", so '{}' is searched as literal text, not as a field",
+        cfg.name, tok
+    ))
+}
+
 /// Search a source.
 pub async fn search(src: &Source, q: &Query) -> Result<Vec<Event>, String> {
     let c = &src.cfg;
@@ -1989,9 +2023,13 @@ async fn call(s: &crate::deck::config::Settings, name: &str, a: &Value) -> Resul
         "siem_search" | "siem_alerts" => {
             let src = source(s, a["source"].as_str().unwrap_or(""))?;
             let q = query_of(a, name == "siem_alerts")?;
+            let note = files_note(&src.cfg, &q.text)
+                .map(|n| format!("{n}\n\n"))
+                .unwrap_or_default();
             let events = search(&src, &q).await?;
             Ok(format!(
-                "{}\n\n{} event(s) from {} between {} and {} (Unix seconds):\n{}",
+                "{}{}\n\n{} event(s) from {} between {} and {} (Unix seconds):\n{}",
+                note,
                 UNTRUSTED,
                 events.len(),
                 src.cfg.name,
@@ -2016,10 +2054,14 @@ async fn call(s: &crate::deck::config::Settings, name: &str, a: &Value) -> Resul
         "siem_timeline" => {
             let src = source(s, a["source"].as_str().unwrap_or(""))?;
             let spec = timeline_spec_of(a, crate::deck::engage::now(), 500)?;
+            let note = files_note(&src.cfg, &spec.query.text)
+                .map(|n| format!("{n}\n\n"))
+                .unwrap_or_default();
             let events = search(&src, &spec.query).await?;
             let t = build_timeline(&events, &spec);
             Ok(format!(
-                "Timeline of {} between {} and {} (Unix seconds), oldest first:\n{}",
+                "{}Timeline of {} between {} and {} (Unix seconds), oldest first:\n{}",
+                note,
                 src.cfg.name,
                 t.from,
                 t.to,
@@ -2202,6 +2244,9 @@ pub fn run_cli(
         "timeline" => {
             let src = source(&s, name.unwrap_or(""))?;
             let spec = timeline_spec_of(a, crate::deck::engage::now(), 2000)?;
+            if let Some(n) = files_note(&src.cfg, &spec.query.text) {
+                eprintln!("{n}");
+            }
             let events = rt.block_on(search(&src, &spec.query))?;
             let t = build_timeline(&events, &spec);
             match a["format"].as_str().unwrap_or("text") {
@@ -2230,7 +2275,11 @@ pub fn run_cli(
         }
         _ => {
             let src = source(&s, name.unwrap_or(""))?;
-            let events = rt.block_on(search(&src, &query_of(a, false)?))?;
+            let q = query_of(a, false)?;
+            if let Some(n) = files_note(&src.cfg, &q.text) {
+                eprintln!("{n}");
+            }
+            let events = rt.block_on(search(&src, &q))?;
             if as_json {
                 println!(
                     "{}",
@@ -2312,6 +2361,40 @@ mod tests {
             (e.ts, e.host.as_str(), e.level),
             (1_795_070_060_000, "fw", Some(3))
         );
+    }
+
+    #[test]
+    fn files_sources_note_field_expressions() {
+        let cfg = |kind: &str| SiemCfg {
+            name: "logs".into(),
+            kind: kind.into(),
+            ..Default::default()
+        };
+        let n = files_note(&cfg("files"), "error rule.level:>=10").unwrap();
+        assert_eq!(
+            n,
+            "note: 'logs' is a log-file source: it matches plain terms and \"quoted phrases\", so 'rule.level:>=10' is searched as literal text, not as a field"
+        );
+        assert!(files_note(&cfg("wazuh"), "rule.level:>=10").is_none());
+        for q in [
+            "",
+            "failed login",
+            "http://example.com/x",
+            "https://example.com",
+            "ftp://host/file",
+            "C:\\Windows\\x.log",
+            "d:/logs/a.log",
+            "\"a:b\"",
+            "trailing:",
+        ] {
+            assert!(files_note(&cfg("files"), q).is_none(), "{q}");
+        }
+        assert_eq!(
+            field_token("(agent.name:web-01 OR x)").unwrap(),
+            "agent.name:web-01"
+        );
+        assert_eq!(field_token("@timestamp:2026 y").unwrap(), "@timestamp:2026");
+        assert_eq!(field_token("see http://a user:bob").unwrap(), "user:bob");
     }
 
     #[test]

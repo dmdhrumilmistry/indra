@@ -40,6 +40,8 @@ enum ReviewCmd {
     Post(PostArgs),
     /// Record a retest of one finding: reproducible, fixed or cannot-confirm (the sh-retest skill)
     Retest(crate::deck::retest::RetestArgs),
+    /// Check a review run directory's files and say exactly what is missing or wrong
+    Check(crate::review_check::CheckArgs),
 }
 
 pub fn run(a: ReviewArgs) -> Result<ExitCode, String> {
@@ -48,6 +50,7 @@ pub fn run(a: ReviewArgs) -> Result<ExitCode, String> {
         ReviewCmd::Metrics(m) => metrics(m),
         ReviewCmd::Post(p) => post(p),
         ReviewCmd::Retest(r) => crate::deck::retest::cli(r),
+        ReviewCmd::Check(c) => crate::review_check::run(c),
     }
 }
 

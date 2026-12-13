@@ -77,6 +77,30 @@ classes and code locations a hunter should check.
 | **medium** | high | medium | low |
 | **low** | medium | low | low |
 
+Rate `likelihood` and `impact` with these tables (first matching row), then read `risk` above.
+
+| `likelihood` | When |
+|---|---|
+| high | the flow is reachable without login, or by any self-registered user, and no control is listed for this threat |
+| medium | it needs a specific role, a victim action, or there is a control with a listed gap |
+| low | it needs admin or internal access, or a control covers it and only an unusual condition defeats it |
+
+| `impact` | When the asset at risk is |
+|---|---|
+| high | sensitivity `high`: credentials, sessions, payment or personal data of many users, admin or money-moving actions, code execution |
+| medium | sensitivity `medium`: one user's or one tenant's data, limited state changes |
+| low | sensitivity `low`: public or low-value data, cosmetic changes |
+
+Set `status` with this table (first matching row):
+
+| What you found in the code | `status` |
+|---|---|
+| the user said it is out of scope or an accepted trade-off | `accepted` |
+| the threat is about something that is not code (no audit log, no rate limit, no monitoring) | `design` |
+| a control exists, you read it, it runs on every path of the flow, and you cite it `file:line` | `mitigated` |
+| a control exists but not on every path, or you could not read it | `open` (say which path in `check`) |
+| no control found | `open` |
+
 `status` is one of:
 - `open` - nothing in the code stops it, or the control is incomplete: hunt it.
 - `mitigated` - a control stops it; name the control with `file:line`.
@@ -129,7 +153,10 @@ Keep it strictly valid JSON: the console renders it and the orchestrator parses 
 
 ### `threat-model.md`
 
-The readable version, in this order:
+The readable version. Use exactly these six level-2 headings, in this order: `## Summary`,
+`## Data flow diagram`, `## Trust boundaries`, `## Threats`, `## Design gaps`, `## Hunt plan`
+(`indra skills check sh-threat-model threat-model.md` looks for them). A section with nothing to
+show keeps its heading and says `None.`
 
 1. **Summary**: the system in two sentences and the top three risks.
 2. **Data flow diagram**: a Mermaid `flowchart LR` with one `subgraph` per trust zone, so each

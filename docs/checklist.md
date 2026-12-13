@@ -215,3 +215,25 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
 - [ ] OS keychain backend for secrets
 - [ ] Several hubs sharing one fleet of nodes
 - [ ] A DAST bridge for `needs-runtime` findings
+
+## Skills any model can follow
+
+- [x] Every skill, agent prompt and `sh-kb-*` knowledge base rewritten as numbered steps, decision
+      tables, a worked example, a template per output file and a check command
+      (`plugins/indra/references/skill-style.md`)
+- [x] All 19 knowledge bases have a Procedure, a "Finding or not" table, a worked example with a safe
+      near-twin and a "Severity for this class" table
+- [x] Review agents as fixed procedures: hit lists, class ownership, search before filing, a verifier
+      checklist and CVSS lookup table, duplicate marking, a reporter script
+- [x] `indra review check`: stage by stage, evidence must quote the cited file within 3 lines
+- [x] `indra skills check` and `indra skills lint`; `output-check` blocks in the report skills
+- [x] `sh-autopilot` runs the output check in its done-when functions
+- [x] Benchmark on a 1,000-line Flask app (14 planted vulnerabilities, 6 traps) with Claude Haiku and
+      Claude Sonnet, before and after
+- [x] Docs: [Writing skills](guides/writing-skills.md), the Checks section of
+      [How it works](how-it-works.md)
+- [ ] A run with a local open-source model
+- [ ] The benchmark on more than one codebase and language, and more than one run per configuration
+- [ ] `indra mem show` piped to `head` panics on a closed pipe
+- [ ] The review check does not validate the threat model against the code (it checks the shape of
+      `threat-model.json`, not whether the boundaries and controls are right)

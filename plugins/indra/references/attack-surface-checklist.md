@@ -92,3 +92,33 @@ For `codebase-map.json`, use the `kind` values in state-files.md; for anything e
 
 Record these in `recon.md` so hunters calibrate false positives and treat configuration as part of
 the path.
+
+## 6. Search patterns per framework (run every row that matches the stack)
+
+Run each pattern over the source folders (`rg -n "<pattern>"`, or `graft grep`). Every hit is an
+entry point: record `method`, `path`, `handler`, `file`, `line`.
+
+| Stack | Route registration patterns | Where auth is attached |
+|---|---|---|
+| Flask | `@\w+\.route\(`, `\.add_url_rule\(`, `register_blueprint\(`, `@\w+\.(get|post|put|patch|delete)\(` | decorators above the handler (`@login_required`, custom `@require_*`), `@\w+\.before_request`, `before_app_request` |
+| FastAPI / Starlette | `@\w+\.(get|post|put|patch|delete|websocket)\(`, `include_router\(`, `APIRouter\(` | `Depends\(` in the signature or router `dependencies=`, `add_middleware\(` |
+| Django / DRF | `path\(`, `re_path\(`, `url\(` in `urls.py`, `router\.register\(`, `@api_view` | `@login_required`, `LoginRequiredMixin`, `permission_classes`, `DEFAULT_PERMISSION_CLASSES`, `MIDDLEWARE`, `@csrf_exempt` |
+| Express / Koa / Nest / Next | `\.(get|post|put|patch|delete|all|use)\(\s*['"\x60]/`, `Router\(`, `@(Get|Post|Put|Patch|Delete)\(`, files under `pages/api/` or `app/**/route.(js|ts)`, `"use server"` | middleware arguments before the handler, `app.use(` ORDER, `@UseGuards`, `middleware.(js|ts)` matcher |
+| Spring | `@(Request|Get|Post|Put|Patch|Delete)Mapping`, `@RestController`, `RouterFunction` | `SecurityFilterChain` / `authorizeHttpRequests` matchers, `@PreAuthorize`, `@Secured`, `permitAll\(` |
+| Rails | `config/routes.rb` (`resources`, `get`, `post`, `match`, `mount`) | `before_action`, `skip_before_action`, `authenticate_user!` |
+| Laravel | `Route::(get|post|put|patch|delete|any|resource)\(` in `routes/` | `->middleware\(`, route groups, `$middleware` in `Kernel.php` |
+| Go (net/http, gin, echo, chi) | `HandleFunc\(`, `\.Handle\(`, `\.(GET|POST|PUT|PATCH|DELETE)\(`, `\.Group\(` | `.Use(` on the router or group, wrapper functions around handlers |
+| ASP.NET | `\[Http(Get|Post|Put|Patch|Delete)`, `\[Route\(`, `Map(Get|Post|Put|Delete)\(`, `MapControllers` | `[Authorize]`, `[AllowAnonymous]`, `RequireAuthorization\(`, `UseAuthentication` ORDER |
+| any | `graphql`, `resolver`, `Mutation`, `\.proto`, `websocket|socket\.on|@WebSocketGateway`, `webhook`, `consumer|subscribe\(|@task|@shared_task|perform\(|cron|schedule` | per message or per resolver: read the handler |
+
+## 7. Deciding `auth_required` (first matching row)
+
+| What you see for this entry point | `auth_required` | Note for `recon.md` |
+|---|---|---|
+| a login or permission decorator, dependency, guard or filter on the handler, its class, its router or group | `true` | name it `file:line` and the role it needs |
+| a global hook or middleware that rejects anonymous requests, registered before the routes, and this path is not in its skip list | `true` | name the hook and the skip list |
+| the path is in a public or skip list (`permitAll`, `AllowAnonymous`, `skip_before_action`, an allowlist of open paths) | `false` | name the exemption |
+| the handler checks the user itself in its first lines (`if not current_user`, `abort(401)`) | `true` | "inline check" with `file:line` |
+| the guard is attached to OTHER routes of the same file but not this one | `false` | "siblings are guarded, this one is not" (hunters need this) |
+| nothing of the above found | `false` | "no auth found" |
+| you cannot tell (dynamic registration, middleware outside the repo) | `false` | "unverified" |

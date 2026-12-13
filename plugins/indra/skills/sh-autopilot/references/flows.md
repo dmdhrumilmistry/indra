@@ -17,7 +17,7 @@ written by `step_begin` from the data: the skill name, `cmd:<function>`, `gate:<
 
 On failure: `retry` = try once more, and when the second try fails stop the run; `skip` = go on; `stop` = stop the run (the report row still runs).
 Three failed rows in a row stop the run whatever the cell says. A rule row that must exist before its validation row has the
-condition `HAS_RULE:<name>` (a `*.yml` in `detections/<name>/`); `chk_rules` also accepts a README line `No rule change proposed:` with no rule file.
+condition `HAS_RULE:<name>` (a `*.yml` in `detections/<name>/`); `chk_rules` also accepts, with no rule file, a README line `No rule change proposed:` (tuning) or `No rule written: telemetry missing:` (the source lacks the fields).
 
 ## Prelude
 
@@ -407,28 +407,31 @@ chk_run(){ local fn="$1" k rc; shift; need_open || return 1
   "_chk_$fn" "$@" > "$k.tmp"; rc=$?
   if [ $rc -eq 0 ] && [ -s "$k.tmp" ]; then mv "$k.tmp" "$k"; cat "$k"; return 0; fi
   cat "$k.tmp"; rm -f "$k.tmp"; return $([ $rc -ne 0 ] && echo $rc || echo 1); }
+# out_check SKILL[:BLOCK] FILE: the called skill's own output check (`indra skills check`, newer indra only). Prints what fails on stderr and exits 1; exits 0 when it passes or when this indra has no such command.
+out_check(){ [ "$(sget has.skillcheck)" = true ] || return 0; local o; o=$(indra skills check "$1" "$2" --skills-dir "$(sget skills_root)" 2>&1) && return 0; { echo "output check failed for $2 (fix exactly these, then run the check again):"; printf '%s\n' "$o" | head -15; } >&2; return 1; }
 for _c in review tm pr surface fix retest coverage rules hardening memory incident hunt purple triage; do eval "chk_$_c(){ chk_run $_c \"\$@\"; }"; done
 _chk_review(){ local i; i=$(cat "$TARGET/.security-harness/latest" 2>/dev/null); [ -n "$i" ] && [ -s "$TARGET/.security-harness/$i/reports/README.md" ] && { set_run_dir; echo "$TARGET/.security-harness/$i/reports/README.md"; }; }
 _chk_tm(){ local i; i=$(cat "$TARGET/.security-harness/latest" 2>/dev/null); [ -n "$i" ] && [ -s "$TARGET/.security-harness/$i/threat-model.json" ] && { set_run_dir; echo "$TARGET/.security-harness/$i/threat-model.json"; }; }
 _chk_pr(){ local d; need_open || return 1; d=$(find "$WD/.security-harness" -maxdepth 1 -type d -name 'pr-*' -newer "$AD/marks/$(cur_n)" 2>/dev/null | sort | tail -1); [ -n "$d" ] && [ -s "$d/review/triage.json" ] && [ -s "$d/reports/REVIEW.md" ] && { ssets pr_dir "$d"; echo "$d"; }; }
 _chk_surface(){ [ -s "$RD/attack-surface.md" ] && echo "$RD/attack-surface.md"; }
-_chk_fix(){ local f; f=$(newest fixes '*.md'); [ -n "$f" ] && [ "$(git -C "$TARGET" branch --show-current)" = "$FIXBR" ] && [ -n "$(git -C "$TARGET" status --porcelain --untracked-files=no | head -1)" ] && echo "$f"; }
+_chk_fix(){ local f; f=$(newest fixes '*.md'); [ -n "$f" ] && out_check sh-fix "$f" && [ "$(git -C "$TARGET" branch --show-current)" = "$FIXBR" ] && [ -n "$(git -C "$TARGET" status --porcelain --untracked-files=no | head -1)" ] && echo "$f"; }
 _chk_retest(){ need_open || return 1; [ -f "$RD/retests.jsonl" ] && [ -n "$(find "$RD/retests.jsonl" -newer "$AD/marks/$(cur_n)" 2>/dev/null)" ] && grep -q "\"finding\":\"$1\"" "$RD/retests.jsonl" && echo "$RD/retests.jsonl"; }
-_chk_coverage(){ local f; f=$(newest detections/coverage '*-coverage.md'); [ -n "$f" ] && echo "$f"; }
-# a tuning request with no justified change leaves README.md with a line "No rule change proposed: <reason>" and no rule file: that is done, noted "no change proposed"
+_chk_coverage(){ local f; f=$(newest detections/coverage '*-coverage.md'); [ -n "$f" ] && out_check sh-detection-coverage "$f" && echo "$f"; }
+# no rule file and a README line "No rule change proposed: <reason>" (tuning) or "No rule written: telemetry missing: <what>" (the source lacks the fields): that is done, noted "no change proposed" or "no rule: telemetry missing"
 _chk_rules(){ local d="detections/$1"
   if [ -z "$(find "$d" \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | head -1)" ]; then
     [ -s "$d/README.md" ] && grep -q '^No rule change proposed:' "$d/README.md" && { echo "no change proposed" > "$AD/auto_note"; echo "$d (no change proposed)"; return 0; }
+    [ -s "$d/README.md" ] && grep -q '^No rule written: telemetry missing:' "$d/README.md" && { echo "no rule: telemetry missing" > "$AD/auto_note"; echo "$d (no rule: telemetry missing)"; return 0; }
     return 1; fi
-  [ -s "$d/README.md" ] && indra detect lint "$d" >/dev/null 2>&1 && indra detect test "$d" --strict >/dev/null 2>&1 && echo "$d"; }
-_chk_hardening(){ local f; f=$(newest hardening '*-plan.md'); [ -n "$f" ] && echo "$f"; }
+  [ -s "$d/README.md" ] && indra detect lint "$d" >/dev/null 2>&1 && indra detect test "$d" --strict >/dev/null 2>&1 && out_check sh-detection-rules "$d/README.md" && echo "$d"; }
+_chk_hardening(){ local f; f=$(newest hardening '*-plan.md'); [ -n "$f" ] && out_check sh-hardening "$f" && echo "$f"; }
 _chk_memory(){ mem_recorded && echo "$TARGET/.security-harness/memory"; }
-_chk_incident(){ local f d; f=$(newest incidents report.md); [ -n "$f" ] && [ -s "$(dirname "$f")/timeline.md" ] && { d=$(cd "$(dirname "$f")" && pwd); ssets incident_dir "$d"; echo "$d"; }; }
-_chk_hunt(){ local f; [ -f hunts/LOG.md ] && [ "$(wc -l < hunts/LOG.md)" -gt "$(cat "$AD/marks/hunt.before" 2>/dev/null || echo 0)" ] && f=$(newest hunts '2*.md') && [ -n "$f" ] && { f=$(abspath "$f"); ssets hunt_file "$f"; echo "$f"; }; }
-_chk_purple(){ local f d; f=$(newest purple plan.md); [ -n "$f" ] && d=$(cd "$(dirname "$f")" && pwd) && [ ! -e "$d/results.md" ] && { ssets purple_dir "$d"; echo "$d"; }; }
+_chk_incident(){ local f d; f=$(newest incidents report.md); [ -n "$f" ] && [ -s "$(dirname "$f")/timeline.md" ] && out_check sh-incident-response:report "$f" && out_check sh-incident-response:timeline "$(dirname "$f")/timeline.md" && { d=$(cd "$(dirname "$f")" && pwd); ssets incident_dir "$d"; echo "$d"; }; }
+_chk_hunt(){ local f; [ -f hunts/LOG.md ] && [ "$(wc -l < hunts/LOG.md)" -gt "$(cat "$AD/marks/hunt.before" 2>/dev/null || echo 0)" ] && f=$(newest hunts '2*.md') && [ -n "$f" ] && out_check sh-threat-hunt "$f" && { f=$(abspath "$f"); ssets hunt_file "$f"; echo "$f"; }; }
+_chk_purple(){ local f d; f=$(newest purple plan.md); [ -n "$f" ] && out_check sh-purple-team:plan "$f" && d=$(cd "$(dirname "$f")" && pwd) && [ ! -e "$d/results.md" ] && { ssets purple_dir "$d"; echo "$d"; }; }
 # chk_triage: every triage file written since the step began: records its verdict (a missing "Overall verdict:" line counts as suspicious), sets triage_file and verdict
 _chk_triage(){ local f best="" v; need_open || return 1
-  while IFS= read -r f; do [ -n "$f" ] || continue; v=$(triage_verdict "$f"); verdict_add triage "$(abspath "$f")" "$v"; best="$(abspath "$f")"; done < <(find triage -name '*.md' -type f -newer "$AD/marks/$(cur_n)" 2>/dev/null | sort)
+  while IFS= read -r f; do [ -n "$f" ] || continue; out_check sh-log-triage "$f" || return 1; v=$(triage_verdict "$f"); verdict_add triage "$(abspath "$f")" "$v"; best="$(abspath "$f")"; done < <(find triage -name '*.md' -type f -newer "$AD/marks/$(cur_n)" 2>/dev/null | sort)
   [ -n "$best" ] || return 1; ssets triage_file "$best"; echo "$best (verdict $(sget verdict))"; }
 triage_verdict(){ local v; v=$(grep -iE 'overall verdict' "$1" 2>/dev/null | tail -1 | grep -oiE 'benign|suspicious|malicious' | head -1 | tr 'A-Z' 'a-z'); echo "${v:-suspicious}"; }
 # verdict_add KIND PATH WORD: records one verdict in $AD/verdicts.txt and sets the state verdict to the worst one
@@ -548,7 +551,9 @@ siem_names(){ sget siem | jq -r '.[].name' 2>/dev/null || sget siem | python3 -I
 siem_kind(){ sget siem | jq -r --arg n "$1" '.[]|select(.name==$n)|.kind' 2>/dev/null || sget siem | python3 -I -c 'import json,sys;n=sys.argv[1];print(next((x["kind"] for x in json.load(sys.stdin) if x["name"]==n),""))' "$1"; }
 # r_fixed: which of the requested ids the fix record written during this run names -> lists.fixed_ids, counts.fixed
 r_fixed(){ F=$(newest fixes '*.md' 0); keep=""
-  for I in $(sget lists.fixable_ids | tr ',' ' '); do grep -q "$I" "$F" 2>/dev/null && keep="$keep,$I"; done
+  # a record written from the sh-fix template names the closed ids on its "Closes:" line; an older record is searched whole
+  if grep -q '^Closes:' "$F" 2>/dev/null; then C=$(grep '^Closes:' "$F"); else C=$(cat "$F" 2>/dev/null); fi
+  for I in $(sget lists.fixable_ids | tr ',' ' '); do printf '%s' "$C" | grep -q "$I" && keep="$keep,$I"; done
   keep="${keep#,}"; ssets lists.fixed_ids "$keep"; sset counts.fixed "$(printf '%s' "$keep" | tr ',' '\n' | grep -c .)"; echo "fixed=${keep:-none}"; }
 # vq MODE FILE [CLASS]: queries on verified.jsonl with jq, or with python3 when jq is missing. classes: every class, one per line. class_ids: up to 10 verified ids of CLASS. verified_ids: up to 10 verified ids.
 vq(){ local m="$1" f="$2" a="${3:-}"
@@ -632,6 +637,7 @@ probe_all(){
   for w in timeline compare silent; do if indra siem $w --help >/dev/null 2>&1; then sset has.$w true; fi; done
   indra detect maps --help >/dev/null 2>&1 && sset has.maps true
   indra ioc extract --help 2>&1 | grep -q stix && sset has.stix true
+  indra skills check --help >/dev/null 2>&1 && sset has.skillcheck true
   # SIEM sources and the chosen one
   sset siem '[]'; ssets source ""; ssets source_kind ""; NOTE=""
   if [ "$(sget indra)" = true ]; then
@@ -669,7 +675,7 @@ EOF2
   echo "  engagement  : $(y engagement)   (no means: no test actions, plan only)"
   echo "  earlier review: exists $(y review.exists), recent $(y review.recent), verified.jsonl $(y review.has_verified), run dir $(sget review.run_dir)"
   echo "  detections/ : rules found $(y detections.has_rules)   threat model: $(y review.has_threat_model)   pull request: $(sget pr)"
-  echo "  newer commands: timeline $(y has.timeline) compare $(y has.compare) silent $(y has.silent) maps $(y has.maps) stix $(y has.stix)"
+  echo "  newer commands: timeline $(y has.timeline) compare $(y has.compare) silent $(y has.silent) maps $(y has.maps) stix $(y has.stix) skill-check $(y has.skillcheck)"
 }
 
 
@@ -756,7 +762,7 @@ write_handover(){ local H="$AD/HANDOVER.md" s f v
     echo "## Triaged alerts"; if [ -s "$AD/verdicts.txt" ]; then while IFS='|' read -r k f v; do echo "- $f: Overall verdict: $v"; done < "$AD/verdicts.txt"; else echo "none"; fi
     echo "## Needs a human now"; needs_human
     echo "## Noisy rules handed to detection engineering"; f=0; for s in $(each_items sources); do if [ -s "$AD/shift/$s/tuning.txt" ]; then cat "$AD/shift/$s/tuning.txt"; f=1
-        if cond "HAS_RULE:tuning-$s"; then echo "(drafts: detections/tuning-$s/)"; else v=$(grep -m1 '^No rule change proposed:' "detections/tuning-$s/README.md" 2>/dev/null); echo "(${v:-drafts: none})"; fi; fi; done; [ "$f" = 1 ] || echo "none"
+        if cond "HAS_RULE:tuning-$s"; then echo "(drafts: detections/tuning-$s/)"; else v=$(grep -m1 -E '^No rule (change proposed|written: telemetry missing):' "detections/tuning-$s/README.md" 2>/dev/null); echo "(${v:-drafts: none})"; fi; fi; done; [ "$f" = 1 ] || echo "none"
     echo "## Not done"; awk -F'|' '{r=$7;gsub(/ /,"",r); if(r=="skipped"||r=="failed"){a=$3;n=$9;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",n);print "- "a" ("r"): "n; c++}} END{if(!c)print "none"}' "$AD/steps.md"
   } > "$H"; wc -l "$H"; }
 

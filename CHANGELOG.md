@@ -3,6 +3,49 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## v0.22.0
+
+- **Skills any model can follow.** Every skill, agent prompt and knowledge base was rewritten so that a
+  small model gets the same result as a large one: numbered steps, a decision table for every judgment, a
+  worked example, a template for every output file, and a command that checks the output. The standard is
+  `plugins/indra/references/skill-style.md`; [Writing skills](docs/guides/writing-skills.md) explains it.
+- **Checks a model can run.** `indra review check <RUN_DIR> [--stage ...]` validates a review run stage by
+  stage and says exactly what is missing. For every finding the evidence must quote the cited file and sit
+  within 3 lines of the cited line, and the error names the right line. It also checks duplicates, hit
+  lists and the report files. `indra skills check <SKILL[:BLOCK]> <FILE>` applies the `output-check`
+  rules a skill declares for its report (heading, nonempty, table, line, forbid, min-words).
+  `indra skills lint` checks every SKILL.md.
+- **Review pipeline as procedure.** The recon, threat modeler, hunter, chainer, verifier and reporter
+  agents are fixed procedures. The hunter writes every search hit to `hits-<class>.txt` and gives each
+  one an outcome. A class-ownership table and a search-before-filing step stop one root cause being
+  filed twice. The verifier uses a checklist, a decision table and a CVSS lookup table (no arithmetic),
+  and marks duplicates. The reporter generates JSON, SARIF and HTML from one script.
+  `plugins/indra/references/worked-example.md` shows a whole miniature run.
+- **Knowledge bases.** All 19 `sh-kb-*` knowledge bases have a "Procedure", a "Finding or not" decision
+  table, a "Worked example" with a safe near-twin, and a "Severity for this class" table.
+- **Blue-team skills.** The skills for triage, incident response, detection rules, coverage, hunting,
+  purple team, hardening and fixes got the same treatment: a template for each report and an
+  `output-check` block. `sh-detection-rules` has two named outcomes with no rule file:
+  `No rule change proposed:` and `No rule written: telemetry missing:`.
+- **The benchmark.** A 1,000-line Flask app with 14 planted vulnerabilities and 6 look-alike traps. Each
+  model ran the whole review alone in one context, with no subagents. Haiku with the 0.21.0 skills:
+  14 of 14 found, 4 with the right line number, 15 of 21 findings citing a line past the end of the
+  file, 0 of 21 quoting the code. Haiku with the rewritten skills: 14 of 14 found, 14 with the right
+  line, 28 of 28 quoting the code, `indra review check` clean. Sonnet: 14 of 14 with the right line both
+  before and after; quoting the code 0 of 21 before and 30 of 30 after. Limits: one small Python app,
+  one run per configuration, the models were Claude Haiku and Claude Sonnet, and no local open-source
+  model was run. The rewritten skills first produced more findings (28 and 30 against 21) because one
+  root cause was filed under several classes. After the ownership and duplicate rules were added, a
+  second Haiku run reported 20 findings: all 14 planted bugs with the right line and quoted code, and a
+  clean check. Sonnet was not run again after those rules. In all three runs on the rewritten skills one
+  of the 6 traps drew a low-confidence "needs runtime" note about a different concern on the same route.
+- **A short README.** The root README is now short (install, use, remove, details). Its former sections
+  live in `docs/install.md`, `docs/usage.md`, `docs/how-it-works.md`, `docs/pr-review.md`,
+  `docs/cli-overview.md` and `docs/knowledge-base-updates.md`. `docs/uninstall.md` is new.
+- **Small things.** A query like `field:value` sent to a log-file data source now prints a note on
+  stderr: log files match plain terms and quoted phrases only. `sh-autopilot` runs the output check in
+  its done-when functions when the binary has `indra skills check`.
+
 ## v0.21.0
 
 - **Autopilot.** `sh-autopilot` takes any security request, picks a flow (everything, review, pr,
