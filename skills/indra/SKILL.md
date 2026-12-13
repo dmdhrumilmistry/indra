@@ -34,7 +34,7 @@ You pick one skill for the request and hand it over. You do not do the work your
 | 1 | a GitHub pull-request link, "PR 42", "this PR", "these changes", "before merge" | `sh-pr-review` | the link or number as given |
 | 2 | "everything", "do it all", "run it all", "autopilot", "end to end", "secure this repo", "full security pass", "start my shift", "handle this alert", or nothing at all | `sh-autopilot` | the words as given |
 | 3 | "incident", "compromised", "breach", "containment", "post-incident", "playbook" | `sh-incident-response` | |
-| 4 | "triage", "alert", "investigate", "what happened on", "sweep", "review logs" | `sh-log-triage` | |
+| 4 | "triage", "this alert", "these alerts", "investigate", "what happened on", "sweep", "review logs" | `sh-log-triage` | |
 | 5 | "hunt" with no alert, "what should we hunt" | `sh-threat-hunt` | |
 | 6 | "purple team", "validate detections", "attack simulation" | `sh-purple-team` | |
 | 7 | "coverage", "ATT&CK matrix", "Navigator", "what are we not detecting", "detection backlog" | `sh-detection-coverage` | |
