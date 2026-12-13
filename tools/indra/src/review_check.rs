@@ -908,6 +908,7 @@ fn hunt(c: &mut Ctx) {
             }
         }
     }
+    hit_lists(c);
     let a = "attempts.md";
     let Some(text) = c.read_run(
         S,
@@ -1017,6 +1018,81 @@ fn hunt(c: &mut Ctx) {
     }
 }
 
+/// Optional `hits-<class>.txt` lists: one `path:line -> outcome` per line.
+fn hit_lists(c: &mut Ctx) {
+    const S: &str = "hunt";
+    let mut names: Vec<String> = std::fs::read_dir(&c.run)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n.starts_with("hits-") && n.ends_with(".txt"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let at = Regex::new(r"^(\S+?):(\d+)(?:[-,]\d+)*(?::|\s|$)").expect("regex");
+    for name in names {
+        let Ok(b) = std::fs::read(c.path(&name)) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&b).into_owned();
+        let mut bad = 0usize;
+        for (i, raw) in text.lines().enumerate() {
+            let n = i + 1;
+            let t = raw.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let mut issues: Vec<String> = Vec::new();
+            match at.captures(t) {
+                None => {
+                    issues.push("must start with path:line, for example app/db.py:42".to_string())
+                }
+                Some(m) => {
+                    let (path, line) = (m[1].to_string(), m[2].parse::<usize>().unwrap_or(0));
+                    match c.target_file(&path) {
+                        None => {
+                            issues.push(format!("path '{path}' does not exist under the target"))
+                        }
+                        Some(text) => {
+                            let count = text.lines().count();
+                            if line == 0 || line > count {
+                                issues.push(format!(
+                                    "line {line} is outside '{path}', which has {count} line(s)"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            let outcome = t.split_once(" -> ").map(|(_, o)| o.trim()).unwrap_or("");
+            if outcome.is_empty() {
+                issues.push("no outcome: add \"-> SH-...\", \"-> guarded: file:line\", \"-> not reachable: why\", \"-> other class: <class>\" or \"-> unsure: what is missing\"".to_string());
+            }
+            if issues.is_empty() {
+                continue;
+            }
+            bad += 1;
+            if bad <= 10 {
+                c.warn(
+                    S,
+                    &name,
+                    "",
+                    format!("{name} line {n}: {}", issues.join("; ")),
+                );
+            }
+        }
+        if bad > 10 {
+            c.warn(
+                S,
+                &name,
+                "",
+                format!("{name}: and {} more line(s) with problems", bad - 10),
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------- chain
 
 fn candidate_ids(c: &mut Ctx) -> Vec<String> {
@@ -1070,6 +1146,20 @@ fn verify(c: &mut Ctx) {
     };
     let mut seen = HashSet::new();
     let mut ids: BTreeSet<String> = BTreeSet::new();
+    // id -> status, for the "duplicate of <id>" check (first record wins).
+    let mut status_of: HashMap<String, String> = HashMap::new();
+    for (_, v) in &rows {
+        if let Some(id) = v.get("id").and_then(Value::as_str) {
+            status_of.entry(id.to_uppercase()).or_insert_with(|| {
+                v.get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            });
+        }
+    }
+    let dup_re =
+        Regex::new(r"(?i)^duplicate of (SH-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]{3,})").expect("regex");
     for (n, v) in &rows {
         let Some(id) = check_finding(c, S, f, *n, v, VERIFY_STATUSES, &mut seen, false) else {
             continue;
@@ -1087,13 +1177,27 @@ fn verify(c: &mut Ctx) {
         }
         if status == "false-positive" {
             if let Some(r) = nonempty_str(rationale) {
-                if !c.path_line_re.is_match(r) {
+                if r.trim().to_lowercase().starts_with("duplicate of sh-") {
+                    match dup_re.captures(r.trim()) {
+                        None => c.err(S, f, &id, format!("{who}: 'verification.rationale' says \"duplicate of SH-...\" but no valid finding id follows: write \"duplicate of <id>\" with the id of the record you kept, for example \"duplicate of SH-SQLI-001\"")),
+                        Some(m) => {
+                            let target = m[1].to_uppercase();
+                            match status_of.get(&target).map(String::as_str) {
+                                None => c.err(S, f, &id, format!("{who}: rationale says \"duplicate of {target}\" but {target} is not in {f}: name the id of the record you kept as the finding")),
+                                Some("false-positive") => c.err(S, f, &id, format!("{who}: rationale says \"duplicate of {target}\" but {target} is itself false-positive (a chain of duplicates): name the record that stays as the finding")),
+                                Some(_) => {}
+                            }
+                        }
+                    }
+                } else if !c.path_line_re.is_match(r) {
                     c.err(S, f, &id, format!("{who}: a false-positive must name the guard that refutes it with its file:line (for example app/auth.py:42) in 'verification.rationale'"));
                 }
             }
         } else if status == "verified" || status == "needs-runtime" {
             let cv = v.get("cvss");
+            let info = v.get("severity").and_then(Value::as_str) == Some("info");
             match cv {
+                None | Some(Value::Null) if info => {}
                 Some(Value::Object(o)) => {
                     let score = o.get("score").and_then(Value::as_f64);
                     if !score.map(|s| (0.0..=10.0).contains(&s)).unwrap_or(false) {
@@ -1108,7 +1212,7 @@ fn verify(c: &mut Ctx) {
                         c.err(S, f, &id, format!("{who}: 'cvss.vector' must be a string starting with CVSS:3, for example CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N, found {}", show(o.get("vector"))));
                     }
                 }
-                _ => c.err(S, f, &id, format!("{who}: missing 'cvss': add \"cvss\": {{\"score\": 8.6, \"vector\": \"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N\"}} (score from the vector, see references/severity-rubric.md)")),
+                _ => c.err(S, f, &id, format!("{who}: missing 'cvss': add \"cvss\": {{\"score\": <number>, \"vector\": \"CVSS:3.1/...\"}}; look the vector and score up in references/severity-rubric.md")),
             }
             match v.get("poc").and_then(Value::as_str) {
                 Some(p) if p.trim().chars().count() >= 40 => {}
@@ -1139,6 +1243,34 @@ fn verify(c: &mut Ctx) {
             }
         }
     }
+    // Two live records citing the same code are one finding reported twice.
+    let live: Vec<(String, String, i64)> = rows
+        .iter()
+        .filter(|(_, v)| {
+            matches!(
+                v.get("status").and_then(Value::as_str),
+                Some("verified" | "needs-runtime")
+            )
+        })
+        .filter_map(|(_, v)| {
+            let id = v.get("id").and_then(Value::as_str)?;
+            let file = v.get("file").and_then(Value::as_str)?;
+            let line = v.get("line").and_then(Value::as_i64)?;
+            let file = file.trim().replace('\\', "/");
+            Some((
+                id.to_string(),
+                file.trim_start_matches("./").to_string(),
+                line,
+            ))
+        })
+        .collect();
+    for (i, (a, fa, la)) in live.iter().enumerate() {
+        for (b, fb, lb) in &live[i + 1..] {
+            if fa == fb && (la - lb).abs() <= 3 && a != b {
+                c.warn(S, f, b, format!("{a} and {b} cite the same place ({fa}:{la}): if they are one root cause, keep one as the finding and mark the other false-positive with a rationale that starts \"duplicate of {a}\"; if they are different issues, leave both"));
+            }
+        }
+    }
     let cands: BTreeSet<String> = candidate_ids(c).into_iter().collect();
     for id in cands.difference(&ids) {
         c.err(S, f, id, format!("candidate {id} was not carried into verified.jsonl: every candidate is re-emitted with a verdict"));
@@ -1149,6 +1281,74 @@ fn verify(c: &mut Ctx) {
 }
 
 // ---------------------------------------------------------------- report
+
+/// A false-positive must not be listed as a finding: flag its id when it is
+/// named under a heading containing "Findings" or "Details" (or below one).
+fn readme_false_positives(
+    c: &mut Ctx,
+    stage: &'static str,
+    readme: &str,
+    text: &str,
+    status: &[(String, String)],
+) {
+    let fp: HashSet<&str> = status
+        .iter()
+        .filter(|(_, s)| s == "false-positive")
+        .map(|(i, _)| i.as_str())
+        .collect();
+    if fp.is_empty() {
+        return;
+    }
+    let id_re = Regex::new(r"SH-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]{3,}").expect("regex");
+    // (level, heading text, counts as a findings section)
+    let mut stack: Vec<(usize, String, bool)> = Vec::new();
+    let mut done: HashSet<String> = HashSet::new();
+    let mut in_fence = false;
+    for (i, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let level = t.chars().take_while(|ch| *ch == '#').count();
+        if (1..=6).contains(&level) && t[level..].starts_with(' ') {
+            let h = t[level..].trim().to_string();
+            while stack.last().map(|(l, _, _)| *l >= level).unwrap_or(false) {
+                stack.pop();
+            }
+            let low = h.to_lowercase();
+            let listing = low.contains("findings") || low.contains("details");
+            stack.push((level, h, listing));
+        }
+        // The nearest heading that says what the section is decides; a
+        // false-positive or dismissed section below Findings is fine.
+        let mut scope: Option<&str> = None;
+        for (_, h, listing) in stack.iter().rev() {
+            let low = h.to_lowercase();
+            if low.contains("false positive")
+                || low.contains("false-positive")
+                || low.contains("dismissed")
+                || low.contains("rejected")
+            {
+                break;
+            }
+            if *listing {
+                scope = Some(h.as_str());
+                break;
+            }
+        }
+        let Some(h) = scope else { continue };
+        for m in id_re.find_iter(t) {
+            let id = m.as_str();
+            if fp.contains(id) && done.insert(id.to_string()) {
+                c.warn(stage, readme, id, format!("{readme} line {}: lists {id} under '{h}', but verified.jsonl marks it false-positive: remove it from the findings (a false positive does not belong under a Findings or Details heading)", i + 1));
+            }
+        }
+    }
+}
 
 fn report(c: &mut Ctx) {
     const S: &str = "report";
@@ -1171,6 +1371,7 @@ fn report(c: &mut Ctx) {
     let readme = "reports/README.md";
     if let Some(t) = c.read_run(S, readme, "sh-reporter writes the human-readable report") {
         if have_verified {
+            readme_false_positives(c, S, readme, &t, &status);
             for (id, s) in &status {
                 if (s == "verified" || s == "needs-runtime") && !t.contains(id.as_str()) {
                     c.err(S, readme, id, format!("{readme} does not mention {id} (status {s}): add a section for it with its severity, file:line and mitigation"));
@@ -1771,6 +1972,178 @@ mod tests {
         let m = msgs(&t, Stage::Report);
         assert_eq!(m.len(), 1, "{m:?}");
         assert!(m[0].starts_with("warning") && m[0].contains("marks false-positive"));
+    }
+
+    #[test]
+    fn info_may_omit_cvss_and_the_error_gives_no_score() {
+        let t = good();
+        let mut v = verified("verified");
+        v.as_object_mut().unwrap().remove("cvss");
+        v["severity"] = json!("info");
+        t.w("verified.jsonl", &jl(&[v.clone()]));
+        assert!(msgs(&t, Stage::Verify).is_empty());
+        v["severity"] = json!("low");
+        t.w("verified.jsonl", &jl(&[v]));
+        let m = msgs(&t, Stage::Verify);
+        assert!(has(&m, "missing 'cvss': add \"cvss\": {\"score\": <number>, \"vector\": \"CVSS:3.1/...\"}; look the vector and score up in references/severity-rubric.md"), "{m:?}");
+        assert!(!has(&m, "8.6"), "{m:?}");
+    }
+
+    fn two_findings(t: &Tmp, line2: i64) -> (Value, Value) {
+        let mut a = finding("candidate");
+        a["id"] = json!("SH-SQLI-001");
+        let mut b = finding("candidate");
+        b["id"] = json!("SH-SQLI-002");
+        b["line"] = json!(line2);
+        t.w("findings.jsonl", &jl(&[a.clone(), b.clone()]));
+        t.w(
+            "attempts.md",
+            "## [sqli] app/server.py - t\n- technique: read\n- scope: app\n- result: found: SH-SQLI-001 SH-SQLI-002\n",
+        );
+        let mut va = verified("verified");
+        va["id"] = json!("SH-SQLI-001");
+        let mut vb = verified("verified");
+        vb["id"] = json!("SH-SQLI-002");
+        vb["line"] = json!(line2);
+        (va, vb)
+    }
+
+    #[test]
+    fn duplicates_are_warned_and_duplicate_of_is_valid() {
+        let t = good();
+        let (a, b) = two_findings(&t, 8);
+        t.w("verified.jsonl", &jl(&[a.clone(), b.clone()]));
+        let m = msgs(&t, Stage::Verify);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m[0], "warning: SH-SQLI-001 and SH-SQLI-002 cite the same place (app/server.py:7): if they are one root cause, keep one as the finding and mark the other false-positive with a rationale that starts \"duplicate of SH-SQLI-001\"; if they are different issues, leave both");
+
+        // far apart: no warning
+        let t2 = good();
+        let mut far = String::new();
+        for _ in 0..20 {
+            far.push_str("x = 1\n");
+        }
+        std::fs::write(t2.0.join("app/server.py"), format!("{SRC}{far}{SRC}")).unwrap();
+        let (a2, mut b2) = two_findings(&t2, 27);
+        b2["line"] = json!(27);
+        t2.w("verified.jsonl", &jl(&[a2, b2]));
+        let m = msgs(&t2, Stage::Verify);
+        assert!(!has(&m, "cite the same place"), "{m:?}");
+
+        // a proper duplicate: valid, no guard needed, no warning
+        let mut dup = b.clone();
+        dup["status"] = json!("false-positive");
+        dup["verification"] =
+            json!({"verdict": "refuted", "rationale": "Duplicate of sh-sqli-001, same sink."});
+        // the rationale id is matched case-insensitively
+        t.w("verified.jsonl", &jl(&[a.clone(), dup.clone()]));
+        assert!(
+            msgs(&t, Stage::Verify).is_empty(),
+            "{:?}",
+            msgs(&t, Stage::Verify)
+        );
+
+        // unknown id
+        dup["verification"] =
+            json!({"verdict": "refuted", "rationale": "duplicate of SH-SQLI-009"});
+        t.w("verified.jsonl", &jl(&[a.clone(), dup.clone()]));
+        assert!(has(
+            &msgs(&t, Stage::Verify),
+            "SH-SQLI-009 is not in verified.jsonl"
+        ));
+
+        // a chain of duplicates
+        let mut a_fp = a.clone();
+        a_fp["status"] = json!("false-positive");
+        a_fp["verification"] =
+            json!({"verdict": "refuted", "rationale": "guarded at app/auth.py:42"});
+        dup["verification"] =
+            json!({"verdict": "refuted", "rationale": "duplicate of SH-SQLI-001"});
+        t.w("verified.jsonl", &jl(&[a_fp, dup.clone()]));
+        assert!(has(&msgs(&t, Stage::Verify), "is itself false-positive"));
+
+        // "duplicate of SH-" with no usable id
+        dup["verification"] = json!({"verdict": "refuted", "rationale": "duplicate of SH-"});
+        t.w("verified.jsonl", &jl(&[a, dup]));
+        assert!(has(&msgs(&t, Stage::Verify), "no valid finding id follows"));
+    }
+
+    #[test]
+    fn hit_lists_are_optional_and_checked() {
+        let t = good();
+        assert!(msgs(&t, Stage::Hunt).is_empty());
+        let mut text = String::from("# sqli hits\n\napp/server.py:7 -> SH-SQLI-001\napp/server.py:4 -> guarded: app/auth.py:9\n");
+        text.push_str("app/nope.py:3 -> not reachable: dead code\n");
+        text.push_str("app/server.py:99 -> unsure: runtime\n");
+        text.push_str("app/server.py:6\n");
+        text.push_str("app/server.py:6 ->   \n");
+        text.push_str("no location here -> SH-SQLI-001\n");
+        t.w("hits-sqli.txt", &text);
+        let m = msgs(&t, Stage::Hunt);
+        assert_eq!(m.len(), 5, "{m:?}");
+        assert!(m.iter().all(|x| x.starts_with("warning")));
+        assert!(has(
+            &m,
+            "hits-sqli.txt line 5: path 'app/nope.py' does not exist under the target"
+        ));
+        assert!(has(
+            &m,
+            "hits-sqli.txt line 6: line 99 is outside 'app/server.py', which has 8 line(s)"
+        ));
+        assert!(has(&m, "line 7: no outcome: add \"-> SH-...\", \"-> guarded: file:line\", \"-> not reachable: why\", \"-> other class: <class>\" or \"-> unsure: what is missing\""));
+        assert!(has(&m, "line 9: must start with path:line"));
+
+        // at most 10 per file, then a count
+        let many: String = (0..13).map(|_| "app/server.py:1\n").collect();
+        t.w("hits-sqli.txt", &many);
+        t.w("hits-xss.txt", "app/server.py:1 -> SH-XSS-001\n");
+        let m = msgs(&t, Stage::Hunt);
+        assert_eq!(m.len(), 11, "{m:?}");
+        assert!(has(&m, "hits-sqli.txt: and 3 more line(s) with problems"));
+    }
+
+    #[test]
+    fn readme_must_not_list_false_positives_as_findings() {
+        let t = good();
+        let mut v = verified("false-positive");
+        v["verification"] = json!({"verdict": "refuted", "rationale": "see app/auth.py:42"});
+        let mut other = verified("verified");
+        other["id"] = json!("SH-SQLI-002");
+        let mut c = finding("candidate");
+        c["id"] = json!("SH-SQLI-002");
+        c["line"] = json!(8);
+        t.w("findings.jsonl", &jl(&[finding("candidate"), c]));
+        other["line"] = json!(40);
+        t.w("verified.jsonl", &jl(&[v, other]));
+        t.w(
+            "reports/findings.json",
+            &json!([{"id": "SH-SQLI-002"}]).to_string(),
+        );
+        // the count line is not checked
+        t.w(
+            "reports/README.md",
+            "# Report\n\n2 findings\n\n## Findings\n\n### SH-SQLI-002 high\n\n### SH-SQLI-001 high\n",
+        );
+        let m = msgs(&t, Stage::Report);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(
+            m[0].starts_with("warning") && m[0].contains("lists SH-SQLI-001 under 'Findings'"),
+            "{m:?}"
+        );
+        // under a separate section it is fine; Details also counts
+        t.w(
+            "reports/README.md",
+            "# Report\n\n9 findings\n\n## Findings\n\nSH-SQLI-002\n\n## False positives\n\nSH-SQLI-001 guarded\n",
+        );
+        assert!(msgs(&t, Stage::Report).is_empty());
+        t.w(
+            "reports/README.md",
+            "# Report\n\nSH-SQLI-002\n\n## Finding details\n\nSH-SQLI-001\n",
+        );
+        assert!(has(
+            &msgs(&t, Stage::Report),
+            "lists SH-SQLI-001 under 'Finding details'"
+        ));
     }
 
     #[test]
