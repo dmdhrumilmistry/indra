@@ -2232,7 +2232,7 @@ fn repo_fingerprint(s: &Settings) -> String {
 }
 
 /// Load the settings again when a repository's workflow files changed.
-fn refresh_repo_workflows(app: &App) {
+pub(crate) fn refresh_repo_workflows(app: &App) {
     static SEEN: Mutex<Option<String>> = Mutex::new(None);
     let Some(c) = &app.config else {
         return;

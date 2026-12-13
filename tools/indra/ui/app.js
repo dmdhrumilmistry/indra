@@ -173,12 +173,15 @@
       var pw = h("input", { type: "password", autocomplete: "current-password", required: true, "aria-label": "Password" });
       var err = h("div", { class: "note bad", hidden: true, role: "alert" });
       var go = h("button", { class: "primary", type: "submit" }, "Sign in");
-      m.appendChild(h("form", { class: "authwall card form signin", onsubmit: function (e) {
+      // Never marks the page as changed: the reload after signing in must
+      // not ask "Leave site?".
+      m.appendChild(h("form", { class: "authwall card form signin", "data-nodirty": "", onsubmit: function (e) {
         e.preventDefault(); go.disabled = true; err.hidden = true;
         fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.value.trim(), password: pw.value }) })
           .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
           .then(function (r) {
             if (!r.ok) { err.textContent = r.j.error || "Sign-in failed"; err.hidden = false; go.disabled = false; pw.select(); return; }
+            S.dirty = false;
             location.reload();
           }).catch(function (e2) { err.textContent = e2.message; err.hidden = false; go.disabled = false; });
       } },
@@ -1323,6 +1326,55 @@
     return box;
   }
 
+  // A run made by `indra review import` (scanner results): its candidates,
+  // not verified yet, and what the import read and skipped.
+  function runCandidates(key, has, dir) {
+    var box = h("div");
+    Promise.all([
+      api("/api/run/file" + hq({ key: key, rel: "findings.jsonl", max: 4194304 })),
+      has["import.json"] ? api("/api/run/file" + hq({ key: key, rel: "import.json" })).catch(function () { return null; }) : Promise.resolve(null)
+    ]).then(function (x) {
+      var list = [];
+      String(x[0].text || "").split("\n").forEach(function (l) { if (!l.trim()) return; try { var f = JSON.parse(l); if (f && typeof f === "object") list.push(f); } catch (e) { /* a broken line is left out */ } });
+      var imp = null; try { imp = x[1] ? JSON.parse(x[1].text) : null; } catch (e) { imp = null; }
+      var card = h("div", { class: "card findings candidates" });
+      card.appendChild(h("div", { class: "row" }, h("h3", { class: "grow", text: "Candidates (" + list.length + ")" }),
+        imp ? h("span", { class: "pill", text: "imported" }) : null));
+      card.appendChild(h("p", { class: "muted small", text: (imp ? "Imported from scanner results (indra review import): " : "Candidates the hunters found: ") +
+        "not verified yet. A verifier (the sh-scanner-triage skill for imported results) checks each one and writes verified.jsonl; then they can be triaged here." }));
+      if (imp && Array.isArray(imp.inputs)) {
+        card.appendChild(h("div", { class: "tablewrap" }, h("table", null,
+          h("thead", null, h("tr", null, ["File", "Tool", "Read", "Imported", "Skipped"].map(function (t) { return h("th", { text: t }); }))),
+          h("tbody", null, imp.inputs.map(function (i) {
+            var sk = i.skipped && typeof i.skipped === "object" ? Object.keys(i.skipped).map(function (k) { return k + " " + i.skipped[k]; }).join(", ") : "";
+            return h("tr", null, h("td", { class: "mono", text: String(i.file || "") }), h("td", { text: String(i.tool || "") + (i.version ? " " + i.version : "") }),
+              h("td", { text: String(i.results != null ? i.results : "") }), h("td", { text: String(i.imported != null ? i.imported : "") }), h("td", { class: "small", text: sk || "none" }));
+          })))));
+      }
+      card.appendChild(table([
+        { key: "severity", label: "Severity", value: function (f) { var r = SEV_ORDER[f.severity]; return r == null ? 9 : r; }, render: function (f) { return h("span", { class: "sev sev-" + (f.severity || "info"), text: f.severity || "?" }); } },
+        { key: "title", label: "Candidate", value: function (f) { return (f.id || "") + " " + (f.title || "") + " " + (f.file || ""); }, render: function (f) {
+          var sc = f.scanner && typeof f.scanner === "object" ? f.scanner : {};
+          return h("div", null, h("b", { text: (f.id ? f.id + ": " : "") + (f.title || "(untitled)") }),
+            h("div", { class: "mono small muted", text: (f.file || "") + (f.line != null ? ":" + f.line : "") }),
+            f.evidence || (Array.isArray(f.data_flow) && f.data_flow.length) || sc.rule_id ? h("details", { class: "small" }, h("summary", { text: "Evidence" }),
+              sc.rule_id ? h("div", { class: "muted", text: "rule " + sc.rule_id }) : null,
+              f.evidence ? h("pre", { class: "view small", text: String(f.evidence) }) : null,
+              Array.isArray(f.data_flow) && f.data_flow.length ? h("ol", { class: "small" }, f.data_flow.map(function (d) { return h("li", { text: (d.file || "") + (d.line != null ? ":" + d.line : "") + (d.note ? "  " + d.note : "") }); })) : null) : null);
+        } },
+        { key: "class", label: "Class" },
+        { key: "tool", label: "From", value: function (f) { return f.scanner && f.scanner.tool ? String(f.scanner.tool) : "hunter"; } },
+        { key: "status", label: "Status" }
+      ], list, { filter: "Filter candidates", sort: "severity", empty: "No candidates in findings.jsonl.", label: "Candidates" }));
+      var ti = /^(\d+):/.exec(key);
+      if (dir) card.appendChild(h("div", { class: "row" }, agentButton("Verify with an agent", function () {
+        return { prompt: "/sh-scanner-triage run:" + dir, target: ti ? Number(ti[1]) : 0, title: "Verify these candidates" };
+      }, ""), h("span", { class: "muted small", text: "Starts the sh-scanner-triage skill on this run." })));
+      box.appendChild(card);
+    }).catch(function (e) { box.appendChild(h("div", { class: "note bad", text: "Could not read the candidates: " + e.message })); });
+    return box;
+  }
+
   // What a finished review run can do next: remember it, publish it, post it.
   function runActions(key) {
     var box = h("div");
@@ -1520,13 +1572,26 @@
   }
 
   function pageRun(m, key) {
-    var top = h("div"), body = h("div"), viewer = h("div");
-    m.appendChild(top); m.appendChild(runActions(key)); m.appendChild(runSurface(key)); m.appendChild(runCoverage(key)); m.appendChild(runThreats(key)); m.appendChild(runFindings(key));
+    var top = h("div"), body = h("div"), viewer = h("div"), panels = h("div", { class: "runpanels" });
+    m.appendChild(top); m.appendChild(panels);
     // Panels pages add with ui.runPanel.
     RUN_PANELS.forEach(function (fn) {
       try { var el = fn(key); if (el) m.appendChild(el); } catch (e) { console.error("run panel failed", e); }
     });
     m.appendChild(body);
+    // The panels ask only for what this run has (an imported run has no map,
+    // threat model or verified findings: asking would only log 404s).
+    var panelsDone = false;
+    function addPanels(r) {
+      if (panelsDone) return;
+      panelsDone = true;
+      var has = {}; (r.files || []).forEach(function (f) { has[f.rel.replace(/\\/g, "/")] = 1; });
+      panels.appendChild(runActions(key));
+      if (has["codebase-map.json"]) { panels.appendChild(runSurface(key)); panels.appendChild(runCoverage(key)); }
+      if (has["threat-model.json"]) panels.appendChild(runThreats(key));
+      if (has["verified.jsonl"]) panels.appendChild(runFindings(key));
+      else if (has["findings.jsonl"]) panels.appendChild(runCandidates(key, has, r.path));
+    }
     var openRel = null, lastMod = 0;
     function showFile(rel) {
       openRel = rel;
@@ -1548,6 +1613,7 @@
         top.textContent = "";
         top.appendChild(header(r.name, r.path, [r.active ? h("span", { class: "pill run live", text: "live" }) : h("span", { class: "pill", text: "idle " + ago(r.modified) })]));
         top.appendChild(stagePipe(r.stages));
+        addPanels(r);
         if (r.modified === lastMod && body.childNodes.length) return;
         lastMod = r.modified;
         body.textContent = "";
@@ -2309,15 +2375,21 @@
   var WF_STATE = { waiting: "", queued: "warn", running: "run live", succeeded: "ok", failed: "bad", skipped: "", cancelled: "warn" };
   function wfPill(s) { return h("span", { class: "pill " + (WF_STATE[s] || ""), text: s }); }
 
-  function pageWorkflows(m) {
-    var ov = S.ov, hs = harness();
+  function pageWorkflows(m, arg) {
+    var ov = S.ov;
     store("indra.seen.workflows", "1");
     var genBox = h("div");
-    m.appendChild(header("Workflows", "Several steps that run in order: agents, skills and commands, on any of your machines. Build one in the editor or describe it and let Claude build it; run it here or with `indra run <name>`.",
+    m.appendChild(header("Workflows", "Several steps that run in order: agents, skills and commands, on any of your machines. Build one in the editor, start from a template, or describe it and let Claude build it; run it here or with `indra run <name>`.",
       [canEdit() && !ov.read_only ? h("button", { type: "button", onclick: function () { showGen(); } }, "Create with Claude") : null,
        canEdit() ? h("a", { class: "btn", href: "#/wfedit/", text: "New workflow" }) : null]));
     m.appendChild(genBox);
+    var knownNames = null; // the workflows the list tab last saw
     var waitingFor = null; // names before a generated workflow, to spot the new one
+    m.appendChild(tabs([
+      { id: "list", label: "Workflows", render: function (box) { wfListTab(box); } },
+      { id: "automations", label: "Automations", render: function (box) { wfAutomations(box); } },
+      { id: "templates", label: "Templates", render: function (box, rest) { wfTemplates(box, rest); } }
+    ], { page: "workflows", current: arg, label: "Workflow sections" }));
     function showGen() {
       genBox.textContent = "";
       var desc = h("textarea", { "aria-label": "Describe the workflow", placeholder: "e.g. Every night: pull, run the tests; if they fail, have an agent fix them and run them again (at most 3 times); then review the diff and post a summary." });
@@ -2326,10 +2398,10 @@
       var note = h("p", { class: "muted small", text: "Claude Code builds it with indra's MCP server: it reads the format and this machine's profiles, nodes and skills, validates the workflow until it is right, and saves it. You can then edit it in the graph editor." });
       genBox.appendChild(h("form", { class: "card form genbox", onsubmit: function (e) {
         e.preventDefault(); go.disabled = true;
-        waitingFor = Array.prototype.map.call(defsBox.querySelectorAll("h4"), function (x) { return x.textContent; });
+        waitingFor = (knownNames || []).slice();
         api("/api/workflow-files/generate", { method: "POST", body: { description: desc.value, location: where.value } }).then(function (r) {
           genBox.textContent = "";
-          genBox.appendChild(h("div", { class: "note" }, "Claude is writing the workflow (", h("a", { href: "#/proc/" + r.proc, text: "follow it, or answer its questions" }), "). It appears below once saved."));
+          genBox.appendChild(h("div", { class: "note" }, "Claude is writing the workflow (", h("a", { href: "#/proc/" + r.proc, text: "follow it, or answer its questions" }), "). It appears in the Workflows tab once saved."));
         }).catch(function (err) { toast(err.message, true); go.disabled = false; });
       } }, h("h3", { text: "Create a workflow with Claude" }), h("label", null, "What should it do?", desc), h("label", null, "Save in", where), note,
         h("div", { class: "row" }, go, h("button", { type: "button", onclick: function () { genBox.textContent = ""; } }, "Cancel"))));
@@ -2338,6 +2410,8 @@
       }).catch(function () { /* config only */ });
       desc.focus();
     }
+    function wfListTab(m) {
+    var hs = harness();
     var runsBox = h("div"), defsBox = h("div", { class: "grid" });
     var defsSig = null;
     m.appendChild(h("h2", { text: "Runs" })); m.appendChild(runsBox);
@@ -2345,6 +2419,7 @@
     m.appendChild(h("h2", { text: "Workflows" })); m.appendChild(errBox); m.appendChild(defsBox);
     function loadRuns() {
       api("/api/workflows").then(function (w) {
+        knownNames = w.defs.map(function (d) { return d.name; });
         runsBox.textContent = "";
         if (!w.runs.length) runsBox.appendChild(empty("No workflow has run since the console started."));
         else runsBox.appendChild(h("div", { class: "tablewrap" }, h("table", null,
@@ -2353,7 +2428,7 @@
             var go = function () { location.hash = "#/workflow/" + r.id; };
             var done = r.tasks.filter(function (t) { return t.state === "succeeded"; }).length;
             return h("tr", { class: "click", tabindex: "0", onclick: go, onkeydown: function (e) { if (e.key === "Enter") go(); } },
-              h("td", { text: String(r.id) }), h("td", null, h("b", { text: r.name })), h("td", null, wfPill(r.status)),
+              h("td", { text: String(r.id) }), h("td", null, h("b", { text: r.name }), r.trigger ? h("span", { class: "pill run wf-from", title: "Started by itself: " + (TRIGGER_WORDS[r.trigger.kind] || r.trigger.kind), text: TRIGGER_CHIP[r.trigger.kind] || r.trigger.kind }) : null), h("td", null, wfPill(r.status)),
               h("td", null, h("div", { class: "segs" }, r.tasks.map(function (t) { return h("i", { class: t.state === "succeeded" ? "done" : t.state === "running" ? "running" : "", title: t.id + ": " + t.state }); })), h("span", { class: "muted", text: " " + done + "/" + r.tasks.length })),
               h("td", { class: "muted", text: ago(r.started) }));
           })))));
@@ -2382,7 +2457,7 @@
           defsBox.appendChild(h("div", { class: "card" },
             h("div", { class: "row" }, h("h4", { text: d.name }), h("span", { class: "pill", text: d.task.length + (d.task.length === 1 ? " task" : " tasks") }),
               d.builtin ? h("span", { class: "pill", text: "built in" }) : d.source ? h("span", { class: "pill ok", title: d.source, text: "in a repository" }) : h("span", { class: "pill", title: "In this machine's indra.toml", text: "local" }),
-              d.schedule ? h("span", { class: "pill run", title: "Runs by itself while the console runs (" + d.schedule + ")", text: "\u23f0 " + (d.schedule_text || d.schedule) }) : null),
+              wfChips(d)),
             d.description ? h("p", { class: "muted", text: d.description }) : null,
             d.source ? h("p", { class: "muted small clip1", title: d.source }, h("code", { text: d.source })) : null,
             h("ul", { class: "links" }, d.task.map(function (t) {
@@ -2434,6 +2509,274 @@
         h("label", null, "What should it do?", prompt),
         h("div", { class: "row" }, h("label", null, "Agent", runner), h("label", null, "Profile", fprofile)), h("div", null, h("b", { text: "Folders" }), picks), h("div", { class: "row" }, go)));
     }).catch(function (e) { fan.textContent = e.message; });
+    }
+  }
+
+  // ---- what starts a workflow by itself: chips, words, templates, automations ----------
+  var TRIGGER_CHIP = { schedule: "scheduled", watch: "on new files", alerts: "on alerts", webhook: "webhook", after: "after a workflow", manual: "by hand" };
+  var TRIGGER_WORDS = { schedule: "on its schedule", watch: "a new file", alerts: "alerts in a data source", webhook: "a webhook call", after: "another workflow finishing", manual: "by hand" };
+  var TPL_CATS = { appsec: "Application security", detection: "Detection engineering", soc: "Security operations", incident: "Incident response",
+    "supply-chain": "Supply chain", automation: "Automation", general: "General" };
+  function trigKind(t) { return !t ? null : t.watch != null ? "watch" : t.alerts != null ? "alerts" : t.webhook != null ? "webhook" : t.after != null ? "after" : null; }
+  function money(n) { return "$" + (Math.round(Number(n) * 100) / 100).toFixed(Number(n) % 1 ? 2 : 0); }
+  function until(ts) {
+    if (!ts) return "";
+    var d = Math.round(ts - Date.now() / 1000);
+    if (d <= 0) return "now";
+    if (d < 90) return "in " + d + "s";
+    if (d < 3600) return "in " + Math.round(d / 60) + "m";
+    if (d < 86400) return "in " + Math.floor(d / 3600) + "h " + Math.round((d % 3600) / 60) + "m";
+    return "in " + Math.floor(d / 86400) + "d";
+  }
+  // The chips on a workflow's card: how it starts, off, its budget.
+  function wfChips(d) {
+    var k = trigKind(d.trigger), auto = !!(d.schedule || k), off = auto && d.enabled === false;
+    return [
+      d.schedule ? h("span", { class: "pill " + (off ? "" : "run"), title: "Runs by itself while the console runs (" + d.schedule + ")", text: "\u23f0 " + (d.schedule_text || d.schedule) }) : null,
+      k ? h("span", { class: "pill " + (off ? "" : "run"), title: d.trigger_text || TRIGGER_WORDS[k], text: TRIGGER_CHIP[k] }) : null,
+      off ? h("span", { class: "pill warn", title: "Its schedule and trigger do not fire; it still runs when started", text: "off" }) : null,
+      d.budget_usd != null ? h("span", { class: "pill", title: "What all its agents together may spend in one run", text: money(d.budget_usd) + " budget" }) : null
+    ];
+  }
+  // A note with several buttons (Open in the editor, Run now), shown a while.
+  function toastButtons(msg, buttons) {
+    Array.prototype.forEach.call(document.querySelectorAll(".toast"), function (x) { x.remove(); });
+    var t = h("div", { class: "toast act", role: "status" }, h("span", { text: msg }), buttons.map(function (b) {
+      return h("button", { type: "button", onclick: function () { t.remove(); b[1](); } }, b[0]);
+    }), h("button", { type: "button", class: "x", "aria-label": "Close", onclick: function () { t.remove(); } }, "x"));
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 15000);
+  }
+  // Run a workflow by name: at once without inputs, else its form in a dialog.
+  function runNow(name) {
+    var why = blocked("operator");
+    if (why) { toast(why, true); return; }
+    api("/api/workflows").then(function (w) {
+      var d = (w.defs || []).find(function (x) { return x.name === name; });
+      if (!d) throw new Error("No workflow named " + name + " is loaded.");
+      if (!(d.input || []).length) {
+        return api("/api/workflows", { method: "POST", body: { name: name } }).then(function (r) { location.hash = "#/workflow/" + r.id; });
+      }
+      var dlg = h("dialog", { class: "ask wide", "aria-label": "Run " + name });
+      function close() { dlg.close(); dlg.remove(); }
+      dlg.appendChild(h("div", { class: "row" }, h("h3", { class: "grow", text: "Run " + name }), h("button", { type: "button", onclick: close }, "Cancel")));
+      if (d.description) dlg.appendChild(h("p", { class: "muted small", text: d.description }));
+      dlg.appendChild(workflowForm(d, function (r) { close(); location.hash = "#/workflow/" + r.id; }));
+      dlg.addEventListener("cancel", function () { dlg.remove(); });
+      document.body.appendChild(dlg); dlg.showModal();
+    }).catch(function (e) { toast(e.message, true); });
+  }
+  // Why this user may not change what runs by itself ("" when allowed).
+  function autoBlocked(editable) {
+    return blocked("admin") || (editable === false ? "This console cannot change its configuration (it was started without a writable indra.toml, or the file is locked)." : "");
+  }
+
+  // Templates: workflows shipped with indra, adopted as a copy.
+  function wfTemplates(box) {
+    var body = h("div", { class: "wf-tpls" });
+    box.appendChild(h("p", { class: "muted", text: "Ready-made workflows. Using one saves a copy you can change; none runs by itself until you turn it on." }));
+    box.appendChild(body);
+    function load() {
+      body.textContent = "";
+      busy(body, Promise.all([api("/api/workflow-templates"), api("/api/workflows").catch(function () { return { defs: [] }; })]), function (x) { draw(x[0], x[1].defs || []); });
+    }
+    function draw(r, defs) {
+      body.textContent = "";
+      var why = autoBlocked(r.editable);
+      if (!r.templates.length) { body.appendChild(empty("This indra has no templates.")); return; }
+      (r.categories || Object.keys(TPL_CATS)).forEach(function (cat) {
+        var list = r.templates.filter(function (t) { return t.category === cat; });
+        if (!list.length) return;
+        body.appendChild(h("h2", { text: TPL_CATS[cat] || cat }));
+        body.appendChild(h("div", { class: "grid wf-tplgrid" }, list.map(function (t) { return card(t, r, defs, why); })));
+      });
+    }
+    function card(t, r, defs, why) {
+      var start = t.schedule_text || t.trigger_text || "when you start it (Run, or indra run " + t.workflow + ")";
+      var use = h("button", { type: "button", class: "primary", disabled: !!why, title: why || null, onclick: function () { adoptDialog(t, r, defs, load); } }, "Use this template");
+      return h("div", { class: "card wf-tpl" },
+        h("div", { class: "row wf-tplhead" }, h("h4", { class: "grow", text: t.title }), t.adopted ? h("span", { class: "pill ok", title: "A workflow named " + t.workflow + " exists", text: "already added" }) : null),
+        h("p", { class: "wf-sum", text: t.summary }),
+        kv([
+          ["Starts", h("span", null, t.kind ? h("span", { class: "pill run", text: TRIGGER_CHIP[t.kind] || t.kind }) : h("span", { class: "pill", text: "by hand" }), " ", h("span", { text: start }))],
+          ["Budget", t.budget_usd != null ? money(t.budget_usd) + " per run, across its agents" : "none set"],
+          ["Needs", t.needs && t.needs.length ? h("ul", { class: "wf-needs" }, t.needs.map(function (n) { return h("li", { text: n }); })) : "nothing special"],
+          ["Steps", t.steps + (t.inputs.length ? ", asks for " + t.inputs.map(function (i) { return (i.label || i.name) + (i.required ? " *" : ""); }).join(", ") : "")],
+          ["Tells", t.notify ? "posts to a webhook when a run ends" : null]
+        ]),
+        t.inputs_hint ? h("details", { class: "wf-hint" }, h("summary", { text: "Before you turn it on" }), h("p", { class: "small", text: t.inputs_hint })) : null,
+        h("div", { class: "row wf-tplacts" }, use,
+          h("button", { type: "button", class: "ghost", onclick: function () {
+            api("/api/workflow-templates/" + encodeURIComponent(t.id)).then(function (x) { codeDialog(t.id + ".toml", codeView(x.toml, { lang: "toml" })); }).catch(function (e) { toast(e.message, true); });
+          } }, "View TOML")),
+        why ? h("small", { class: "muted wf-why", text: why }) : null);
+    }
+    load();
+  }
+
+  // "Use this template": name, where to save it, its codebase, on or off.
+  function adoptDialog(t, r, defs, after) {
+    var taken = {}; defs.forEach(function (d) { taken[d.name] = 1; });
+    var base = t.workflow, guess = base;
+    for (var i = 2; taken[guess]; i++) guess = base + "-" + i;
+    var name = h("input", { type: "text", value: guess, required: true, autocomplete: "off", "aria-label": "Name", maxlength: "64" });
+    var nameErr = h("small", { class: "fielderr", role: "alert", hidden: true });
+    var locs = r.locations || [];
+    var where = h("select", { "aria-label": "Save in" }, locs.map(function (l, ix) { return h("option", { value: String(ix), text: l.to === "config" ? l.label : l.label + " (commit to share)" }); }));
+    var needsTarget = t.inputs.some(function (x) { return x.kind === "target"; });
+    var target = h("select", { "aria-label": "Codebase" }, (r.targets || []).map(function (d) { return h("option", { value: d, text: d }); }));
+    var targetRow = h("label", null, "Codebase", h("small", { text: "Its target input starts with this folder, so a schedule or trigger has one." }), target);
+    var repoNote = h("p", { class: "muted small", hidden: true });
+    var on = h("input", { type: "checkbox" });
+    var spend = t.budget_usd != null ? " up to " + money(t.budget_usd) + " a run" : "";
+    var onRow = t.kind ? h("label", { class: "check" }, on, h("span", null, h("b", { text: "Turn it on now" }), h("small", { class: "block", text: "On: it starts by itself (" + (t.schedule_text || t.trigger_text || TRIGGER_WORDS[t.kind]) + ") while the console runs, and its agents spend money" + spend + ". Off: it is saved switched off; turn it on later under Automations." }))) :
+      h("p", { class: "muted small", text: "It has no schedule or trigger: it runs only when someone starts it." });
+    var err = h("div", { class: "note bad", role: "alert", hidden: true });
+    var go = h("button", { type: "submit", class: "primary" }, "Add the workflow");
+    var dlg = h("dialog", { class: "ask wf-adopt", "aria-label": "Use the template " + t.title });
+    function close() { dlg.close(); dlg.remove(); }
+    function sync() {
+      var l = locs[Number(where.value)] || {};
+      var repo = l.to === "repo";
+      targetRow.hidden = !needsTarget || repo;
+      repoNote.hidden = !repo;
+      repoNote.textContent = repo ? "Saved as " + l.target + "/.indra/workflows/" + (name.value.trim() || "NAME") + ".toml; its codebase is that repository." : "";
+    }
+    function checkName() {
+      var v = name.value.trim(), msg = "";
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(v)) msg = "Use 1 to 64 letters, digits, - and _.";
+      else if (taken[v]) msg = "A workflow named " + v + " exists: choose another name.";
+      nameErr.textContent = msg; nameErr.hidden = !msg;
+      name.setAttribute("aria-invalid", msg ? "true" : "false");
+      return !msg;
+    }
+    name.addEventListener("input", function () { checkName(); sync(); });
+    where.addEventListener("change", sync);
+    var form = h("form", { class: "form", "data-nodirty": "", onsubmit: function (e) {
+      e.preventDefault();
+      if (!checkName()) { name.focus(); return; }
+      var l = locs[Number(where.value)] || { to: "config" };
+      var body = { name: name.value.trim(), to: l.to, enable: !!(t.kind && on.checked) };
+      if (l.to === "repo") body.target = l.target;
+      else if (needsTarget && target.value) body.target = target.value;
+      go.disabled = true; err.hidden = true;
+      api("/api/workflow-templates/" + encodeURIComponent(t.id) + "/adopt", { method: "POST", body: body }).then(function (res) {
+        close();
+        var nm = res.name;
+        toastButtons("Added " + nm + (res.automated ? (res.enabled ? ": it is on." : ": it is off until you turn it on.") : ".") + (res.problem ? " Not usable yet: " + res.problem : ""),
+          [["Open in the editor", function () { location.hash = "#/wfedit/" + encodeURIComponent(nm); }], ["Run now", function () { runNow(nm); }]]);
+        if (after) after();
+      }).catch(function (x) {
+        go.disabled = false;
+        if (/name|already exists/i.test(x.message)) { nameErr.textContent = x.message; nameErr.hidden = false; name.focus(); }
+        else { err.textContent = x.message; err.hidden = false; }
+      });
+    } },
+      h("h3", { text: "Use " + t.title }),
+      h("label", null, "Name", h("small", { text: "Run it with indra run NAME; also the webhook's address for a webhook trigger." }), name, nameErr),
+      h("label", null, "Save in", where), repoNote,
+      needsTarget ? targetRow : null,
+      onRow, err,
+      h("div", { class: "row" }, go, h("button", { type: "button", onclick: close }, "Cancel")));
+    dlg.appendChild(form);
+    dlg.addEventListener("cancel", function () { dlg.remove(); });
+    document.body.appendChild(dlg);
+    sync(); checkName();
+    dlg.showModal(); name.focus();
+  }
+
+  // Automations: every workflow that starts by itself, with what it did last.
+  function wfAutomations(box) {
+    var body = h("div", { class: "wf-autos" });
+    box.appendChild(body);
+    var first = true, sig = null, drawn = 0;
+    function load(force) {
+      var p = api("/api/automations");
+      if (first) { first = false; busy(body, p, draw); return; }
+      p.then(function (r) { draw(r, force); }).catch(function () { /* the next refresh tries again */ });
+    }
+    // Drawn again when something changed (or a minute passed, for the times),
+    // so a selection in the curl example is not lost every few seconds.
+    function draw(r, force) {
+      if (!r) return;
+      var s = JSON.stringify(r);
+      if (!force && s === sig && Date.now() - drawn < 60000) return;
+      sig = s; drawn = Date.now();
+      body.textContent = "";
+      var list = r.automations || [];
+      if (!list.length) {
+        body.appendChild(h("div", { class: "card wf-autoempty" },
+          h("h4", { text: "Nothing runs by itself yet" }),
+          h("p", { class: "muted", text: "An automation is a workflow that starts on its own while the console runs: on a schedule, when a new file appears in a folder, on alerts in a data source, on a signed HTTP call (a webhook), or after another workflow finishes." }),
+          h("p", { class: "muted", text: "Start from a template, or open a workflow in the editor and click its Start block." }),
+          h("div", { class: "row" }, h("a", { class: "btn primary", href: "#/workflows/templates", text: "Browse the templates" }))));
+        return;
+      }
+      var why = autoBlocked(r.editable);
+      var on = list.filter(function (a) { return a.enabled; }).length;
+      body.appendChild(h("p", { class: "muted", text: list.length + (list.length === 1 ? " workflow starts" : " workflows start") + " by itself, " + on + " switched on. Refreshes every 5 seconds." }));
+      list.forEach(function (a) { body.appendChild(card(a, why)); });
+    }
+    function card(a, why) {
+      var k = a.kind;
+      var sw = h("input", { type: "checkbox", role: "switch", class: "switch", "aria-label": (a.enabled ? "Turn off " : "Turn on ") + a.name, disabled: !!why, title: why || null });
+      sw.checked = !!a.enabled;
+      sw.addEventListener("change", function () {
+        var want = sw.checked; sw.checked = !want; // stays as it is until the server agrees
+        var ask = want ? confirmDlg("Turn on " + a.name + "?", h("div", null,
+          h("p", { text: "It will start by itself " + (a.schedule_text ? "on its schedule (" + a.schedule_text + ")" : a.trigger_text || TRIGGER_WORDS[k] || "") + " while the console runs." }),
+          h("p", { text: a.budget_usd != null ? "Each run may spend up to " + money(a.budget_usd) + " across its agents." : "It has no budget: each run's agents spend what they need (set budget_usd in the editor to cap it)." })), "Turn it on") : Promise.resolve(true);
+        ask.then(function (ok) {
+          if (!ok) return;
+          sw.disabled = true;
+          api("/api/automations/" + encodeURIComponent(a.name), { method: "POST", body: { enabled: want } }).then(function (n) {
+            toast(a.name + (n.enabled ? " is on" : " is off")); load(true);
+          }).catch(function (e) { toast(e.message, true); sw.disabled = false; });
+        });
+      });
+      var lr = a.last_run;
+      var how = a.schedule_text ? "on a schedule: " + a.schedule_text : (a.trigger_text || "");
+      var c = h("div", { class: "card wf-auto" + (a.enabled ? " on" : "") },
+        h("div", { class: "row wf-autohead" },
+          h("label", { class: "switchrow", title: why || (a.enabled ? "On: click to turn it off" : "Off: click to turn it on") }, sw, h("span", { class: "pill " + (a.enabled ? "ok" : ""), text: a.enabled ? "on" : "off" })),
+          h("h4", { class: "grow", text: a.name }),
+          k ? h("span", { class: "pill run", text: TRIGGER_CHIP[k] || k }) : null,
+          canEdit() ? h("a", { href: "#/wfedit/" + encodeURIComponent(a.name), text: "Edit" }) : null),
+        a.description ? h("p", { class: "muted small", text: a.description }) : null,
+        a.problem ? h("div", { class: "note bad wf-problem", role: "alert" }, h("b", { text: "Problem: " }), h("span", { text: a.problem })) : null,
+        kv([
+          ["Starts", how],
+          ["Last fired", a.last_fired ? h("span", { title: new Date(a.last_fired * 1000).toLocaleString(), text: ago(a.last_fired) + " (" + clock(a.last_fired) + ")" }) : "never"],
+          ["Next due", a.enabled ? (a.next_due ? h("span", { title: new Date(a.next_due * 1000).toLocaleString(), text: (k === "watch" || k === "alerts" ? "next check " : "") + until(a.next_due) + " (" + clock(a.next_due) + ")" }) : (k === "webhook" ? "when it is called" : k === "after" ? "when that workflow finishes" : "-")) : "off: nothing is due"],
+          ["This hour", a.max_per_hour != null ? a.fired_this_hour + " of at most " + a.max_per_hour + " runs" : String(a.fired_this_hour || 0) + " runs"],
+          ["Last run", lr ? h("span", { class: "row wf-lastrun" }, h("a", { href: "#/workflow/" + lr.id, text: "#" + lr.id }), wfPill(lr.status),
+            h("span", { class: "muted small", text: (lr.trigger ? TRIGGER_CHIP[lr.trigger] || lr.trigger : "by hand") + ", " + ago(lr.started) })) : "none since the console started"],
+          ["Budget", a.budget_usd != null ? money(a.budget_usd) + " per run" : "none"],
+          ["Notify", a.notify ? "a webhook POST " + ({ always: "after every run", failure: "when a run fails", success: "when a run succeeds" }[a.notify] || "(" + a.notify + ")") : "none"],
+          ["Saved in", a.source || "indra.toml"]
+        ]),
+        a.hook ? hookBox(a) : null,
+        why ? h("small", { class: "muted wf-why", text: why }) : null);
+      return c;
+    }
+    function hookBox(a) {
+      var hk = a.hook, url = location.origin + hk.path;
+      var curl = "curl -sS -X POST '" + url + "' \\\n  -H \"X-Indra-Token: $INDRA_HOOK_SECRET\" \\\n  -H 'content-type: application/json' \\\n  -d '{\"inputs\": {}}'";
+      return h("details", { class: "wf-hook", keep: "hook:" + a.name },
+        h("summary", null, "How to call it ", h("span", { class: "pill " + (hk.registered ? "ok" : "bad"), text: hk.registered ? "listening" : "not registered" })),
+        h("div", { class: "wf-hookkv" }, kv([
+          ["URL", h("code", { text: url })],
+          ["Prove the secret", h("ul", { class: "wf-needs" }, (hk.headers || []).map(function (x) { return h("li", null, h("code", { text: x })); }))],
+          ["Body", "JSON, at most " + bytes(hk.max_body) + "; {\"inputs\": {...}} sets its declared inputs"],
+          ["Answers", "202 with the run's id; 401 for a wrong secret; 429 over its hourly limit"]
+        ])),
+        h("div", { class: "cmdbox" }, h("pre", { class: "cmd lines", text: curl }),
+          h("button", { type: "button", class: "ghost small", onclick: function () {
+            navigator.clipboard.writeText(curl).then(function () { toast("Copied: set INDRA_HOOK_SECRET to the secret's value first"); }, function () { toast("Copy it by hand: the browser refused the clipboard", true); });
+          } }, "Copy")),
+        h("p", { class: "muted small", text: "Set INDRA_HOOK_SECRET in your shell to the secret's value (the console never shows it: indra secret set NAME stores it). The console answers only on its loopback address, so a caller on another machine needs a reverse proxy (or a tunnel) in front of it." }));
+    }
+    load(); every(5000, function () { load(false); });
   }
 
   function pageWorkflowRun(m, id) {
@@ -2458,6 +2801,8 @@
           api("/api/workflows", { method: "POST", body: { name: r.name, inputs: r.inputs || {} } }).then(function (x) { location.hash = "#/workflow/" + x.id; })
             .catch(function (err) { toast(err.message, true); e.target.disabled = false; });
         } }, "Run again"))]));
+        var facts = runFacts(r);
+        if (facts) top.appendChild(facts);
         var lv = depth(r.tasks), cols = [];
         r.tasks.forEach(function (t) { (cols[lv[t.id]] = cols[lv[t.id]] || []).push(t); });
         dag.textContent = "";
@@ -2487,6 +2832,30 @@
     function stop() { clearInterval(t); }
     S.cleanup.push(stop);
     load();
+  }
+
+  // Where a run came from, its budget and its notify POST.
+  function runFacts(r) {
+    var t = r.trigger, pairs = [];
+    if (t) {
+      var from = { watch: "a new file appeared", alerts: (t.count || 0) + (t.count === 1 ? " alert event from " : " alert events from ") + (t.source || "a data source"),
+        webhook: "a call to /hooks/" + r.name, after: (t.source || "the workflow before it") + " finished", schedule: "its schedule came due" }[t.kind] || t.kind;
+      pairs.push(["Started by", h("span", { class: "row wf-budget" }, h("span", { class: "pill run", text: t.kind }), h("span", { text: from }))]);
+      if (t.file) pairs.push([{ watch: "File", alerts: "Events", webhook: "Request body" }[t.kind] || "File", h("code", { class: "wf-path", text: t.file })]);
+      if (t.kind === "watch" && t.source) pairs.push(["Watched in", h("code", { class: "wf-path", text: t.source })]);
+    } else pairs.push(["Started by", "hand (Run, indra run, or Run again)"]);
+    if (r.budget_usd != null) {
+      var pct = r.budget_usd ? Math.min(100, Math.round(100 * (r.spent_usd || 0) / r.budget_usd)) : 0;
+      var meterEl = h("span", { class: "meter wf-meter" + (r.budget ? " low" : ""), role: "img", "aria-label": pct + "% of the budget spent" }, h("i"));
+      meterEl.firstChild.style.width = pct + "%";
+      pairs.push(["Budget", h("span", { class: "row wf-budget" }, meterEl,
+        h("span", { text: money(r.spent_usd || 0) + " of " + money(r.budget_usd) + " spent (" + pct + "%)" }),
+        r.budget === "wrap-up" ? h("span", { class: "pill warn", title: "At 90% its agents were told to finish what they found and start nothing new", text: "told to wrap up" }) : null,
+        r.budget === "stopped" ? h("span", { class: "pill bad", title: "At 100% its agents were stopped and the run failed", text: "stopped: budget spent" }) : null)]);
+    } else if (r.spent_usd) pairs.push(["Spent", money(r.spent_usd) + " (no budget set)"]);
+    if (r.notify) pairs.push(["Notify", h("span", { class: "pill " + (/^sent/.test(r.notify) ? "ok" : /^failed/.test(r.notify) ? "bad" : ""), text: r.notify })]);
+    if (!t && pairs.length === 1) return null;
+    return h("div", { class: "card wf-facts" }, kv(pairs));
   }
 
   function statusPill(s) {
@@ -4292,7 +4661,7 @@
         box.appendChild(h("p", { class: "muted small", text: "Costs are what agents report (Claude Code reports each run's cost; subscriptions and some agents report none, so count runs for them). An account hits its limit when its agent fails saying so." }));
       }).catch(function (e) { box.textContent = ""; box.appendChild(empty(e.message)); });
     }
-    load(); every(5000, load);
+    load(); every(5000, function () { load(false); });
   }
 
   // ---- workflow editor: a graph of tasks, dragged and connected -------------------
@@ -4427,7 +4796,7 @@
     var status = h("span", { class: "muted small" });
     var save = h("button", { class: "primary", type: "button" }, "Save");
     var layoutBtn = h("button", { type: "button" }, "Tidy layout");
-    m.appendChild(header(original ? "Edit workflow " + original : "New workflow", "Drag steps in from the left and link them: drag from a step's right edge to the next step. An If has a Yes and a No edge; drop For each or Repeat on a step to loop it; click Start to schedule the workflow. Select a step or an arrow and press Delete (or its \u00d7) to remove it.", [status, layoutBtn, save]));
+    m.appendChild(header(original ? "Edit workflow " + original : "New workflow", "Drag steps in from the left and link them: drag from a step's right edge to the next step. An If has a Yes and a No edge; drop For each or Repeat on a step to loop it; click Start to choose how it starts (by hand, a schedule or a trigger), its budget and notify. Select a step or an arrow and press Delete (or its \u00d7) to remove it.", [status, layoutBtn, save]));
     m.appendChild(h("div", { class: "wfedit" }, palette, scroller, inspector));
     m.appendChild(modelList() || h("span"));
 
@@ -4520,12 +4889,12 @@
       if (!wf.task.length) return;
       function midY(list) { return list.length ? list.reduce(function (a, t) { return a + t.pos[1]; }, 0) / list.length + 22 : 40; }
       var right = Math.max.apply(null, wf.task.map(function (t) { return t.pos[0]; })) + OX + 250;
-      [["__start", "Start", 16, midY(roots()) - (wf.schedule ? 10 : 0)], ["__end", "End", right, midY(leaves())]].forEach(function (x) {
+      [["__start", "Start", 16, midY(roots()) - (wf.schedule || wf.trigger ? 10 : 0)], ["__end", "End", right, midY(leaves())]].forEach(function (x) {
         var n = h("div", { class: "gnode gend " + (x[0] === "__start" ? "gstart" : "gfinish"), "data-id": x[0], title: x[0] === "__start" ? "Steps that need nothing start here" : "The workflow ends when every step has finished (or a stop step ends it)" },
-          h("b", { text: x[1] }), x[0] === "__start" ? h("small", { class: "muted", text: wf.schedule ? "\u23f0 " + schedText(wf.schedule) : "click to schedule" }) : null);
+          h("b", { text: x[1] }), x[0] === "__start" ? h("small", { class: "muted", text: startText() }) : null);
         n.style.left = x[2] + "px"; n.style.top = x[3] + "px";
         if (x[0] === "__start") {
-          n.classList.add("click"); n.title = "When the workflow runs: click to schedule it";
+          n.classList.add("click"); n.title = "How the workflow starts (by hand, a schedule or a trigger), its budget and notify: click to set them";
           n.addEventListener("pointerdown", function (e) { e.stopPropagation(); sel = null; selEdge = null; selLoop = null; draw(); inspect(); });
         }
         canvas.appendChild(n);
@@ -4678,12 +5047,12 @@
         where.value = loc.kind === "repo" ? loc.repo : "config";
         where.addEventListener("change", function () { loc = where.value === "config" ? { kind: "config" } : { kind: "repo", repo: where.value, file: loc.kind === "repo" && loc.repo === where.value ? loc.file : null }; changed(); inspect(); });
         var file = loc.kind === "repo" ? (loc.file || (((c.repo.repos || []).find(function (r) { return r.dir === loc.repo; }) || {}).folder + "/" + (wf.name || "workflow") + ".toml")) : c.path;
-        var sch = scheduleEditor(wf.schedule || "", function (v) { if (v) wf.schedule = v; else delete wf.schedule; changed(); drawEnds(); edges(); });
         inspector.appendChild(h("div", { class: "form" }, h("h3", { text: "Workflow" }), field("Name", nm, "Run it with `indra run <name>` or from the Workflows page."), field("Description", ds),
-          field("Runs", sch, "On a schedule it runs by itself while the console (indra serve) runs, in this computer's time; its inputs take their defaults."),
+          startEditor(),
           field("Saved in", where, "In a repository it is a file in .indra/workflows/: commit it, and everyone with that repository gets the workflow (workflows as code). Steps with no target run in that repository."),
           h("p", { class: "muted small" }, "File: ", h("code", { text: file || "" })),
           h("p", { class: "muted small", text: wf.task.length + " steps. Select a step to edit it." })));
+        if (srvErr && srvErr.key && fieldNotes[srvErr.key]) { var fe = fieldNotes[srvErr.key]; fe.scrollIntoView({ block: "nearest" }); }
         return;
       }
       var f = h("div", { class: "form" });
@@ -4734,7 +5103,8 @@
           var cmd = h("textarea", { class: "code", placeholder: "cargo test 2>&1", spellcheck: "false" }); cmd.value = t.run;
           cmd.addEventListener("input", function () { t.run = cmd.value; changed(); });
           cmd.addEventListener("change", draw);
-          f.appendChild(field("Command", cmd, "Runs with bash (sh; PowerShell on Windows) in the target. Inputs, the loop item and earlier results are environment variables: $INDRA_INPUT_NAME, $INDRA_ITEM, $INDRA_OUTPUT_STEP, $INDRA_EXIT_STEP, $INDRA_STATUS_STEP."));
+          f.appendChild(field("Command", cmd, "Runs with bash (sh; PowerShell on Windows) in the target. Inputs, the loop item and earlier results are environment variables: $INDRA_INPUT_NAME, $INDRA_ITEM, $INDRA_OUTPUT_STEP, $INDRA_EXIT_STEP, $INDRA_STATUS_STEP; what started it: $INDRA_TRIGGER_FILE, $INDRA_TRIGGER_KIND, $INDRA_TRIGGER_SOURCE, $INDRA_TRIGGER_COUNT (kind manual when run by hand)."));
+          f.appendChild(varChips(cmd, "cmd"));
         } else if (t.skill) {
           var names = skills.map(function (x) { return x.name; }); if (names.indexOf(t.skill) < 0) names.unshift(t.skill);
           f.appendChild(field("Skill", sel_("skill", names, null), "Runs the skill as Claude Code's /" + t.skill + " command; the prompt below is what follows it."));
@@ -4749,10 +5119,15 @@
           f.appendChild(field("Model", mdl, "Over the profile's; with Ollama, a local model's name."));
           f.appendChild(field("Runs on", sel_("provider", ["anthropic", "ollama"], "the profile's choice")));
         }
-        f.appendChild(field("Target", text("target", false, cc && cc.target ? cc.target : loc.kind === "repo" ? "this repository" : t.node && t.node !== "local" ? "a directory on that node (required)" : "the harness's first target"),
-          loc.kind === "repo" ? "Relative paths are inside the repository." : null));
-        if (t.run == null) f.appendChild(field(t.skill ? "Arguments" : "Prompt", text("prompt", true, t.skill ? "{target}" : cc && cc.prompt ? cc.prompt : "What should the agent do? {target}, {node}, {input.NAME}, {item} and {steps.STEP.output} are filled in."),
-          t.skill ? "Default {target}: the directory it runs in." : "{steps.STEP.output} is an earlier step's result (it must run before this one)."));
+        var tgtIn = text("target", false, cc && cc.target ? cc.target : loc.kind === "repo" ? "this repository" : t.node && t.node !== "local" ? "a directory on that node (required)" : "the harness's first target");
+        f.appendChild(field("Target", tgtIn, (loc.kind === "repo" ? "Relative paths are inside the repository. " : "") + "{input.NAME} and {trigger.file} are filled in."));
+        if (t.run == null) {
+          var prIn = text("prompt", true, t.skill ? "{target}" : cc && cc.prompt ? cc.prompt : "What should the agent do? {target}, {node}, {input.NAME}, {item}, {steps.STEP.output} and {trigger.file}, {trigger.kind}, {trigger.source}, {trigger.count} are filled in.");
+          f.appendChild(field(t.skill ? "Arguments" : "Prompt", prIn,
+            (t.skill ? "Default {target}: the directory it runs in." : "{steps.STEP.output} is an earlier step's result (it must run before this one).") +
+            " A triggered run fills {trigger.file} (the new file, or a JSON file indra wrote with the events or request body: only its path, never its text), {trigger.kind}, {trigger.source} and {trigger.count}."));
+          f.appendChild(varChips(prIn, "prompt"));
+        }
         f.appendChild(field("Retries", text("retries", false, cc && cc.retries ? String(cc.retries) : "0")));
         var af = h("input", { type: "checkbox" }); af.checked = !!t.allow_failure;
         af.addEventListener("change", function () { if (af.checked) t.allow_failure = true; else delete t.allow_failure; changed(); draw(); select(t.id); });
@@ -4777,6 +5152,194 @@
           }
           return addToSection("component", comp).then(function (r) { c = r; toast("Saved task " + comp.name); renderPalette(); });
       }
+    }
+
+    // ---- how it starts: by hand, a schedule or one trigger; budget; notify ----
+    // Checks here mirror the server's, but the server judges: a refusal on
+    // save is shown next to the field it names (srvErr).
+    var srvErr = null, fieldNotes = {}, srcList = null, wfNames = [];
+    var START_MODES = [["manual", "By hand only"], ["schedule", "On a schedule"], ["watch", "On a new file (watch)"],
+      ["alerts", "On alerts (data source)"], ["webhook", "On a webhook call"], ["after", "After another workflow"]];
+    function startMode() { return trigKind(wf.trigger) || (wf.schedule ? "schedule" : "manual"); }
+    function startText() {
+      var k = trigKind(wf.trigger);
+      var s = k ? (k === "after" ? "after " + (wf.trigger.after || "?") : TRIGGER_CHIP[k]) : wf.schedule ? "\u23f0 " + schedText(wf.schedule) : "click: how it starts";
+      return (k || wf.schedule) && wf.enabled === false ? s + " (off)" : s;
+    }
+    function spanSecs(v) { var x = /^\s*(\d+)\s*([smhd]?)\s*$/.exec(v || ""); return x ? Number(x[1]) * ({ s: 1, m: 60, h: 3600, d: 86400 }[x[2]] || 1) : null; }
+    function secretRefOk(v) { return /^secret:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(v || ""); }
+    // Which field a server message is about.
+    function errKey(msg) {
+      if (/task '[^']*'/.test(msg)) return null;
+      if (/trigger\.watch/.test(msg)) return "watch";
+      if (/trigger\.alerts/.test(msg)) return "alerts";
+      if (/trigger\.webhook/.test(msg)) return "webhook";
+      if (/trigger\.max_per_hour/.test(msg)) return "max";
+      if (/trigger\.after/.test(msg)) return "after";
+      if (/workflow\.trigger|trigger/.test(msg)) return "start";
+      if (/budget_usd/.test(msg)) return "budget";
+      if (/notify/.test(msg)) return "notify";
+      if (/schedule|cron/i.test(msg)) return "start";
+      return null;
+    }
+    function startEditor() {
+      fieldNotes = {};
+      var mode = startMode(), t = wf.trigger || {};
+      function note(key, clientMsg) {
+        var srv = srvErr && srvErr.key === key, msg = srv ? srvErr.msg : clientMsg || "";
+        var el = h("small", { class: "fielderr" + (srv ? " srv" : ""), role: "alert", hidden: !msg, text: msg });
+        fieldNotes[key] = el;
+        return el;
+      }
+      function setNote(key, msg) {
+        var el = fieldNotes[key]; if (!el) return;
+        if (srvErr && srvErr.key === key) srvErr = null;
+        el.className = "fielderr"; el.textContent = msg || ""; el.hidden = !msg;
+      }
+      function redraw() { changed(); inspect(); drawEnds(); edges(); }
+      var pick = h("select", { "aria-label": "How it starts" }, START_MODES.map(function (o) { return h("option", { value: o[0], text: o[1] }); }));
+      pick.value = mode;
+      pick.addEventListener("change", function () {
+        var v = pick.value, prev = wf.trigger || {};
+        if (srvErr && (srvErr.key === "start" || srvErr.key === mode)) srvErr = null;
+        if (v === "manual") { delete wf.schedule; delete wf.trigger; delete wf.enabled; }
+        else if (v === "schedule") { delete wf.trigger; if (!wf.schedule) wf.schedule = "0 9 * * 1-5"; }
+        else {
+          delete wf.schedule;
+          var n = {};
+          if (v === "watch") n.watch = prev.watch || "";
+          if (v === "alerts") n.alerts = prev.alerts || { source: srcList && srcList[0] ? srcList[0].name : "" };
+          if (v === "webhook") n.webhook = prev.webhook || "secret:hook-" + (wf.name || "workflow");
+          if (v === "after") { n.after = prev.after || (wfNames.filter(function (x) { return x !== wf.name; })[0] || ""); if (prev.after_on) n.after_on = prev.after_on; }
+          if (v !== "after" && prev.max_per_hour != null) n.max_per_hour = prev.max_per_hour;
+          wf.trigger = n;
+        }
+        redraw();
+      });
+      var box = h("fieldset", { class: "wf-start" }, h("legend", { text: "How it starts" }), pick, note("start"));
+      if (mode === "schedule") {
+        var sch = scheduleEditor(wf.schedule || "", function (v) { if (v) wf.schedule = v; else delete wf.schedule; setNote("start", ""); changed(); drawEnds(); edges(); if (!v) inspect(); });
+        var manualOpt = sch.querySelector('option[value="manual"]'); if (manualOpt) manualOpt.remove();
+        box.appendChild(field("When", sch, "It runs by itself while the console (indra serve) runs, in this computer's time; its inputs take their defaults."));
+      } else if (mode !== "manual" && wf.schedule) {
+        box.appendChild(h("p", { class: "note warn small" }, "Also on a schedule: " + schedText(wf.schedule) + " ",
+          h("button", { type: "button", class: "ghost small", onclick: function () { delete wf.schedule; redraw(); } }, "Remove the schedule")));
+      }
+      if (mode === "watch") {
+        var glob = h("input", { type: "text", value: t.watch || "", placeholder: "inbox/*.eml", spellcheck: "false", "aria-label": "Files to watch" });
+        var checkGlob = function () {
+          var g = glob.value.replace(/\\/g, "/");
+          return !g.trim() ? "Write a glob of files, like inbox/*.eml." : /\/$/.test(g) || g.split("/").indexOf("..") >= 0 ? "A glob of files, without '..' and not ending in /." : "";
+        };
+        glob.addEventListener("input", function () { wf.trigger.watch = glob.value; setNote("watch", checkGlob()); changed(); });
+        box.appendChild(field("Files to watch", glob, "A glob; a relative one is inside the workflow's first target input (its default), else the harness's first target. Checked every 30 seconds: a new file starts one run once its size stops changing. Files already there never start one."));
+        box.appendChild(note("watch", checkGlob()));
+      }
+      if (mode === "alerts") {
+        var al = wf.trigger.alerts;
+        var src = h("select", { "aria-label": "Data source" }, (srcList || []).map(function (x) { return h("option", { value: x.name, text: x.name + (x.kind ? " (" + x.kind + ")" : "") }); }));
+        if (al.source) src.value = al.source;
+        src.addEventListener("change", function () { al.source = src.value; setNote("alerts", ""); changed(); });
+        var num = function (k, ph, lab, min, max) {
+          var el = h("input", { type: "number", min: String(min), max: String(max), step: "1", placeholder: ph, "aria-label": lab });
+          if (al[k] != null) el.value = String(al[k]);
+          el.addEventListener("input", function () { if (el.value === "") delete al[k]; else al[k] = Number(el.value); setNote("alerts", ""); changed(); });
+          return el;
+        };
+        var span = function (k, ph, lab, lo, hi, words) {
+          var el = h("input", { type: "text", placeholder: ph, "aria-label": lab, size: "6" });
+          if (al[k] != null) el.value = al[k];
+          el.addEventListener("input", function () {
+            if (el.value.trim() === "") delete al[k]; else al[k] = el.value.trim();
+            var s = spanSecs(el.value || ph);
+            setNote("alerts", s === null ? lab + ": a number with s, m, h or d, like " + ph : s < lo || s > hi ? lab + " must be " + words : "");
+            changed();
+          });
+          return el;
+        };
+        var q = h("input", { type: "text", placeholder: "optional: rule.groups:web", "aria-label": "Query" });
+        if (al.query) q.value = al.query;
+        q.addEventListener("input", function () { if (q.value === "") delete al.query; else al.query = q.value; setNote("alerts", ""); changed(); });
+        box.appendChild(field("Data source", srcList && srcList.length ? src : h("p", { class: "muted small", text: "No data source is set up (Settings > MCP & tools); the source is " + (al.source || "not set") + "." }), "Searched read-only for events at or above the level since the last check."));
+        box.appendChild(h("div", { class: "fields wf-fields" }, field("Minimum level", num("min_level", "any", "Minimum level", 0, 1000)),
+          field("Every", span("every", "5m", "Every", 60, 86400, "1m to 24h")), field("Cooldown", span("cooldown", "1h", "Cooldown", 60, 604800, "1m to 7d"))));
+        box.appendChild(field("Query", q, "Search terms (Lucene for Elastic, OpenSearch and Wazuh). Events are grouped by rule and host; a group starts one run, at most once per cooldown."));
+        box.appendChild(note("alerts", ""));
+      }
+      if (mode === "webhook") {
+        var sec = h("input", { type: "text", value: t.webhook || "", placeholder: "secret:hook-ci", spellcheck: "false", autocomplete: "off", "aria-label": "Webhook secret" });
+        var checkSec = function () { return secretRefOk(sec.value) ? "" : "Write secret:NAME, the name of a stored secret (indra secret set NAME), never the value itself."; };
+        sec.addEventListener("input", function () { wf.trigger.webhook = sec.value.trim(); setNote("webhook", checkSec()); changed(); });
+        box.appendChild(field("Secret", sec, "secret:NAME. The secret's value must be at least 24 characters, or the hook is not registered. Store it with indra secret set NAME."));
+        box.appendChild(note("webhook", checkSec()));
+        box.appendChild(h("div", { class: "wf-hookinfo small" }, h("div", null, "Callers POST to ", h("code", { text: location.origin + "/hooks/" + (wf.name || "NAME") })),
+          h("div", { class: "muted", text: "with the header X-Indra-Token: <the secret>, or GitHub's X-Hub-Signature-256 (an HMAC-SHA256 of the body). Automations shows a curl example." })));
+      }
+      if (mode === "after") {
+        var names = wfNames.filter(function (x) { return x !== wf.name; });
+        if (t.after && names.indexOf(t.after) < 0) names.unshift(t.after);
+        var aw = h("select", { "aria-label": "After workflow" }, names.map(function (x) { return h("option", { value: x, text: x }); }));
+        aw.value = t.after || "";
+        aw.addEventListener("change", function () { wf.trigger.after = aw.value; setNote("after", ""); changed(); drawEnds(); edges(); });
+        var on = h("select", { "aria-label": "When it" }, [["success", "succeeds"], ["failure", "fails"], ["always", "finishes, either way"]].map(function (o) { return h("option", { value: o[0], text: o[1] }); }));
+        on.value = t.after_on || "success";
+        on.addEventListener("change", function () { if (on.value === "success" && wf.trigger.after_on == null) return; wf.trigger.after_on = on.value; setNote("after", ""); changed(); });
+        box.appendChild(h("div", { class: "fields wf-fields" }, field("After", aw), field("When it", on)));
+        box.appendChild(h("p", { class: "muted small", text: "It starts with that run's inputs, by name; a required input it does not get (and has no default for) stops it, and the reason shows under Automations." }));
+        box.appendChild(note("after", ""));
+      }
+      if (mode === "watch" || mode === "alerts" || mode === "webhook") {
+        var mx = h("input", { type: "number", min: "1", max: "60", step: "1", placeholder: "6", "aria-label": "At most runs an hour" });
+        if (t.max_per_hour != null) mx.value = String(t.max_per_hour);
+        mx.addEventListener("input", function () {
+          if (mx.value === "") delete wf.trigger.max_per_hour; else wf.trigger.max_per_hour = Number(mx.value);
+          var n = Number(mx.value); setNote("max", mx.value !== "" && !(n >= 1 && n <= 60 && n % 1 === 0) ? "1 to 60 runs an hour." : ""); changed();
+        });
+        box.appendChild(field("At most, runs an hour", mx, "1 to 60 (6 when empty). More firings in the hour wait."));
+        box.appendChild(note("max", ""));
+      }
+      if (mode !== "manual") {
+        var en = h("input", { type: "checkbox", role: "switch", class: "switch" }); en.checked = wf.enabled !== false;
+        en.addEventListener("change", function () { if (en.checked) delete wf.enabled; else wf.enabled = false; changed(); drawEnds(); edges(); });
+        box.appendChild(h("label", { class: "check" }, en, h("span", null, h("b", { text: "On" }),
+          h("small", { class: "block", text: "On: it starts by itself and its agents spend money. Off: its " + (mode === "schedule" ? "schedule" : "trigger") + " does not fire; it still runs when started." }))));
+      }
+      var bud = h("input", { type: "number", min: "0.01", max: "10000", step: "0.5", placeholder: "no limit", "aria-label": "Budget in US dollars" });
+      if (wf.budget_usd != null) bud.value = String(wf.budget_usd);
+      bud.addEventListener("input", function () {
+        if (bud.value === "") delete wf.budget_usd; else wf.budget_usd = Number(bud.value);
+        var n = Number(bud.value); setNote("budget", bud.value !== "" && !(n > 0 && n <= 10000) ? "Above 0 and at most 10000." : ""); changed();
+      });
+      var nt = wf.notify || {};
+      var nw = h("input", { type: "text", value: nt.webhook || "", placeholder: "secret:notify-url", spellcheck: "false", autocomplete: "off", "aria-label": "Notify webhook secret" });
+      var non = h("select", { "aria-label": "Notify when" }, [["always", "after every run"], ["failure", "when a run fails"], ["success", "when a run succeeds"]].map(function (o) { return h("option", { value: o[0], text: o[1] }); }));
+      non.value = nt.on || "always";
+      var checkNotify = function () { return !nw.value.trim() || secretRefOk(nw.value.trim()) ? "" : "Write secret:NAME: the secret's value is the URL to POST to (never the URL itself here)."; };
+      nw.addEventListener("input", function () {
+        var v = nw.value.trim();
+        if (!v) delete wf.notify; else { wf.notify = wf.notify || {}; wf.notify.webhook = v; if (non.value !== "always") wf.notify.on = non.value; }
+        setNote("notify", checkNotify()); changed();
+      });
+      non.addEventListener("change", function () { if (!wf.notify) return; if (non.value === "always" && wf.notify.on == null) return; wf.notify.on = non.value; setNote("notify", ""); changed(); });
+      box.appendChild(field("Budget (US$ per run)", bud, "What all its agents together may spend in one run: at 90% they are told to wrap up, at 100% they are stopped and the run fails. Empty: no limit."));
+      box.appendChild(note("budget", ""));
+      box.appendChild(h("div", { class: "fields wf-fields" }, field("Notify", nw), field("When", non)));
+      box.appendChild(h("p", { class: "muted small", text: "One POST when a run ends (a Slack incoming webhook works): the workflow, run, status and step states, never agent output. The secret's value is the URL." }));
+      box.appendChild(note("notify", checkNotify()));
+      return box;
+    }
+    // {trigger.*} and the inputs, offered where they can be used.
+    function varChips(el, kind) {
+      var list = kind === "cmd" ? (wf.input || []).map(function (i) { return "$INDRA_INPUT_" + i.name.toUpperCase(); }) : ["{target}"].concat((wf.input || []).map(function (i) { return "{input." + i.name + "}"; }));
+      if (wf.trigger || wf.schedule) list = list.concat(kind === "cmd" ? ["$INDRA_TRIGGER_FILE", "$INDRA_TRIGGER_KIND", "$INDRA_TRIGGER_SOURCE", "$INDRA_TRIGGER_COUNT"] : ["{trigger.file}", "{trigger.kind}", "{trigger.source}", "{trigger.count}"]);
+      if (!list.length) return null;
+      return h("div", { class: "chips wf-vars", "aria-label": "Insert a value" }, list.map(function (v) {
+        return h("button", { type: "button", class: "ghost small", title: "Insert " + v, onclick: function () {
+          var s = el.selectionStart == null ? el.value.length : el.selectionStart, e2 = el.selectionEnd == null ? s : el.selectionEnd;
+          el.value = el.value.slice(0, s) + v + el.value.slice(e2); el.focus(); el.selectionStart = el.selectionEnd = s + v.length;
+          el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change"));
+        } }, v);
+      }));
     }
 
     var pendingComps = [];
@@ -4902,7 +5465,12 @@
         toast("Saved workflow " + clean.name + (loc.kind === "repo" ? " to " + loc.file + ". Commit it to share it." : ". Applied now."));
         var title = m.querySelector(".head h1"); if (title) title.textContent = "Edit workflow " + clean.name; renderPalette();
         refreshOverview(); if (location.hash !== "#/wfedit/" + encodeURIComponent(clean.name)) history.replaceState(null, "", "#/wfedit/" + encodeURIComponent(clean.name));
-      }).catch(function (e) { toast(e.message, true); status.textContent = /^not saved/i.test(e.message) ? e.message.replace(/^not saved/, "Not saved") : "Not saved: " + e.message; }).then(function () { save.disabled = !canEdit(); });
+      }).catch(function (e) {
+        toast(e.message, true); status.textContent = /^not saved/i.test(e.message) ? e.message.replace(/^not saved/, "Not saved") : "Not saved: " + e.message;
+        // A refusal about how it starts, its budget or notify: shown by that field.
+        var k = errKey(e.message);
+        if (k) { srvErr = { key: k, msg: e.message.replace(/^not saved: /i, "") }; sel = null; selEdge = null; selLoop = null; draw(); inspect(); }
+      }).then(function () { save.disabled = !canEdit(); });
     });
     window.addEventListener("beforeunload", function warn(e) { if (!document.body.contains(canvas)) { window.removeEventListener("beforeunload", warn); return; } if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 
@@ -4917,6 +5485,13 @@
       wf.task = wf.task || [];
       tidy(false); renderPalette(); draw(); inspect();
       api("/api/defs" + hq()).then(function (d) { skills = d.filter(function (x) { return x.kind === "skill"; }); renderPalette(); if (sel) inspect(); }).catch(function () { /* no skills */ });
+      // For the Start block: the workflows an `after` trigger can follow, and the data sources.
+      Promise.all([api("/api/workflows").catch(function () { return { defs: [] }; }), api("/api/integrations").catch(function () { return []; })]).then(function (x) {
+        wfNames = (x[0].defs || []).map(function (d) { return d.name; });
+        allWorkflows().forEach(function (w) { if (wfNames.indexOf(w.name) < 0) wfNames.push(w.name); });
+        srcList = (x[1] || []).filter(function (t2) { return t2.transport === "source" && !t2.disabled; });
+        if (!sel && !selEdge) inspect();
+      });
       save.disabled = !c.editable; status.textContent = c.editable ? "" : "Read-only: " + c.locked;
     }).catch(function (e) { inspector.textContent = e.status === 404 ? "This console cannot edit indra.toml." : e.message; });
   }
@@ -5949,7 +6524,7 @@
         run: function () { pageRun(m, arg); },
         nodes: function () { pageNodes(m); },
         engagements: function () { pageEngagements(m, arg); },
-        workflows: function () { pageWorkflows(m); },
+        workflows: function () { pageWorkflows(m, arg); },
         workflow: function () { pageWorkflowRun(m, arg); },
         launch: function () { pageLaunch(m); },
         procs: function () { pageProcs(m); },

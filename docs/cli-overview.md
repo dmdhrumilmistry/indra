@@ -96,6 +96,12 @@ cd indra && indra serve --target ~/code/my-api     # prints a URL with an access
   moves to Review when the agent finishes. Connect Jira, GitHub Issues or ClickUp to import
   tickets, run them (automatically if you like) and report results and state back. See
   [the board guide](guides/board.md).
+- **Security:** six pages that do in the browser what the commands and skills do: **Autopilot**
+  (start it from a form, follow its runs), **Detections** (rules, fixtures, backtest, coverage),
+  **SOC** (shift summary, what changed, timeline, indicators, e-mail analysis), **Dependencies**
+  (inventory, known vulnerabilities, upgrade plan), **Reports** (every report the skills wrote, with
+  its check) and **Checks** (run check, scanner import, CVSS calculator). See
+  [the console's security pages](guides/console-security-pages.md).
 - **Workflow editor:** build workflows as a graph by dragging tasks, reusable components and
   whole workflows (as one step) onto a canvas and connecting them; it saves plain TOML.
 - **Settings:** configure everything from the browser: runners, remote nodes, workflows,
@@ -125,6 +131,10 @@ Run agents on this machine and on any other machine you add, and orchestrate the
 - **Workflows:** a graph of agent tasks across nodes, run in dependency order within each
   node's capacity, with retries, skip-on-failure and cancel. Run one with `indra run nightly`
   (cron and CI friendly) or from the console.
+- **Automations:** a workflow can start on a schedule, a new file, alerts in a data source, a signed
+  webhook or after another workflow, with a budget per run and a limit per hour. 22 templates
+  (`indra workflow templates`) are saved turned off until you enable them. See
+  [workflows and automations](guides/workflows-and-automations.md).
 - **Fan-out:** one prompt across any set of repositories on any machines, from the console.
 
 <table>
@@ -137,12 +147,32 @@ Run agents on this machine and on any other machine you add, and orchestrate the
 See [Nodes and orchestration](../tools/indra/README.md#nodes-and-orchestration) for the setup and
 how remote execution stays safe.
 
+### Security commands
+
+No model and, unless said, no network:
+
+```bash
+indra deps list ./api                        # the packages a folder pins
+indra deps audit ./api --fail-on high        # known vulnerabilities (sends names and versions to OSV)
+indra review import out.sarif --target ./api # scanner results as a review run of candidates
+indra ioc email reported.eml                 # static analysis of a saved e-mail
+indra review cvss 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'    # 9.8 critical
+indra detect test detections/                # Sigma rules against their fixtures
+indra siem summary wazuh                     # a shift summary of a data source, read-only
+```
+
+The skills that use them are in [Everyday security work](guides/everyday-security-work.md) and
+[Blue team](guides/blue-team.md).
+
 **Design:** [architecture](architecture.md) (agent control, profiles, secrets, transport,
 the board, graph workflows). **Guides:** [handling agent processes](guides/processes.md) (watching, stopping, logs,
 capacity, troubleshooting), [pivoting agents](guides/pivoting.md),
 [local models with Ollama](guides/local-models.md),
 [reviewing pull requests from the console](guides/review-loop.md),
-[autopilot](guides/autopilot.md), [blue team and detection as code](guides/blue-team.md), and
+[autopilot](guides/autopilot.md), [blue team and detection as code](guides/blue-team.md),
+[everyday security work](guides/everyday-security-work.md),
+[the console's security pages](guides/console-security-pages.md),
+[workflows and automations](guides/workflows-and-automations.md), and
 [knowledge base and integrations](guides/knowledge-base.md). What is still being finished is
 tracked in [the checklist](checklist.md).
 

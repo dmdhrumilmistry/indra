@@ -262,7 +262,9 @@ pre.view.small { font-size: 12px; max-height: 220px; }
 }
 @media (max-width: 760px) {
   .top-in { flex-wrap: wrap; gap: 6px 12px; padding: 8px 16px 0; }
-  .top-right { margin-left: auto; }
+  /* Signed in, the name, Password, Sign out and Theme do not fit one
+     420px row: wrap them inside the space next to the logo. */
+  .top-right { margin-left: auto; flex: 1 1 0; min-width: 0; flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
   .hsel span, #version { display: none; }
   #nav { order: 3; flex-basis: 100%; padding-bottom: 6px; }
   main { padding: 16px 16px 40px; }
@@ -273,7 +275,7 @@ pre.view.small { font-size: 12px; max-height: 220px; }
 }
 
 /* workflow editor */
-.wfedit { display: grid; grid-template-columns: 180px minmax(0, 1fr) 270px; gap: 12px; height: calc(100vh - 170px); min-height: 460px; }
+.wfedit { display: grid; grid-template-columns: 180px minmax(0, 1fr) 300px; gap: 12px; height: calc(100vh - 170px); min-height: 460px; }
 .palette { overflow: auto; display: grid; gap: 6px; align-content: start; }
 .palette h3 { margin: 8px 0 2px; }
 .pitem { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: grab; display: grid; gap: 2px; }
@@ -692,7 +694,10 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .4); }
 .home-status:hover { text-decoration: none; border-color: var(--accent); }
 
 /* ---- shared pieces for the pages in ui/pages/ (app.js `ui`) ------------------------ */
-.ui-table { display: grid; gap: 8px; min-width: 0; }
+/* One column that may shrink below its content: a wide table scrolls inside
+   its own .tablewrap instead of pushing a narrow page sideways. */
+.ui-table { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.ui-table > * { min-width: 0; }
 .ui-table-bar input[type=search] { flex: 1 1 220px; max-width: 360px; }
 .ui-table th.num, .ui-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .ui-table th[aria-sort] { color: var(--fg); }
@@ -712,3 +717,70 @@ button.ui-sort:hover:not(:disabled) { color: var(--fg); }
 .ui-spark i.zero { background: var(--line); }
 .ui-start pre { max-height: 40vh; }
 @media (max-width: 560px) { .ui-kv { grid-template-columns: minmax(0, 1fr); gap: 0 0; } .ui-kv .ui-v { margin-bottom: 6px; } }
+
+/* ---- workflows: templates, automations, how a workflow starts ---------------------- */
+.wf-tplgrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); align-items: stretch; }
+.wf-tpl { display: flex; flex-direction: column; gap: 10px; }
+.wf-tpl .wf-tplhead { flex-wrap: nowrap; align-items: flex-start; }
+.wf-tpl h4 { margin: 0; }
+.wf-tpl .wf-sum { margin: 0; line-height: 1.5; }
+.wf-tpl .ui-kv { grid-template-columns: 74px minmax(0, 1fr); }
+.wf-tplacts { margin-top: auto; padding-top: 4px; }
+.wf-needs { margin: 0; padding-left: 16px; }
+.wf-needs li { margin: 1px 0; }
+.wf-hint summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.wf-hint p { margin: 6px 0 0; color: var(--muted); }
+.wf-why { display: block; }
+dialog.wf-adopt { width: min(560px, calc(100vw - 32px)); }
+dialog.wf-adopt .form { max-width: none; }
+dialog.wf-adopt label.check span { display: grid; gap: 2px; }
+dialog.wf-adopt label.check small { font-weight: 400; color: var(--muted); }
+small.fielderr { display: block; font-weight: 500; font-size: 12.5px; color: var(--warn); margin-top: -6px; overflow-wrap: anywhere; }
+small.fielderr.srv { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); border-left: 3px solid var(--bad); padding: 6px 9px; border-radius: 6px; margin-top: 0; }
+.wf-autos { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 540px), 1fr)); align-items: start; }
+.wf-autos > p, .wf-autos > .wf-autoempty, .wf-autos > .ui-loading, .wf-autos > .note { margin: 0; grid-column: 1 / -1; }
+.wf-auto { display: grid; gap: 10px; border-left: 4px solid var(--line); }
+.wf-auto.on { border-left-color: var(--ok); }
+.wf-auto h4 { margin: 0; }
+.wf-autohead { flex-wrap: wrap; }
+.wf-auto .ui-kv { grid-template-columns: 90px minmax(0, 1fr); }
+.wf-auto .note { margin: 0; }
+.wf-problem { font-size: 13.5px; background: color-mix(in srgb, var(--bad) 9%, var(--panel)); }
+.wf-hookkv .ui-kv { grid-template-columns: 120px minmax(0, 1fr); }
+.wf-lastrun { gap: 6px; }
+.wf-hook { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; display: grid; gap: 10px; }
+.wf-hook[open] { padding-bottom: 12px; }
+.wf-hook > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.wf-hook code { overflow-wrap: anywhere; }
+.wf-hook .cmdbox pre { margin: 0; }
+.wf-hook p { margin: 0; }
+.wf-autoempty { max-width: 720px; }
+.wf-autoempty p { margin: 6px 0; }
+label.switchrow { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+/* A checkbox drawn as an on/off switch (role="switch"). */
+input.switch { appearance: none; -webkit-appearance: none; flex: none; width: 34px; height: 20px; border-radius: 999px; background: var(--line); border: 1px solid var(--line);
+  position: relative; cursor: pointer; margin: 0; transition: background .15s; }
+input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: left .15s; }
+input.switch:checked { background: var(--ok); border-color: var(--ok); }
+input.switch:checked::after { left: 16px; }
+input.switch:disabled { opacity: .5; cursor: not-allowed; }
+label.check input.switch { margin-top: 1px; }
+.wf-facts { margin-bottom: 14px; }
+.wf-facts .ui-kv { grid-template-columns: 90px minmax(0, 1fr); }
+.wf-path { overflow-wrap: anywhere; }
+.wf-budget { gap: 8px; }
+.wf-meter { width: 120px; display: inline-block; }
+.wf-from { margin-left: 6px; }
+fieldset.wf-start { gap: 10px; padding: 10px 12px 12px; }
+fieldset.wf-start > legend { font-weight: 600; color: var(--fg); font-size: 13px; }
+fieldset.wf-start .wf-fields { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; }
+fieldset.wf-start .note { margin: 0; }
+.wf-hookinfo { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.wf-vars { margin-top: -6px; }
+.wf-vars button { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; }
+.candidates { display: grid; gap: 10px; }
+.candidates .ui-table td details pre { margin-top: 4px; }
+.runpanels > div:not(:empty) { margin-bottom: 14px; }
+@media (max-width: 560px) {
+  .wf-tpl .ui-kv, .wf-auto .ui-kv, .wf-facts .ui-kv { grid-template-columns: minmax(0, 1fr); }
+}

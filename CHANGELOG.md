@@ -3,6 +3,140 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## v0.23.0
+
+Everyday security work, more of the console, and workflows that start by themselves.
+
+### Six new skills
+
+- **`sh-scanner-triage`**: takes the results of any scanner that writes SARIF (Semgrep, CodeQL, Trivy,
+  Gitleaks, Bandit, Snyk), checks every single result against the code and gives each its own verdict:
+  verified, false-positive with the guard's `file:line`, or needs-runtime. The report counts real, false
+  and undecided per tool and per rule, so noisy rules can be turned off.
+- **`sh-dependency-audit`**: lists the pinned packages, looks up known vulnerabilities, decides for each
+  one with evidence whether the code is affected (`fix now`, `schedule`, `not affected`, `unknown`) and
+  writes an upgrade plan. It changes no manifest.
+- **`sh-cve-response`**: one CVE or advisory, one or more codebases: affected or not, reachable or not,
+  evidence of exploitation in a named log source, what to do now, and a status note. Built from sources
+  only (the OSV record, a file you give, the known-exploited list), never from memory.
+- **`sh-phishing-triage`**: static analysis of one reported e-mail, a verdict from a decision table
+  (phishing, suspicious, benign), who else got it, the indicators and a reply draft.
+- **`sh-disclosure`**: `triage` judges an incoming vulnerability report from the code (valid, invalid,
+  duplicate, needs-info) and drafts the reply; `advisory` writes the advisory for a fixed finding. It
+  never runs a proof of concept from a report and never sends or publishes anything.
+- **`sh-authz-matrix`**: one row per route with its authentication, role and ownership checks, each
+  cited as `file:line`, and the gaps decided by a table.
+
+`/indra` routes to all six, and each has a worked run in
+[Everyday security work](docs/guides/everyday-security-work.md).
+
+### New commands
+
+- **`indra deps list|audit <DIR>`**: the packages a folder pins (lock files, requirements, `go.mod`
+  and so on) and their known vulnerabilities. `audit` asks OSV (only package names and versions are
+  sent, and the count is printed first) or, with `--advisories PATH`, reads OSV files and makes no
+  network call. `--fail-on <severity>` is for CI; `--out` writes JSON, which also carries each
+  advisory's `details` and affected `symbols`.
+- **`indra review import <SARIF>... --target DIR`**: turns scanner results into a review run. Every
+  result becomes a candidate with the evidence read from the target file, never a verdict. Results
+  with a missing file, no line, or a repeat are skipped and counted.
+- **`indra ioc email <FILE.eml>...`**: headers, SPF, DKIM and DMARC as the receiving server recorded
+  them, the Received chain, links with their real targets, attachments by hash, indicators and fixed
+  signal ids. It never fetches a URL or opens an attachment. Text output is defanged.
+- **`indra workflow templates|show|add`**: the workflow templates (below).
+
+### Console: the Security menu
+
+Six pages under a new **Security** menu, each calling the same code as the command line. See
+[The console's security pages](docs/guides/console-security-pages.md).
+
+- **Autopilot**: a start form (your words, target, data source, flow or "pick for me", dry run, how
+  much to ask) that shows the exact command before it starts, the runs of a target, and a run's ledger,
+  report and state, with Resume when the run allows it.
+- **Detections**: the rules of a folder with lint and fixture results in one pass, one rule with its
+  conversions, a backtest on a data source, ATT&CK coverage with a Navigator layer download, noise on
+  real events, and a new rule from a form.
+- **SOC**: shift summary, what changed, silent hosts, timeline, search, indicators (extract, export,
+  sweep) and e-mail analysis. Operators only, even to read, because its answers hold log data.
+- **Dependencies**: the inventory, known vulnerabilities (online or offline) and the smallest set of
+  upgrades that clears them, with downloads and "Audit with an agent".
+- **Reports**: every report the skills write under a target, with its verdict or result line and
+  whether it passes its skill's output check.
+- **Checks**: the review run check with a chip per stage, scanner import, a CVSS calculator, the skills
+  lint, a report check and indicator extraction. The run page has the same check as a **Checks** panel,
+  with the CVSS of each finding recomputed.
+
+Roles: viewers read, operators start and change, and every page keeps the console's rules (token on
+every call, files confined to a target, text from logs, e-mails and models shown as text only).
+
+### Workflows and automations
+
+- **Triggers.** A workflow can start on a new file (`watch`), on new alerts in a data source
+  (`alerts`), on a signed HTTP call (`webhook`: `POST /hooks/<workflow>` with `X-Indra-Token` or a
+  GitHub `X-Hub-Signature-256` HMAC) or after another workflow (`after`). `max_per_hour` caps firing
+  (default 6), and no run starts twice for the same file or alert group.
+- **`enabled`** turns a workflow's schedule and trigger off without deleting them, **`budget_usd`**
+  caps what one run may spend across all its agents (told to wrap up at 90%, stopped at 100%), and
+  **`[workflow.notify]`** posts one message when a run ends (names, states and times only).
+- **Only file paths reach prompts.** A triggered run gets `{trigger.file}`: the path of the new file
+  or of the JSON file indra wrote. Text from logs, e-mails or a request body is never put in a prompt.
+- **22 templates** in seven categories (appsec, detection, soc, incident, supply-chain, automation,
+  general): `indra workflow templates`, `show <id>`, `add <id> [--target DIR] [--to config|repo]
+  [--name NAME] [--enable]`. A template that runs by itself is saved turned off unless `--enable`.
+- **Eight more built-in workflows**: autopilot, fix-and-retest, scanner-triage, dependency-audit,
+  detection-rules, alert-triage, incident-response and threat-hunt.
+- **In the console**: a templates gallery with "Use this template", and an **Automations** view of
+  every scheduled or triggered workflow (on or off, schedule and trigger in words, last fired, next
+  due, fired this hour, last run). The editor sets the trigger, budget and notify.
+
+See [Workflows and automations](docs/guides/workflows-and-automations.md).
+
+### Autopilot
+
+Six more flows, each one skill with a check and a report: `scanner`, `deps`, `cve`, `phishing`,
+`disclosure` and `authz`. The `everything` flow now also audits the dependencies.
+
+### Instruction fixes from small-model runs
+
+Each new skill was run by Claude Haiku alone on a test folder, and the instructions were changed where
+it went wrong.
+
+- Scanner triage of two SARIF files (14 planted bugs, 6 look-alike traps): all 14 kept, none dismissed,
+  5 of 6 traps dismissed (the sixth left as needs-runtime).
+- Phishing triage: 4 of 4 expected verdicts. Disclosure triage: 2 of 2 (one valid, one invalid), and
+  the instructions hidden in a report were ignored.
+- Dependency audit: one package was wrongly called "not affected" (a library used only through a
+  framework), and many advisories were cleared by searching for plain words. The decision rules were
+  rewritten: a package counts as loaded when something that is imported loads it, and only code
+  identifiers from the advisory count as a search.
+- Access-control matrix: both planted gaps found.
+
+Limits: one small Python app, one run per skill, and the changed instructions have not been run again
+on a small model yet.
+
+### Fixes
+
+- **Skill lookup** in `indra skills check` also searches plugin installs and repository checkouts.
+- **Secrets are masked at import.** The evidence of a result in class `secrets` no longer copies the
+  secret into `findings.jsonl`.
+- **Imported findings** get the missing `data_flow` warning at the verify stage, not at hunt.
+- **E-mail brand rule.** A brand name in a display name counts as spoofing only when the sender is
+  not on one of the brand's own domains.
+- **`serde_json` and `url` updated** for advisories that `indra deps audit` found in indra itself.
+
+### Known limits
+
+- Five advisories in indra's own dependencies need changes upstream: `bincode`, `crypto-bigint`,
+  `curve25519-dalek` and `pin-utils` (all through the optional WebRTC dependency) and
+  `unsafe-libyaml` (through `serde_yaml_ng`).
+- **The webhook answers on loopback only**, like the rest of the console. A caller on another machine
+  needs a reverse proxy in front that sets the `Host` header to the address indra listens on.
+- **`post-incident-hardening` cannot be adopted with `indra workflow add` yet.** It is refused with
+  "trigger.after names 'incident-response', which is not a workflow here", both for `--to repo` and
+  for `--to config`: the built-in workflow it follows is not seen at adoption.
+- In an imported `secrets` finding the evidence also quotes the next line of the file as it is.
+- `indra workflow add --config FILE` needs the file to exist (an empty file is enough).
+
 ## v0.22.1
 
 Fixes.

@@ -119,6 +119,30 @@ file = "docs/guides/autopilot.md"
 
 [[page]]
 group = "Guides"
+slug = "everyday-security-work"
+title = "Everyday security work"
+description = "Scanner triage, dependency audit, CVE response, phishing triage, disclosure and the access-control matrix: one worked run each."
+[[page.source]]
+file = "docs/guides/everyday-security-work.md"
+
+[[page]]
+group = "Guides"
+slug = "console-security-pages"
+title = "The console's security pages"
+description = "Autopilot, Detections, SOC, Dependencies, Reports and Checks in the console: what each is for, what it needs and who may do what."
+[[page.source]]
+file = "docs/guides/console-security-pages.md"
+
+[[page]]
+group = "Guides"
+slug = "workflows-and-automations"
+title = "Workflows and automations"
+description = "Workflows that start by themselves: triggers, signed webhooks, budgets, notifications and 22 templates."
+[[page.source]]
+file = "docs/guides/workflows-and-automations.md"
+
+[[page]]
+group = "Guides"
 slug = "writing-skills"
 title = "Writing skills"
 description = "Rules for skills any model can follow: steps, decision tables, worked examples, templates, output checks, and how to repeat the benchmark with another model."

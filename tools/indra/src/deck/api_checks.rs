@@ -450,7 +450,7 @@ async fn ioc(Json(r): Json<IocReq>) -> ApiResult<Json<Value>> {
 /// The plugin's skills folder, found the way the Tools page finds it: the
 /// indra repository this console can see, else a harness root holding the
 /// security skills.
-fn skills_dir(app: &App) -> Option<PathBuf> {
+pub(crate) fn skills_dir(app: &App) -> Option<PathBuf> {
     let s = app.settings();
     let repo = s
         .harnesses
@@ -534,7 +534,7 @@ fn load_skills(dir: &Path) -> Vec<(PathBuf, SkillInfo)> {
 }
 
 /// A rule as `{line, raw, rule, arg}`.
-fn rule_parts(raw: &str) -> (String, String) {
+pub(crate) fn rule_parts(raw: &str) -> (String, String) {
     match raw.split_once(':') {
         Some((k, a)) => (k.trim().to_string(), a.trim().to_string()),
         None => (raw.trim().to_string(), String::new()),
@@ -543,7 +543,7 @@ fn rule_parts(raw: &str) -> (String, String) {
 
 /// The rule lines of a block (comments and blank lines left out), with their
 /// line numbers in the SKILL.md, in the order `compile` reads them.
-fn rule_lines(b: &Block) -> Vec<(usize, String)> {
+pub(crate) fn rule_lines(b: &Block) -> Vec<(usize, String)> {
     b.lines
         .iter()
         .filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'))
@@ -852,7 +852,7 @@ async fn report(State(app): State<Arc<App>>, Query(q): Query<ReportQ>) -> ApiRes
     .await
 }
 
-fn kind_name(k: &Kind) -> &'static str {
+pub(crate) fn kind_name(k: &Kind) -> &'static str {
     match k {
         Kind::Heading(_) => "heading",
         Kind::Nonempty(_) => "nonempty",

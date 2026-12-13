@@ -52,8 +52,11 @@ runs `everything`.
 ## The flows
 
 The first row that matches your words (whole words, any case) wins, in this order: `pr` (also a PR URL or a
-number after `pr`), `incident`, `alert`, `shift`, `hunt`, `purple`, `coverage`, `rules`, `harden`, `retest`,
-`fix`, `threat-model`, `review`, `everything`. A `flow:<name>` always wins.
+number after `pr`), `incident`, `scanner`, `phishing`, `disclosure`, `authz`, `deps`, `cve`, `alert`,
+`shift`, `hunt`, `purple`, `coverage`, `rules`, `harden`, `retest`, `fix`, `threat-model`, `review`,
+`everything`. A `flow:<name>` always wins. The six flows from `scanner` to `cve` match only on words that
+can mean nothing else (`sarif`, `semgrep`, `.eml`, `bug bounty`, `who can call what`, `dependabot`,
+`are we affected`), so `triage the alerts` still picks `alert`.
 
 | Flow | Say something like | What it runs |
 |---|---|---|
@@ -70,6 +73,12 @@ number after `pr`), `incident`, `alert`, `shift`, `hunt`, `purple`, `coverage`, 
 | `rules` | `write a detection for T1059.001` | `sh-detection-rules` for the request, then lint, fixture test and backtest of the rule |
 | `coverage` | `what are we not detecting` | `sh-detection-coverage`, and the first 3 gaps as ready-to-run commands |
 | `hunt` | `hunt for password spraying` | `sh-threat-hunt`. A confirmed hunt asks gate G3 and can go on to the `incident` rows. A gap in telemetry goes to hardening |
+| `scanner` | `triage scans/semgrep.sarif`, `which of these findings are real` | Lists the SARIF files (named in the request, else found in the folder, at most 20), imports them with `indra review import`, then `sh-scanner-triage` gives every result a verdict. When the results include dependency findings, a dependency audit follows |
+| `deps` | `audit the dependencies`, `which dependabot alerts matter` | `indra deps list`, then `sh-dependency-audit`. `advisories:<path>` and `fix:plan\|none` in the request are passed on |
+| `cve` | `are we affected by CVE-2026-12345`, a vendor advisory file | `sh-cve-response` for the id or file, with the source when one is given |
+| `phishing` | `check this e-mail: inbox/invoice.eml` | `sh-phishing-triage` for the `.eml` file named in the request |
+| `disclosure` | `triage this vulnerability report: inbox/report.txt`, `write the advisory for SH-SQLI-001` | `sh-disclosure triage` or `advisory` |
+| `authz` | `who can call what`, `access-control matrix` | `sh-authz-matrix` |
 | `purple` | `validate our detections` | `sh-purple-team` writes a plan. Inside an engagement and after gate G2 it runs the plan, drafts rules for what was missed, then hardening. Without an engagement: plan only |
 
 ### The rows of each flow
@@ -251,6 +260,24 @@ source are skipped.
 | PU5 | `sh-hardening <target> from:engagement` | plan run | skip |
 | PU6 | Final report | always | stop |
 
+**The six single-skill flows.** Each runs one skill, checks its output with the skill's own
+`output-check` rules, copies its result line into the report, and retries the skill once on a failed
+check:
+
+| Flow | Rows | Done when |
+|---|---|---|
+| `scanner` | SC0 list the SARIF files, SC1 `indra review import`, SC2 `sh-scanner-triage run:<run_dir>`, SC3 counts, SC4 and SC5 a dependency audit when the results hold dependency findings, SC6 report | `indra review check --stage verify` passes and `reports/scanner-triage.md` has its `Result:` line |
+| `deps` | D0 `indra deps list`, D1 `sh-dependency-audit`, D2 report | `dependencies/<date>-audit.md` passes its check |
+| `cve` | CV1 `sh-cve-response`, CV2 report | `advisories/<id>/response.md` has `Affected:` and `Exploited here:` |
+| `phishing` | PH1 `sh-phishing-triage`, PH2 report | `phishing/<date>-<slug>.md` ends with `Overall verdict:` |
+| `disclosure` | DS1 `sh-disclosure`, DS2 report | `assessment.md` and `reply.md`, or `advisory.md` |
+| `authz` | AZ1 `sh-authz-matrix`, AZ2 report | `authz/<date>-matrix.md` has `Gaps: N` |
+
+`everything` also lists the packages and runs the dependency audit (rows E3b and E3c) when the folder
+has a lock file or manifest. A worked run of each skill is in
+[Everyday security work](everyday-security-work.md); the console starts all of this from its
+[Autopilot page](console-security-pages.md#autopilot).
+
 ### What a flow needs
 
 Autopilot checks the machine first (the capability table it prints) and tells you what it found. Where a
@@ -258,9 +285,11 @@ flow cannot run it stops with one line, before any row runs and with the words `
 
 | Needs | For flows |
 |---|---|
-| the `indra` binary | `pr`, `retest`, `coverage`, `rules`, `shift`, `alert`, `incident`, `hunt`. Without it, `everything` runs only the review, fix and hardening rows, and `purple` only plans. `review`, `threat-model`, `fix` and `harden` do not need it |
-| `jq` | `shift`, `alert`, `incident` stop without it. See [What needs jq](#what-needs-jq) |
-| source files or a manifest in the folder | `everything`, `review`, `threat-model`, `fix`, `harden` |
+| the `indra` binary | `pr`, `retest`, `coverage`, `rules`, `shift`, `alert`, `incident`, `hunt`, `scanner`, `deps`, `cve`, `phishing`. Without it, `everything` runs only the review, fix and hardening rows, and `purple` only plans. `review`, `threat-model`, `fix` and `harden` do not need it |
+| `jq` | `shift`, `alert`, `incident`, `hunt`, `phishing` stop without it. See [What needs jq](#what-needs-jq) |
+| `python3` | `scanner`, `cve` |
+| source files or a manifest in the folder | `everything`, `review`, `threat-model`, `fix`, `retest`, `harden`, `authz`, `scanner`, `disclosure` |
+| a file or id in the request | `scanner` (a SARIF file, named or found in the folder), `cve` (a CVE or GHSA id, or an advisory file), `phishing` (an `.eml` file), `disclosure` (a report file, or a finding id for `advisory`) |
 | a configured, reachable SIEM source | `shift` and `hunt` stop without one. `alert` stops too, unless the request names a file (the file is then triaged as the alert) |
 | `gh`, logged in | `pr` |
 
@@ -489,11 +518,11 @@ command for them (`sh-fix` with `finding:<ids>`, or `flow:rules` for a gap). `re
 
 ## What needs jq
 
-`shift`, `alert`, `incident` and `hunt` stop at the start without `jq`. For the other flows `jq` is optional.
+`shift`, `alert`, `incident`, `hunt` and `phishing` stop at the start without `jq`. For the other flows `jq` is optional.
 Autopilot's state file is read and written with `jq`, or with `python3 -I` when there is no `jq`, and these
 have the same python fallback: `r_counts`, `r_wanted` (without `jq` it uses the starter technique list when
 it has no verified finding to read), `validate` (the backtest hit count), `r_fix_pick`, `r_retest_ids`,
-`r_tm_ok`, `siem_names` and `siem_kind`. These have no fallback and need `jq`, which is why the four flows
+`r_tm_ok`, `siem_names` and `siem_kind`. These have no fallback and need `jq`, which is why the flows
 above stop without it: the SOC helpers (summary, alert list, indicator extraction, timeline) and the
 `EVENTS` test. The critical and high counts in the report are left out without `jq`. With neither `jq` nor
 `python3`, it stops and asks you to install one.

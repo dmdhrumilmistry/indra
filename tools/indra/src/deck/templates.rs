@@ -402,6 +402,9 @@ fn locations(s: &Settings) -> Value {
 }
 
 async fn list(State(app): State<Arc<App>>) -> Json<Value> {
+    // A repository's workflow files may have changed (a git pull): as on the
+    // Workflows list, so "already added" is current.
+    crate::deck::web::refresh_repo_workflows(&app);
     let s = app.settings();
     Json(json!({
         "templates": all().iter().map(|t| view(t, Some(&s))).collect::<Vec<_>>(),
@@ -572,6 +575,9 @@ pub fn automation(app: &App, s: &Settings, w: &WorkflowCfg) -> Value {
 }
 
 async fn automations(State(app): State<Arc<App>>) -> Json<Value> {
+    // The view refreshes by itself: a workflow file a git pull changed shows
+    // up here as on the Workflows list.
+    crate::deck::web::refresh_repo_workflows(&app);
     let s = app.settings();
     let list: Vec<Value> = s
         .workflows

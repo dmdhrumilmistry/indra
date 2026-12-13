@@ -16,8 +16,12 @@
 | **`sh-autopilot`** | One request in, the right skills run in order, with a check after each step. See [autopilot](autopilot.md) |
 | **`sh-incident-response`** | Scopes an incident, builds a timeline, plans containment, eradication and recovery, drafts status updates and the post-incident review. Also writes response playbooks. Takes no response action |
 | **`sh-detection-coverage`** | Compares your rules with the ATT&CK techniques that matter, checks the logs exist, and writes a prioritised backlog and a Navigator layer |
+| **`sh-phishing-triage`** | One reported e-mail: static analysis, a verdict (phishing, suspicious, benign), who else got it, indicators and a reply draft. See [Everyday security work](everyday-security-work.md#phishing-triage) |
+| **`sh-cve-response`** | One CVE: is each codebase affected, is there evidence of exploitation in a data source, what to do now. See [Everyday security work](everyday-security-work.md#cve-response) |
+| **The SOC and Detections pages** | The commands below in the console: [the console's security pages](console-security-pages.md) |
+| **Workflow templates** | `soc-shift-start`, `alert-triage-on-high`, `phishing-inbox`, `ioc-sweep-on-drop`, `detection-rules-ci` and more: [workflows and automations](workflows-and-automations.md) |
 | **`indra detect`** | Sigma rules as code: `new` scaffolds a rule, `lint`, `test` against fixtures, `convert` to Lucene or SPL, `backtest` on a data source, ATT&CK `coverage`, built-in field maps (`maps`). Thresholds as correlation rules. No LLM, no network except a read-only backtest |
-| **`indra ioc`** | `extract` indicators from any text (as a table, JSON, CSV or a STIX 2.1 bundle), `sweep` a data source for them. Read-only |
+| **`indra ioc`** | `extract` indicators from any text (as a table, JSON, CSV or a STIX 2.1 bundle), `sweep` a data source for them, `email` analyses a saved `.eml` statically. Read-only |
 | **`indra siem summary`** | A shift-handover summary of a source: events by rule, host, technique, level and hour, with noisy rules flagged |
 | **`indra siem timeline`, `compare`, `silent`** | The events of an investigation in time order, what changed against last week, and hosts that stopped sending. Read-only |
 
@@ -701,6 +705,24 @@ Swept endpoint-logs for 2 indicator(s), 2026-10-30T17:18:19Z to 2026-11-29T17:18
 
 A hit says the value appears in the logs. It does not say the host is compromised. The
 `sh-log-triage` and `sh-incident-response` skills read the events around each hit.
+
+### A reported e-mail (`indra ioc email`)
+
+```bash
+indra ioc email reported/invoice-reminder.eml
+indra ioc email --json reported/*.eml
+```
+
+Static analysis of a saved message: the headers, SPF, DKIM and DMARC as the receiving server
+recorded them, the Received chain oldest first, links (for an HTML anchor the visible text and the
+real target), attachments by name, type, size and hash, the indicators, and signals with fixed ids
+(`reply-to-differs`, `display-name-spoof`, `spf-fail`, `link-text-mismatch`, `ip-url`,
+`double-extension`, `macro-attachment`), each with the evidence that set it. It never fetches a URL
+and never opens an attachment beyond hashing its bytes. The text output is defanged; `--json` keeps
+the original values.
+
+Signals are facts, not a verdict: `sh-phishing-triage` turns them into phishing, suspicious or benign
+with a decision table. See [Everyday security work](everyday-security-work.md#phishing-triage).
 
 ## Summary for a shift handover (`indra siem summary`)
 
