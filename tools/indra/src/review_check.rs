@@ -1200,16 +1200,33 @@ fn verify(c: &mut Ctx) {
                 None | Some(Value::Null) if info => {}
                 Some(Value::Object(o)) => {
                     let score = o.get("score").and_then(Value::as_f64);
-                    if !score.map(|s| (0.0..=10.0).contains(&s)).unwrap_or(false) {
+                    let score_ok = score.map(|s| (0.0..=10.0).contains(&s)).unwrap_or(false);
+                    if !score_ok {
                         c.err(S, f, &id, format!("{who}: 'cvss.score' must be a number from 0 to 10 (for example 8.6), found {}", show(o.get("score"))));
                     }
-                    if !o
-                        .get("vector")
-                        .and_then(Value::as_str)
-                        .map(|s| s.starts_with("CVSS:3"))
-                        .unwrap_or(false)
-                    {
-                        c.err(S, f, &id, format!("{who}: 'cvss.vector' must be a string starting with CVSS:3, for example CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N, found {}", show(o.get("vector"))));
+                    let vector = o.get("vector").and_then(Value::as_str);
+                    match vector {
+                        Some(vs) if vs.starts_with("CVSS:3") => match crate::cvss::score(vs) {
+                            Err(e) => c.err(S, f, &id, format!("{who}: 'cvss.vector' is not a valid base vector: {e}; run: indra review cvss '{}'", vs.trim())),
+                            Ok(calc) => {
+                                if let (true, Some(given)) = (score_ok, score) {
+                                    if (given - calc.score).abs() > 0.05 {
+                                        c.err(S, f, &id, format!("{who}: cvss.score {given} does not match the vector, which computes to {:.1}: set \"score\" to {:.1}", calc.score, calc.score));
+                                    }
+                                }
+                                // The pipeline's rule: the final severity follows the score.
+                                let band = match crate::cvss::severity(calc.score) {
+                                    "none" => "info",
+                                    b => b,
+                                };
+                                if let Some(sev) = v.get("severity").and_then(Value::as_str) {
+                                    if SEVERITIES.contains(&sev) && sev != band {
+                                        c.warn(S, f, &id, format!("{who}: severity \"{sev}\" but the CVSS score {:.1} is in the \"{band}\" band: the final severity follows the score", calc.score));
+                                    }
+                                }
+                            }
+                        },
+                        _ => c.err(S, f, &id, format!("{who}: 'cvss.vector' must be a string starting with CVSS:3, for example CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N, found {}", show(o.get("vector")))),
                     }
                 }
                 _ => c.err(S, f, &id, format!("{who}: missing 'cvss': add \"cvss\": {{\"score\": <number>, \"vector\": \"CVSS:3.1/...\"}}; look the vector and score up in references/severity-rubric.md")),
@@ -1491,7 +1508,7 @@ mod tests {
     fn verified(status: &str) -> Value {
         let mut v = finding(status);
         v["verification"] = json!({"verdict": "confirmed", "rationale": "No guard between app/server.py:6 and app/server.py:7."});
-        v["cvss"] = json!({"score": 8.6, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"});
+        v["cvss"] = json!({"score": 7.5, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"});
         v["poc"] = json!(
             "curl 'http://localhost:5000/user?name=x%27%20OR%20%271%27=%271' returns every row"
         );
@@ -1972,6 +1989,57 @@ mod tests {
         let m = msgs(&t, Stage::Report);
         assert_eq!(m.len(), 1, "{m:?}");
         assert!(m[0].starts_with("warning") && m[0].contains("marks false-positive"));
+    }
+
+    #[test]
+    fn the_cvss_score_must_match_the_vector_and_severity_follows_it() {
+        let t = good();
+        // Right score and severity: nothing to say.
+        let m = msgs(&t, Stage::Verify);
+        assert!(!has(&m, "cvss"), "{m:?}");
+        // A "nearest row" score: 8.6 is not what this vector computes to.
+        let mut v = verified("verified");
+        v["cvss"] = json!({"score": 8.6, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"});
+        t.w("verified.jsonl", &jl(&[v]));
+        let m = msgs(&t, Stage::Verify);
+        assert!(has(&m, "cvss.score 8.6 does not match the vector, which computes to 7.5: set \"score\" to 7.5"), "{m:?}");
+        // Within the tolerance is fine.
+        let mut v = verified("verified");
+        v["cvss"] =
+            json!({"score": 7.54, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"});
+        t.w("verified.jsonl", &jl(&[v]));
+        assert!(!has(&msgs(&t, Stage::Verify), "cvss"));
+        // Severity that disagrees with the band of the computed score: a warning.
+        let mut v = verified("needs-runtime");
+        v["severity"] = json!("medium");
+        t.w("verified.jsonl", &jl(&[v]));
+        let m = msgs(&t, Stage::Verify);
+        assert!(
+            m.iter().any(|x| x.starts_with("warning")
+                && x.contains(
+                    "severity \"medium\" but the CVSS score 7.5 is in the \"high\" band"
+                )),
+            "{m:?}"
+        );
+        // A vector that does not parse: the problem and the command to run.
+        let mut v = verified("verified");
+        v["cvss"] = json!({"score": 7.5, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N"});
+        t.w("verified.jsonl", &jl(&[v]));
+        let m = msgs(&t, Stage::Verify);
+        assert!(has(&m, "missing base metric(s): A"), "{m:?}");
+        assert!(
+            has(
+                &m,
+                "run: indra review cvss 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N'"
+            ),
+            "{m:?}"
+        );
+        // A false-positive carries no cvss and is not checked.
+        let mut v = verified("false-positive");
+        v["verification"] = json!({"verdict": "refuted", "rationale": "see app/auth.py:42"});
+        v["cvss"] = json!({"score": 1.0, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"});
+        t.w("verified.jsonl", &jl(&[v]));
+        assert!(!has(&msgs(&t, Stage::Verify), "does not match"));
     }
 
     #[test]

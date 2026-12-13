@@ -3,6 +3,27 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## v0.22.1
+
+Fixes.
+
+- **A command that prints into a closed pipe exits quietly.** `indra mem list | head -1` and the like
+  used to end with a panic message and status 101.
+- **CVSS scores are computed, not looked up.** `indra review cvss '<vector>'` prints the CVSS 3.1 (or
+  3.0) base score and its band. `indra review check` recomputes every score from its vector, names the
+  right number when they differ, and warns when a finding's severity is not the band of its score. The
+  verifier used a lookup table with a "nearest row" rule, which could understate a score.
+- **Correlation results in CI output.** `indra detect test --events` with `--format github` or `junit`
+  now lists the correlation rules too.
+- **A node counts as connected once it has said which folders it serves.** A job sent in the moment
+  between a machine connecting and announcing its folders was refused with "unknown target".
+- **Clean timeline text.** Colour codes and other terminal sequences in log messages are removed whole
+  from `indra siem timeline`, `summary`, `compare`, `silent` and `indra ioc sweep` output (JSON keeps
+  the original text).
+- **Smaller ones.** The usage line of `indra skills check` shows that the file is required; when a
+  skill is installed more than once, the newest copy is used; `sh-autopilot` finds the agent files when
+  it is loaded from the repository's root `skills/` folder.
+
 ## v0.22.0
 
 - **Skills any model can follow.** Every skill, agent prompt and knowledge base was rewritten so that a

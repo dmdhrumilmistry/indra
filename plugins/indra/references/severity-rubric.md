@@ -36,7 +36,8 @@ step 4).
 
 ## 2. Verifier: CVSS 3.1 without arithmetic
 
-Pick each metric with its test, write the vector, then read the score from the table in 2.2.
+Pick each metric with its test, write the vector, then get the score from the command in 2.2.
+Never work the score out by hand and never guess it.
 
 ### 2.1 The eight metrics
 
@@ -61,9 +62,19 @@ Write the vector as `CVSS:3.1/AV:_/AC:_/PR:_/UI:_/S:_/C:_/I:_/A:_`.
 
 ### 2.2 Scores for common vectors
 
-Find your vector (the part after `CVSS:3.1/`). If it is not here, take the row that differs in the
-fewest metrics, use its score, and write "score taken from the nearest listed vector" in
-`verification.rationale`.
+Run the command with your vector. It prints the score and its band:
+
+```bash
+indra review cvss 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H'     # prints: 8.8 high
+```
+
+Copy the score into `cvss.score`. `indra review check` computes the score again from the vector
+and names the right number when the two differ.
+
+Only when that command does not exist (`indra review cvss --help` fails): find your vector in the
+table below (the part after `CVSS:3.1/`). If it is not there, take the row that differs in the
+fewest metrics, never a row with a lower C, I or A value than yours, use its score, and write
+"score taken from the nearest listed vector" in `verification.rationale`.
 
 | Vector | Score | Typical case |
 |---|---|---|

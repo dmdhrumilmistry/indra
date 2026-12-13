@@ -671,10 +671,11 @@ fn clipped(s: &str, n: usize) -> String {
 }
 
 pub fn render_sweep(r: &SweepReport) -> String {
+    use crate::deck::siem::one_line;
     let mut o = String::new();
     o.push_str(&format!(
         "Swept {} for {} indicator(s), {} to {} (UTC), at most {} events each.\n",
-        r.source,
+        one_line(&r.source),
         r.searched,
         crate::mem::time::format_unix(r.from),
         crate::mem::time::format_unix(r.to),
@@ -703,10 +704,10 @@ pub fn render_sweep(r: &SweepReport) -> String {
                     h.hits.to_string()
                 },
                 h.kind,
-                clipped(&h.value, 48),
+                clipped(&one_line(&h.value), 48),
                 h.first_seen.as_deref().unwrap_or("-"),
                 h.last_seen.as_deref().unwrap_or("-"),
-                h.hosts.join(", ")
+                one_line(&h.hosts.join(", "))
             ));
         }
         if r.hits.iter().any(|h| h.at_limit) {
@@ -721,7 +722,7 @@ pub fn render_sweep(r: &SweepReport) -> String {
             .no_hits
             .iter()
             .take(20)
-            .map(|h| clipped(&h.value, 60))
+            .map(|h| clipped(&one_line(&h.value), 60))
             .collect();
         o.push_str(&format!(
             "\n{} indicator(s) with no hit: {}{}\n",
@@ -1484,6 +1485,34 @@ mod tests {
         assert!(text.contains("4+"), "{}", text);
         assert!(text.contains("2 more indicator(s) were left out"));
         assert!(text.contains("1 indicator(s) with no hit: 9.9.9.9"));
+    }
+
+    #[test]
+    fn sweep_text_strips_ansi_sequences_from_log_derived_cells() {
+        let rep = SweepReport {
+            source: "x".into(),
+            from: 0,
+            to: 1000,
+            limit_per: 4,
+            searched: 1,
+            left_out: 0,
+            hits: vec![SweepHit {
+                kind: "ip".into(),
+                value: "1.2.3.4".into(),
+                hits: 2,
+                at_limit: false,
+                first_seen: None,
+                last_seen: None,
+                hosts: vec!["web\x1b[31m01\x1b[0m".into(), "db\x1b[2K\x1b[1;1H02".into()],
+            }],
+            no_hits: vec![],
+        };
+        let text = render_sweep(&rep);
+        assert!(
+            !text.contains('\x1b') && !text.contains("[31m") && !text.contains("[1;1H"),
+            "{text}"
+        );
+        assert!(text.contains("web01, db02"), "{text}");
     }
 
     #[test]

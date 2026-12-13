@@ -207,7 +207,7 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
       skill; four new vulnerability classes (19 `sh-kb-*` knowledge bases)
 - [ ] A console page for detections and coverage
 - [ ] `indra detect backtest` on Splunk (it prints the SPL to run there today)
-- [ ] Correlation results in the `github` and `junit` output of `indra detect test --events`
+- [x] Correlation results in the `github` and `junit` output of `indra detect test --events` (0.22.1)
 - [ ] Correlation backtests on search sources (Elastic, OpenSearch, Wazuh)
 
 ## Not planned yet (the docs say so)
@@ -234,6 +234,8 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
       [How it works](how-it-works.md)
 - [ ] A run with a local open-source model
 - [ ] The benchmark on more than one codebase and language, and more than one run per configuration
-- [ ] `indra mem show` piped to `head` panics on a closed pipe
+- [x] `indra mem show` piped to `head` panics on a closed pipe (0.22.1: any command into a closed pipe
+      exits quietly)
+- [x] CVSS scores computed by `indra review cvss` and checked by `indra review check` (0.22.1)
 - [ ] The review check does not validate the threat model against the code (it checks the shape of
       `threat-model.json`, not whether the boundaries and controls are right)

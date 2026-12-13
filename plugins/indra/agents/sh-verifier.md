@@ -108,7 +108,8 @@ files with one command and never count by eye.
      Effect: <the SQL string, shell command, file path, URL, object or state that results, written out>
      Expected result: <what the attacker sees or what changes: response content, status, file written, outbound request, row changed>
      ```
-   - `cvss`: build the vector with `severity-rubric.md` section 2.1, read the score from 2.2, then
+   - `cvss`: build the vector with `severity-rubric.md` section 2.1, get the score with
+     `indra review cvss '<vector>'` (section 2.2 has the table for when that command is missing), then
      set `severity` from section 3. This final severity may differ from the hunter's first one.
    - `entry_point`: as recon lists it (`"GET /users/search"`) or the handler `file:line`.
    - `reachability`: `unauthenticated` (W anyone), `authenticated` (W signed-in; say the role in the

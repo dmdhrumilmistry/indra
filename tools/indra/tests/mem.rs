@@ -515,3 +515,33 @@ fn import_a_github_wiki_from_the_cli() {
     assert!(!v.run(&["import", "/definitely/not/here"]).status.success());
     let _ = fs::remove_dir_all(&wiki);
 }
+
+/// A command whose output goes into a pipe that closes early must leave
+/// quietly (status 0, nothing on stderr), not panic.
+#[test]
+fn a_closed_stdout_pipe_is_not_a_panic() {
+    use std::io::Read;
+    use std::process::Stdio;
+    let v = Vault::new();
+    v.ok(&["init"]);
+    let big = "a line of a long note\n".repeat(20_000);
+    fs::write(v.path("big.md"), format!("# big\n\n{}", big)).unwrap();
+    let mut c = v.cmd(&["show", "big"]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    // Read a little, then close our end while the child still has output.
+    let mut out = child.stdout.take().unwrap();
+    let mut first = [0u8; 16];
+    out.read_exact(&mut first).unwrap();
+    drop(out);
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "status {:?}, stderr: {}", status, err);
+    assert!(!err.contains("panicked"), "stderr: {}", err);
+}

@@ -1056,7 +1056,7 @@ pub fn render_summary(source: &str, s: &Summary) -> String {
         o.push_str(&format!(
             "Noisy (each {}% or more of the events, worth tuning): {}\n",
             NOISY_PERCENT,
-            s.noisy.join("; ")
+            one_line(&s.noisy.join("; "))
         ));
     }
     o.push_str(&format!(
@@ -1071,11 +1071,11 @@ pub fn render_summary(source: &str, s: &Summary) -> String {
             r.share,
             r.max_level.map(|l| l.to_string()).unwrap_or("-".into()),
             r.hosts,
-            clip(&r.rule, 80),
+            clip(&one_line(&r.rule), 80),
             if r.techniques.is_empty() {
                 String::new()
             } else {
-                format!("  [{}]", r.techniques.join(","))
+                format!("  [{}]", one_line(&r.techniques.join(",")))
             },
             if r.noisy { "  NOISY" } else { "" }
         ));
@@ -1090,13 +1090,13 @@ pub fn render_summary(source: &str, s: &Summary) -> String {
             "  {:>5} {:>5.1}%  {}\n",
             h.count,
             h.share,
-            clip(&h.host, 80)
+            clip(&one_line(&h.host), 80)
         ));
     }
     if !s.by_technique.is_empty() {
         o.push_str("\nBy ATT&CK technique:\n");
         for t in s.by_technique.iter().take(20) {
-            o.push_str(&format!("  {:>5}  {}\n", t.count, t.technique));
+            o.push_str(&format!("  {:>5}  {}\n", t.count, one_line(&t.technique)));
         }
         if s.by_technique.len() > 20 {
             o.push_str(&format!(
@@ -1215,12 +1215,36 @@ pub fn human_span(secs: u64) -> String {
     }
 }
 
-/// Log text on one line, with control characters (escape sequences too)
-/// turned into spaces, so a log line cannot move a terminal's cursor.
-fn one_line(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
+/// Log text for a terminal or a Markdown cell: whole ANSI CSI escape
+/// sequences (ESC `[`, parameters, intermediates, final byte) removed, every
+/// other control character turned into a space, and runs of spaces
+/// collapsed, so a log line can neither move a cursor nor leave fragments
+/// such as `[31m` behind. JSON output keeps the original text.
+pub(crate) fn one_line(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            // Parameter bytes 0x30-0x3F, intermediates 0x20-0x2F, then a final byte 0x40-0x7E.
+            while chars
+                .next_if(|c| ('\u{30}'..='\u{3f}').contains(c))
+                .is_some()
+            {}
+            while chars
+                .next_if(|c| ('\u{20}'..='\u{2f}').contains(c))
+                .is_some()
+            {}
+            chars.next_if(|c| ('\u{40}'..='\u{7e}').contains(c));
+            continue;
+        }
+        let c = if c.is_control() { ' ' } else { c };
+        if c == ' ' && out.ends_with(' ') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn iso(secs: u64) -> String {
@@ -1348,16 +1372,16 @@ pub fn build_timeline(events: &[Event], spec: &TimelineSpec) -> Timeline {
         rows.push(TimelineRow {
             time: iso(e.ts / 1000),
             ts: e.ts,
-            host: one_line(&e.host),
+            host: e.host.clone(),
             level: e.level,
-            what: one_line(&clip(
+            what: clip(
                 if e.rule.is_empty() {
                     &e.message
                 } else {
                     &e.rule
                 },
                 100,
-            )),
+            ),
             techniques: e.mitre.clone(),
             gap_before_secs: gap,
         });
@@ -1414,13 +1438,13 @@ pub fn render_timeline(source: &str, t: &Timeline) -> String {
         o.push_str(&format!(
             "{}  {:<16} {:<3} {}{}\n",
             r.time,
-            clip(&r.host, 16),
+            clip(&one_line(&r.host), 16),
             r.level.map(|l| l.to_string()).unwrap_or_default(),
-            r.what,
+            one_line(&r.what),
             if r.techniques.is_empty() {
                 String::new()
             } else {
-                format!("  [{}]", r.techniques.join(","))
+                format!("  [{}]", one_line(&r.techniques.join(",")))
             }
         ));
     }
@@ -1746,7 +1770,7 @@ pub fn render_compare(source: &str, c: &Compare, limit: usize) -> String {
                 if r.techniques.is_empty() {
                     String::new()
                 } else {
-                    format!(", {}", r.techniques.join(","))
+                    format!(", {}", one_line(&r.techniques.join(",")))
                 }
             )
         },
@@ -2797,7 +2821,7 @@ mod tests {
         let md = render_timeline_md("src", &t);
         assert!(md.contains("| Time (UTC) | Host | Level | Event | ATT&CK |"));
         assert!(
-            md.contains("| 2023-11-14T22:13:20Z | web\\|01 | 7 | a \\| b c [31m | T1059, T1078 |"),
+            md.contains("| 2023-11-14T22:13:20Z | web\\|01 | 7 | a \\| b c | T1059, T1078 |"),
             "{}",
             md
         );
@@ -2922,5 +2946,66 @@ mod tests {
         assert!(text.contains("gone") && !text.contains("fresh"));
         let s = silent(&cur, &base, &w, 2);
         assert!(render_silent("s", &s, 2).contains("may have older events"));
+    }
+
+    #[test]
+    fn ansi_sequences_are_stripped_whole_from_text_and_markdown() {
+        let nasty = "Failed \x1b[31mpassword\x1b[0m for \x1b[1;4;38;5;196mroot\x1b[0m\x1b[2K\x1b[10;20Hx\x1b[?25l\ty\x07  z";
+        assert_eq!(one_line(nasty), "Failed password for rootx y z");
+        assert_eq!(
+            one_line("a\x1b[31"),
+            "a",
+            "an unfinished sequence is dropped"
+        );
+        assert_eq!(one_line("plain  text"), "plain text");
+        // Timeline: text and Markdown strip, JSON keeps the original.
+        let t0 = 1_700_000_000_000u64;
+        let events = vec![ev(t0, "web\x1b[31m01", nasty, Some(3), &["T\x1b[1m1059"])];
+        let spec = TimelineSpec {
+            query: Query {
+                from: t0 / 1000,
+                to: t0 / 1000 + 9000,
+                limit: 2000,
+                ..Default::default()
+            },
+            hosts: vec![],
+            limit: 10,
+        };
+        let t = build_timeline(&events, &spec);
+        let text = render_timeline("src", &t);
+        let md = render_timeline_md("src", &t);
+        for out in [&text, &md] {
+            assert!(
+                !out.contains('\x1b')
+                    && !out.contains("[31m")
+                    && !out.contains("[0m")
+                    && !out.contains("[10;20H"),
+                "{out}"
+            );
+            assert!(out.contains("Failed password for rootx y z"), "{out}");
+            assert!(out.contains("web01"), "{out}");
+        }
+        let j = serde_json::to_value(&t).unwrap();
+        assert_eq!(j["events"][0]["what"], nasty);
+        assert_eq!(j["events"][0]["host"], "web\x1b[31m01");
+        // Summary, compare and silent.
+        let s = summarize(&events, 2000, 100, 200);
+        let text = render_summary("src", &s);
+        assert!(!text.contains('\x1b') && !text.contains("[31m"), "{text}");
+        assert!(text.contains("Failed password for rootx y z") && text.contains("web01"));
+        let w = windows();
+        let cur_t = w.cur_from * 1000 + 3_600_000;
+        let base_t = w.base_from * 1000 + 3_600_000;
+        let cur = vec![ev(cur_t, "new\x1b[31mbox", nasty, Some(5), &["T\x1b[1m1"])];
+        let base = vec![ev(base_t, "old\x1b[2Kbox", "other", None, &[])];
+        let text = render_compare("s", &compare(&cur, &base, &w, 2000), 2000);
+        assert!(
+            !text.contains('\x1b') && !text.contains("[31m") && !text.contains("[1m"),
+            "{text}"
+        );
+        assert!(text.contains("newbox") && text.contains("Failed password for rootx y z"));
+        let text = render_silent("s", &silent(&cur, &base, &w, 2000), 2000);
+        assert!(!text.contains('\x1b') && !text.contains("[2K"), "{text}");
+        assert!(text.contains("oldbox"));
     }
 }

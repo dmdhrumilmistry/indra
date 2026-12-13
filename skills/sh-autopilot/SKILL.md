@@ -249,7 +249,7 @@ for c in ${CLAUDE_PLUGIN_ROOT:+"$CLAUDE_PLUGIN_ROOT/skills"} ${BASE:+"$(dirname 
   if [ -f "$c/sh-autopilot/references/flows.md" ]; then P_SKR=$(cd "$c" && pwd); break; fi
 done
 if [ -n "$P_SKR" ]; then FLOWS="$P_SKR/sh-autopilot/references/flows.md"; echo "skills_root=$P_SKR"; else echo "STOP: sh-autopilot/references/flows.md not found; reinstall the skill (indra skills install)"; exit 1; fi
-P_PLR=""; P_PD=$(dirname "$P_SKR"); if [ -d "$P_PD/references" ] && [ -d "$P_PD/agents" ]; then P_PLR="$P_PD"; fi; echo "plugin_root=[$P_PLR]"
+P_PLR=""; P_PD=$(dirname "$P_SKR"); if [ -d "$P_PD/references" ] && [ -d "$P_PD/agents" ]; then P_PLR="$P_PD"; elif [ -d "$P_PD/plugins/indra/references" ] && [ -d "$P_PD/plugins/indra/agents" ]; then P_PLR="$P_PD/plugins/indra"; fi; echo "plugin_root=[$P_PLR]"
 ```
 
 Then write the prelude: the first line sets `AD`, the rest is the block of `flows.md` between the markers

@@ -504,8 +504,6 @@ A burst counts once, not once per event.
 
 - Not supported: the old `| count() by x > N` condition, `timeframe`, `aliases` and nested
   correlations.
-- With `--format github` or `--format junit`, `test --events` does not list correlation results.
-  Text and JSON do.
 
 ### Convert
 

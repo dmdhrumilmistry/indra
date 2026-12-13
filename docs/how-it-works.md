@@ -19,7 +19,7 @@ The review pipeline stage by stage, what the repository contains, the vulnerabil
    false positives from long-term memory and hands them to that hunter.
 5. **Chain** (`sh-chainer`) - compose findings into higher-severity attack paths.
 6. **Verify** (`sh-verifier`) - work through a checklist for each candidate: refute first, then confirm
-   exploitability from evidence, build a PoC, look up CVSS in a table (no arithmetic), and cut false
+   exploitability from evidence, build a PoC, score it with `indra review cvss`, and cut false
    positives. Records of one root cause are marked as duplicates of the one it keeps.
 7. **Report** (`sh-reporter`) - generate `findings.json` and `results.sarif` with one script, write
    `README.md` from a template and render `report.html`. Duplicates and false positives are listed as

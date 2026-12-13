@@ -42,6 +42,29 @@ enum ReviewCmd {
     Retest(crate::deck::retest::RetestArgs),
     /// Check a review run directory's files and say exactly what is missing or wrong
     Check(crate::review_check::CheckArgs),
+    /// The CVSS 3.1 (or 3.0) base score of a base vector, with its severity band
+    Cvss(CvssArgs),
+}
+
+#[derive(Args)]
+struct CvssArgs {
+    /// A base vector, for example CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+    vector: String,
+    /// Print {vector, score, severity} as JSON
+    #[arg(long)]
+    json: bool,
+}
+
+fn cvss(a: CvssArgs) -> Result<ExitCode, String> {
+    let vector = a.vector.trim().to_string();
+    let s = crate::cvss::score(&vector).map_err(|e| format!("{}: {}", vector, e))?;
+    let sev = crate::cvss::severity(s.score);
+    if a.json {
+        out(&json!({"vector": vector, "score": s.score, "severity": sev}));
+    } else {
+        println!("{:.1} {}", s.score, sev);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 pub fn run(a: ReviewArgs) -> Result<ExitCode, String> {
@@ -51,6 +74,7 @@ pub fn run(a: ReviewArgs) -> Result<ExitCode, String> {
         ReviewCmd::Post(p) => post(p),
         ReviewCmd::Retest(r) => crate::deck::retest::cli(r),
         ReviewCmd::Check(c) => crate::review_check::run(c),
+        ReviewCmd::Cvss(c) => cvss(c),
     }
 }
 
