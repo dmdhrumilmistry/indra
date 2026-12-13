@@ -28,14 +28,21 @@ and a line `Result: N to fix now, M to schedule, K not affected, U unknown`.
 ## Steps
 
 `<target>` is the first argument, else the current folder. `<date>` is `date -u +%Y-%m-%d`. Paste these
-two lines at the top of every command block that searches code:
+four lines at the top of every command block that searches code:
 
 ```bash
-G(){ grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness} "$@"; }
+G(){ grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$@"; }
+GF(){ grep -rnF --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$@"; }
 NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go:|(^|/)test_[^/]*\.py:|\.(test|spec)\.[jt]sx?:|conftest\.py:'; }
+CFG(){ grep -rniwF --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$1" "${2:-.}" --include=*.{toml,cfg,ini,json,yml,yaml,sh,conf,env} --include=Dockerfile --include=Procfile --include=Makefile | grep -v -i -E 'lock|requirements[^:]*\.txt:|(package|composer)\.json:|Cargo\.toml:|go\.mod:|Gemfile:|pom\.xml:'; }
 ```
 
-`G` searches; `NT` drops hits in tests, examples and docs. "Outside tests" below means `G ... | NT`.
+`G` searches with a pattern and `GF` for an exact string (both skip this skill's own output folders,
+so the audit never matches itself); `NT` drops hits in tests, examples and docs; `CFG <name> <target>`
+looks for a package named in configuration and start scripts, leaving out the manifests and lockfiles.
+"Outside tests" below means `G ... | NT`. A hit counts only when the line is code: a comment line or
+documentation text that merely mentions the name is not a hit (read the line; write "comment only"
+next to it).
 
 1. **Inventory.**
    Do: `mkdir -p dependencies && indra deps list "<target>" > dependencies/.inventory-<date>.txt; tail -15 dependencies/.inventory-<date>.txt`
@@ -48,27 +55,41 @@ NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go
    Check: `python3 -m json.tool dependencies/.audit-<date>.json > /dev/null` passes. A network error and
    no `advisories:` path: write the report with "Known vulnerabilities: not checked" and stop.
 3. **List them.** Read the JSON. For each item of `vulnerabilities` take `id`, `aliases`, `summary`,
-   `severity`, `package`, `ecosystem`, `version`, `fixed`, `manifest`, `direct`, `dev`, `url`, `match`.
+   `details` and `symbols` (when the item has them), `severity`, `package`, `ecosystem`, `version`,
+   `fixed`, `manifest`, `direct`, `dev`, `url`, `match`.
    Two items for the same package where the `id` of one is in the `aliases` of the other are ONE
-   vulnerability: keep one item with both ids, the higher severity and the fixed versions of both. Order:
+   vulnerability: keep one item with both ids, the higher severity, the fixed versions of both, and
+   the text of both (the kept `id` is the `GHSA-` one, else the `CVE-` one, else the first). Order:
    critical, high, medium, low, unknown; direct before transitive. `match` is `uncertain`: decision
    `unknown`, reason "version range could not be compared". Copy `notes` into "Not checked".
-4. **Name the affected part.** It comes from `summary` only (or from advisory text the user pasted): a
-   function, class, option, file format or feature the summary names. The summary names none: write
-   `not named`. Do not add what you remember about the vulnerability.
-5. **Three questions, each answered by a command.**
+4. **Name the affected part: a code name, never a plain word.** Read `symbols`, `summary` and
+   `details` of the item (and advisory text the user pasted; nothing else, and nothing from memory).
+   The affected part is every name in that text that passes table E. Several names: keep all of
+   them. No name passes: write `not named`. A text that ends in `...` was cut: use what is there; if
+   no name passes, it is `not named`.
+   Then look for a **condition phrase**: a sentence of the advisory that says the application must do
+   something for the flaw to apply, built on one of these: `when using`, `when calling`,
+   `applications that`, `only if`, `only when`, `only affects`, `users of`, `if you use`,
+   `is enabled`, `is set to`, `is configured`, `opt-in`, `not affected unless`. Copy the sentence.
+   None: write `no condition phrase`.
+5. **Four questions, each answered by a command.**
+   - Q0 loaded without an import: only when Q1 below has 0 hits. Run the three checks of table F.
+     Any one says yes: the package is in use (write which check and its parent or `file:line`).
    - Q1 imported: the search of table B for this ecosystem, outside tests. For a transitive package
-     (`direct` false) first find its parent with table C and ask Q1 about the parent.
-   - Q2 affected part used: `G "<affected part name>" "<target>" | NT`. Skip when `not named`.
+     (`direct` false, or Q0 found a parent) ask Q1 about the parent.
+   - Q2 affected part used: for EACH name of step 4, `GF "<name without brackets>" "<target>" | NT`.
+     A hit for any name counts. Skip when `not named`.
    - Q3 outside input: at each Q2 call site, read the function. Does the value passed come from a
      request, an upload, a message, a webhook or a file a user supplies? Cite the line where it enters.
    Write every command with its hit count, and each hit you rely on as `file:line  code` (line numbers
    from the grep output only).
 6. **Decide** with table A. Write the row number.
-7. **Plan the upgrades** (skip with `fix:none`) for every `fix now`, every `schedule`, and every
-   `unknown` whose bump is patch or minor: target version = the lowest entry of `fixed` above the
-   installed version; kind and risk from table D; where and how from table C. Order: `fix now` first,
-   then by severity.
+7. **Plan the upgrades** (skip with `fix:none`) for every `fix now` and every `schedule`: ONE row per
+   package. Target version = the lowest version that is at or above every "lowest entry of `fixed`
+   above the installed version" of that package's fix-now and schedule items; kind and risk from
+   table D; where and how from table C. Order: packages with a `fix now` item first, then by highest
+   severity. An `unknown` item is not planned; if its package has a row anyway, add its id to that
+   row's "Closes" when the row's version is at or above its fixed version.
 8. **Write `dependencies/<date>-audit.json`** (shape below), then **`dependencies/<date>-audit.md`**
    from the template. The four numbers of `Result:` are counted from the JSON's `items`.
 9. **Check:**
@@ -86,24 +107,58 @@ NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go
 
 ### A. Is this code affected (first row that fits)
 
-"Imported" means Q1 found a hit outside tests, for the package or, when transitive, for its parent.
-`direct` is `null` (the file does not say, as in `requirements.txt`): a `# via <parent>` comment on or
-under its line means transitive with that parent; with no such comment treat it as direct.
+"In use" means Q1 found a code hit outside tests for the package, or Q0 said yes, or (transitive) Q1
+found a hit for its parent. `direct` is `null` (the file does not say, as in `requirements.txt`): a
+`# via <parent>` comment on or under its line means transitive with that parent; with no such comment
+treat it as direct, and still run Q0 when Q1 has 0 hits.
 
 | # | What the commands show | Decision | Evidence to write |
 |---|---|---|---|
 | 1 | `dev` is true or the manifest is for development, tests or the build only, and Q1 has no hit outside tests | `not affected` | "dev only": the manifest `file:line` (`grep -n`), the Q1 command, 0 hits |
-| 2 | Direct, Q1 has 0 hits, and table B says 0 hits is proof for this ecosystem | `not affected` | "never imported": the manifest `file:line`, the Q1 command, 0 hits |
-| 3 | Direct, imported, the affected part is named, Q2 has 0 hits outside tests | `not affected` | "affected part unused": one import `file:line`, the Q2 command, 0 hits |
-| 4 | Imported, Q2 has a hit, and Q3 is yes at one or more call sites | `fix now` | the call site `file:line` and the line where the outside value enters |
-| 5 | Imported, Q2 has a hit, and at every call site the value is a constant or set by the server (cite where) | `schedule` | each call site and where its value is set |
-| 6 | Imported, affected part `not named`, severity critical or high | `fix now` | the import sites; "affected part not named: treated as used" |
-| 7 | Imported, affected part `not named`, severity medium, low or unknown | `schedule` | the same |
-| 8 | Transitive, the parent is imported, the affected part is named, Q2 has 0 hits in our code | `unknown` | the parent; "the parent may call it: not visible from this code" |
-| 9 | Otherwise (the import name is a guess, the package is unpinned, the parent cannot be found) | `unknown` | what is missing and what would settle it |
+| 2 | Q1 has 0 hits, table B says 0 hits is proof for this ecosystem, and all three checks of Q0 say no | `not affected` | "never loaded": the manifest `file:line`, the Q1 command with 0 hits, the three Q0 results. Add to the Summary: "unused pin, can be removed" |
+| 3 | In use, the affected part is named, Q2 has 0 hits outside tests, AND step 4 found a condition phrase that names that part | `not affected` | "affected part unused": one import `file:line`, the Q2 commands with 0 hits, the condition phrase in quotes |
+| 4 | In use, Q2 has a hit, and Q3 is yes at one or more call sites | `fix now` | the call site `file:line` and the line where the outside value enters |
+| 5 | In use, Q2 has a hit, and at every call site the value is a constant or set by the server (cite where) | `schedule` | each call site and where its value is set |
+| 6 | In use, the affected part is named, Q2 has 0 hits, `no condition phrase` | `schedule` | the import sites; "not called from this code; the package may call it itself" |
+| 7 | In use, affected part `not named`, severity critical or high | `fix now` | the import sites or the Q0 result; "affected part not named: treated as used"; outside input: "not traced (row 7)" |
+| 8 | In use, affected part `not named`, severity medium, low or unknown | `schedule` | the same |
+| 9 | Otherwise (the import name is a guess, the package is unpinned, the parent cannot be found, Q0 could not be run) | `unknown` | what is missing and what would settle it |
 
 Never write `not affected` without the command and its 0 hits. A low severity is not a reason for
-`not affected`: it is `schedule`.
+`not affected`: it is `schedule`. Zero hits for a plain word (a format, a protocol, a header, a
+feature) prove nothing: the package does that work inside itself. That is why table E decides what
+may be searched, and why row 3 needs the advisory's own condition phrase.
+
+### E. What counts as an affected part (step 4)
+
+| The text holds | Counts? | Search for |
+|---|---|---|
+| a name in the item's `symbols` list | yes | the name |
+| a name in backticks | yes, when it also passes one of the next three rows or is in `symbols` | the name |
+| a call with brackets: `load()`, `yaml.load(...)` | yes | the part before the bracket (`load`, `yaml.load`) |
+| a name with `.`, `::`, `_` or `#` between letters: `jwt.decode`, `is_pem_format`, `Foo::bar` | yes | the name |
+| a CamelCase name with two or more capitals and no space: `PyJWKClient`, `FullLoader` | yes | the name |
+| a plain word or phrase, capitals or not: PEM, JWK, netrc, redirect, session cookie, public key, proxy, header names such as Proxy-Authorization | NO | nothing: `not named` |
+| a version, a file name of the package itself, an option shown as `key=value` | NO | nothing |
+
+### F. Q0: loaded without an import (run all three when Q1 has 0 hits)
+
+| Check | Command | Yes when |
+|---|---|---|
+| a lockfile names a parent | the "Who brings it in" command of table C; if it cannot run: `grep -n -i "<name>" <lockfile>` and read which package lists it | another package requires it, and that parent is in use |
+| a well-known parent is installed | look the package up in the list below; then `grep -n -i "^<parent>" dependencies/.inventory-<date>.txt` | the parent is in the inventory and is in use (Q1 for the parent) |
+| it is started or loaded by name | `CFG "<name>" "<target>"`, and the same with the import name | a hit that starts it (a server or worker command), loads it as a plugin or extension, lists it as an installed app, or names it as a driver in a connection string |
+
+Well-known parents (the package on the right loads the ones on the left without your code importing
+them). PyPI: `jinja2`, `werkzeug`, `markupsafe`, `itsdangerous`, `click` by `flask`; `sqlparse`,
+`asgiref` by `django`; `urllib3`, `certifi`, `idna`, `charset-normalizer`, `chardet` by `requests`;
+`starlette`, `pydantic`, `anyio` by `fastapi`; `h11`, `httpcore` by `httpx`; `botocore`,
+`s3transfer` by `boto3`; `kombu`, `billiard`, `vine` by `celery`; `cffi` by `cryptography`.
+npm: `body-parser`, `qs`, `send`, `serve-static`, `cookie`, `path-to-regexp` by `express`;
+`follow-redirects`, `form-data` by `axios`; `ws`, `engine.io` by `socket.io`. RubyGems: `rack`,
+`actionpack`, `activerecord`, `activesupport`, `nokogiri` by `rails`. Maven: `jackson-databind`,
+`tomcat-embed-core`, `snakeyaml`, `spring-web` by `spring-boot-starter-web`. A package that is not in
+this list and has no lockfile to ask: the second check says no.
 
 ### B. Q1: is the package imported (run outside tests: append `| NT`)
 
@@ -148,7 +203,7 @@ Read a changelog only when the user allows network access; otherwise write "chan
 | Same major and minor (1.4.2 -> 1.4.9) | patch | low | upgrade, run the tests |
 | Same major, higher minor (1.4.2 -> 1.6.0) | minor | low to medium | upgrade, read the changelog entries in between, run the tests |
 | Higher major (1.x -> 2.x), or any minor step while the major is 0 (0.4 -> 0.5) | major | high | read the migration notes first; search each removed or renamed name outside tests and list the hits; needs a decision before it is applied |
-| `fixed` is empty | none | - | no fixed version exists: remove the dependency, replace it, or guard the call (validate the input before it, or turn the affected feature off). Say which applies here and why |
+| `fixed` is empty | none | - | no fixed version exists. Write "decision needed" and the one option that fits: Q1 has 0 or 1 call sites: "remove or replace the package"; a condition phrase names an option or feature: "turn it off: <the phrase>"; else: "guard the call sites: validate the input before <file:line>". Do not choose for the user |
 | The versions cannot be compared | check | - | decision `unknown`; run the audit again after pinning the package |
 
 ## Templates
@@ -159,10 +214,14 @@ Read a changelog only when the user allows network access; otherwise write "chan
 {"target": "<path>", "date": "<date>", "advisories": "api.osv.dev | <path>", "packages": 0, "unpinned": 0,
  "result": {"fix now": 0, "schedule": 0, "not affected": 0, "unknown": 0},
  "items": [{"id": "", "aliases": [], "package": "", "ecosystem": "", "version": "", "fixed": [], "severity": "",
-   "direct": true, "dev": false, "manifest": "", "affected_part": "", "decision": "fix now", "table_row": 4,
+   "direct": true, "dev": false, "manifest": "", "affected_part": "", "condition": "", "decision": "fix now", "table_row": 4,
    "evidence": ["file:line  code"], "searches": ["command -> N hits"],
    "upgrade": {"to": "", "kind": "patch", "via": "direct | <parent> | override", "command": ""}}]}
 ```
+
+`direct` and `dev`: copy the audit's value; write `null` where the audit has `null`. `affected_part`:
+the names joined with `, `, or `not named`. `condition`: the phrase, or `none`. `upgrade`: `null` for an
+item whose package has no plan row.
 
 `dependencies/<date>-audit.md` (placeholders in double braces; the check fails while one remains):
 
@@ -187,7 +246,7 @@ Result: {{N}} to fix now, {{M}} to schedule, {{K}} not affected, {{U}} unknown
 - Advisory: {{summary}} ({{url}})
 - Affected part: {{name, or: not named}}
 - Decision: fix now (table A row {{n}})
-- Evidence: `{{file:line}}` {{the code}}; outside input enters at `{{file:line}}`
+- Evidence: `{{file:line}}` {{the code}}; outside input enters at `{{file:line}}` {{or, for row 7: outside input not traced (row 7)}}
 - Searches: `{{command}}` -> {{n}} hits
 
 ## Schedule
@@ -204,14 +263,14 @@ Result: {{N}} to fix now, {{M}} to schedule, {{K}} not affected, {{U}} unknown
 |---|---|---|---|---|---|---|---|
 | {{1}} | {{package}} | {{from}} | {{to}} | {{patch, minor, major, none}} | {{direct, or which parent or override}} | `{{command}}` | {{ids}} |
 
-{{for each major bump: the names that change and their hits in our code, or "migration notes not read"}}
+{{for each major bump: the names that change and their hits in our code, or "migration notes not read"; no major bump: "No major bump in this plan."}}
 Proof it is done: after the upgrades `indra deps audit {{target}} --fail-on high` no longer lists {{the fix-now ids}}.
 
 ## Not checked
 {{unpinned packages; lockfile kinds with no parser; advisories or changelogs not read; or: Nothing was left out.}}
 
 ## Commands
-{{every command that was run, one per line, with its hit count}}
+{{every command that was run, one per line (a command that spans lines is written on one), with its hit count}}
 ```
 
 With `fix:none` the "Upgrade plan" section holds the one line `Not requested (fix:none).` A section
@@ -233,15 +292,19 @@ forbid: \{\{|\}\}|TODO|FILL:
 
 ## Worked example
 
-The audit lists two vulnerabilities (ids and packages are made up): `EXAMPLE-2026-0001` in
+The audit lists four vulnerabilities (ids and packages are made up): `EXAMPLE-2026-0001` in
 `acme-yamlkit` 2.3.1 (PyPI, direct, high, fixed in 2.3.4, summary "`load_untrusted()` runs tags found in
-the document"), and `EXAMPLE-2026-0002` in `acme-imgtool` 0.9.0 (PyPI, `dev` true, medium, fixed in 0.9.2).
+the document"); `EXAMPLE-2026-0002` in `acme-imgtool` 0.9.0 (PyPI, `dev` true, medium, fixed in 0.9.2);
+`EXAMPLE-2026-0003` in `jinja2` 2.10 (PyPI, direct, high, fixed in 2.10.1, summary "Sandbox escape
+through format strings"); `EXAMPLE-2026-0004` in `acme-yamlkit` 2.3.1 (medium, fixed in 2.3.3, summary
+"Slow parsing of deeply nested PEM blocks").
 
-Step 4: the affected part of the first is `load_untrusted`. Step 5:
+Step 4: the affected part of the first is `load_untrusted` (a call with brackets, table E); no
+condition phrase. Step 5:
 
 ```
 G -e "^\s*import\s+acme_yamlkit\b" -e "^\s*from\s+acme_yamlkit\b" . --include=*.py | NT    -> 1 hit
-G "load_untrusted" . | NT                                                                 -> 1 hit
+GF "load_untrusted" . | NT                                                                -> 1 hit
 app/importer.py:14  data = acme_yamlkit.load_untrusted(request.files["doc"].read())
 ```
 
@@ -249,8 +312,17 @@ Q3: the value is an uploaded file, entering at `app/importer.py:14`. Table A row
 2.3.1 -> 2.3.4 is a patch bump; table C row `requirements*.txt`: change the pin to `acme-yamlkit==2.3.4`.
 The second: `dev` is true and the same search for `acme_imgtool` has 0 hits outside tests. Row 1:
 `not affected`, evidence `requirements-dev.txt:7` and the command.
+The third: Q1 for `jinja2` has 0 hits. Do not stop there: Q0, second check of table F: `jinja2` is
+loaded by `flask`, `grep -n -i "^flask" dependencies/.inventory-<date>.txt` has 1 hit, and Q1 for
+`flask` has 6 hits. So it is in use. "Sandbox" and "format strings" are plain words (table E): the
+affected part is `not named`. High severity: row 7, `fix now`, "loaded by flask (app/__init__.py:3);
+affected part not named: treated as used".
+The fourth: "PEM blocks" is a plain word, so `not named` (searching the code for `PEM` and finding
+nothing would prove nothing). Medium severity: row 8, `schedule`.
+Plan: one row per package. `acme-yamlkit` 2.3.1 -> 2.3.4 (the lowest version at or above 2.3.4 and
+2.3.3) closes 0001 and 0004; `jinja2` 2.10 -> 2.10.1 closes 0003.
 
-Report line: `Result: 1 to fix now, 0 to schedule, 1 not affected, 0 unknown`
+Report line: `Result: 2 to fix now, 1 to schedule, 1 not affected, 0 unknown`
 
 ## Applying the plan (only when the user asks for it in so many words)
 
@@ -270,6 +342,8 @@ Report line: `Result: 1 to fix now, 0 to schedule, 1 not affected, 0 unknown`
 | The audit fails with a network error | Ask for an advisories folder (`advisories:<path>`), or write "Known vulnerabilities: not checked" and report the inventory only |
 | Hundreds of vulnerabilities | Decide all critical and high ones; for medium and low decide the direct ones; list the rest under Unknown with "not examined: volume" |
 | `indra skills check` prints `skill not found` | Run it with the path of this SKILL.md in place of the name |
+| An item has no `details` or `symbols` field | An older indra: use `summary` alone for step 4 |
+| A Q0 or "who brings it in" command needs a tool that is not installed (`npm`, `pip`, `cargo`) | Use the `grep` on the lockfile that the table gives; with no lockfile, the first check of table F says no |
 
 ## Contract (for sh-autopilot and other callers)
 
@@ -277,5 +351,5 @@ Report line: `Result: 1 to fix now, 0 to schedule, 1 not affected, 0 unknown`
 - **Needs:** `command -v indra` and `indra deps --help` exits 0; `indra deps list <target>` lists at least one package; network access to api.osv.dev, or an `advisories:` path.
 - **Writes:** `dependencies/<date>-audit.md` and `dependencies/<date>-audit.json` in the current folder, plus the working files `dependencies/.inventory-<date>.txt` and `dependencies/.audit-<date>.json`. No manifest and no lockfile is changed.
 - **Done when:** `test -n "$(find dependencies -name '*-audit.md' -newer .indra-start)"` exits 0 and `grep -cE '^Result: [0-9]+ to fix now' <that file>` prints `1`. When `indra skills check --help` exits 0, also `indra skills check sh-dependency-audit <that file>` exits 0. `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
-- **Never:** never lists a vulnerability from memory; never writes `not affected` without the command that shows it; never edits a manifest or lockfile, commits or pushes unless the user asked for the plan to be applied.
+- **Never:** never lists a vulnerability from memory; never writes `not affected` without the command that shows it, and never on the strength of a plain word with 0 hits; never edits a manifest or lockfile, commits or pushes unless the user asked for the plan to be applied.
 - **Then:** nothing by itself: the plan is the user's to apply. `sh-cve-response <id> <target>` when one `fix now` item needs an urgent, wider answer (several repositories, signs of exploitation).

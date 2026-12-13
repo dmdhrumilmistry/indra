@@ -63,6 +63,8 @@ everything|E0|gate|G4|ask G4, then run: gate_answer G4 <digit, or nothing for th
 everything|E1|skill|sh-security-review|<target>|NEED_REVIEW|<target>/.security-harness/<id>/ with verified.jsonl and reports/README.md|chk_review|retry|
 everything|E2|cmd|r_counts||ALWAYS|counts.verified, lists.fixable_ids|the verified= line is printed|stop|
 everything|E3|skill|sh-attack-surface|<target> run:<review_run_id>|VERIFIED|<run_dir>/attack-surface.md|chk_surface|skip|
+everything|E3b|cmd|r_deps_list||HAS_DEPS|counts.packages, <ad>/deps/inventory.json|the packages= line is printed|skip|
+everything|E3c|skill|sh-dependency-audit|<target>|HAS_PKGS|dependencies/<date>-audit.md, <date>-audit.json|chk_deps|skip|
 everything|E4|gate|G1|ask G1, then run: gate_answer G1 <digit, or nothing for the default>|FIXABLE,GIT|fix_ok, fix_branch|gate_answer printed its NEXT line|skip|
 everything|E5|skill|sh-fix|run:<run_dir> finding:<finding ids> branch:current|FIX_OK|code on the branch, fixes/<date>-<slug>.md|chk_fix|skip|
 everything|E5b|cmd|r_fixed||FIX_OK|lists.fixed_ids, counts.fixed|the fixed= line is printed|skip|
@@ -152,6 +154,24 @@ purple|PU4|skill|sh-detection-rules|detect the techniques scored missed with rea
 purple|PU4b|cmd|r_new_rule purple-<purple slug>||DONE:PU4,HAS_RULE:purple-<purple slug>|<ad>/validate/purple-<purple slug>.*|r_new_rule exits 0 (prints purple-<purple slug>: ok)|skip|
 purple|PU5|skill|sh-hardening|<target> from:engagement|PURPLE_RUN|hardening/<date>-plan.md|chk_hardening|skip|
 purple|PU6|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
+scanner|SC0|cmd|r_scan_inputs||ALWAYS|<ad>/scanner/inputs.txt (one SARIF file per line)|test -s <ad>/scanner/inputs.txt|stop|
+scanner|SC1|cmd|r_scan_import||DONE:SC0|a review run made by indra review import (findings.jsonl, import.json), review.run_dir, counts.imported|the imported= line is printed|stop|
+scanner|SC2|skill|sh-scanner-triage|run:<run_dir>|IMPORTED|<run_dir>/verified.jsonl, <run_dir>/reports/scanner-triage.md|chk_scanner|retry|
+scanner|SC3|cmd|r_counts||DONE:SC2|counts.verified, lists.fixable_ids|the verified= line is printed|skip|
+scanner|SC4|cmd|r_deps_list||DEP_RESULTS,HAS_DEPS|counts.packages, <ad>/deps/inventory.json|the packages= line is printed|skip|
+scanner|SC5|skill|sh-dependency-audit|<target>|DEP_RESULTS,HAS_PKGS|dependencies/<date>-audit.md, <date>-audit.json|chk_deps|skip|
+scanner|SC6|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
+deps|D0|cmd|r_deps_list||ALWAYS|counts.packages, <ad>/deps/inventory.json|the packages= line is printed|stop|
+deps|D1|skill|sh-dependency-audit|<target><deps tokens>|HAS_PKGS|dependencies/<date>-audit.md, <date>-audit.json|chk_deps|retry|
+deps|D2|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
+cve|CV1|skill|sh-cve-response|<advisory> <target> source:<source>|ALWAYS|advisories/<id>/response.md|chk_cve|retry|
+cve|CV2|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
+phishing|PH1|skill|sh-phishing-triage|<eml> source:<source>|ALWAYS|phishing/<date>-<slug>.md (last line Overall verdict: ...), <date>-<slug>.iocs.txt|chk_phish|retry|
+phishing|PH2|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
+disclosure|DS1|skill|sh-disclosure|<disclosure args>|ALWAYS|triage: disclosures/<date>-<slug>/assessment.md, reply.md; advisory: advisories/<slug>/advisory.md|chk_disclosure|retry|
+disclosure|DS2|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
+authz|AZ1|skill|sh-authz-matrix|<target><authz run>|HAS_SOURCE|authz/<date>-matrix.md, <date>-matrix.json|chk_authz|retry|
+authz|AZ2|report|write_report||ALWAYS|<ad>/REPORT.md|report_check|stop|
 FLOWDATA
 }
 
@@ -278,6 +298,11 @@ fill(){ local s="$1" m="${2:-run}"
   s=${s//<work_dir>/$(nv "$WD")}; s=${s//<target>/$(nv "$TARGET")}; s=${s//<ad>/$(nv "$AD")}; s=${s//<run-id>/$(nv "$(sget run_id)")}
   s=${s//<source>/$(nv "$SRC")}; s=${s//<kind>/$(nv "$SKIND")}; s=${s//<request>/$(nv "$REQ")}; s=${s//<pr>/$(nv "$(sget pr)")}
   s=${s//<cap left>/$(cap_left)}; s=${s//<hunt request>/$(hunt_request)}; s=${s//<purple from>/$(purple_from)}; s=${s//<purple techs>/$(purple_techs)}
+  case "$s" in *"<advisory>"*) s=${s//<advisory>/$(nv "$(adv_arg)")};; esac
+  case "$s" in *"<eml>"*) s=${s//<eml>/$(nv "$(eml_arg)")};; esac
+  case "$s" in *"<disclosure args>"*) s=${s//<disclosure args>/$(nv "$(disc_args)")};; esac
+  case "$s" in *"<deps tokens>"*) s=${s//<deps tokens>/$(deps_tokens)};; esac
+  case "$s" in *"<authz run>"*) s=${s//<authz run>/$(authz_run)};; esac
   if [ "$m" = run ]; then
     s=${s//<run_dir>/$(nv "$RD")}; s=${s//<review_run_id>/$(nv "$([ -n "$RD" ] && basename "$RD")")}
     s=${s//<finding ids>/$(nv "$(sget lists.fixable_ids)")}; s=${s//<techniques>/$(nv "$(sget lists.wanted)")}
@@ -395,9 +420,13 @@ cond(){ case "$1" in
   CONFIRMED) [ "$(sget verdict)" = confirmed ];;
   GAP_RESULT) [ "$(sget verdict)" = gap ];;
   PR_OK) [ -n "$(sget pr)" ] || git -C "$TARGET" rev-parse --abbrev-ref HEAD >/dev/null 2>&1;;
+  HAS_DEPS) [ "$(sget has.deps)" = true ] && [ "$(sget indra)" = true ];;
+  HAS_PKGS) [ "$(sget counts.packages)" -gt 0 ] 2>/dev/null;;
+  IMPORTED) [ "$(sget counts.imported)" -gt 0 ] 2>/dev/null;;
+  DEP_RESULTS) [ -f "$RD/verified.jsonl" ] && grep -E '"class": *"dependency"' "$RD/verified.jsonl" | grep -qvE '"status": *"false-positive"';;
   *) echo "unknown condition $1" >&2; false;;
 esac; }
-dyn(){ case "$1" in DONE:*|FAILED:*|RULES_LEFT|PURPLE_RUN|FIXABLE|FIX_OK|FIXED|GAPS|MEMORY|MALICIOUS|CONFIRMED|GAP_RESULT|VERIFIED|GO_INCIDENT|EVENTS:*|HAS_ALERTS:*|HAS_TUNING:*|HAS_IOCS:*|HAS_RULE:*|NEED_REVIEW_FIX) return 0;; *) return 1;; esac; }
+dyn(){ case "$1" in DONE:*|FAILED:*|HAS_PKGS|IMPORTED|DEP_RESULTS|RULES_LEFT|PURPLE_RUN|FIXABLE|FIX_OK|FIXED|GAPS|MEMORY|MALICIOUS|CONFIRMED|GAP_RESULT|VERIFIED|GO_INCIDENT|EVENTS:*|HAS_ALERTS:*|HAS_TUNING:*|HAS_IOCS:*|HAS_RULE:*|NEED_REVIEW_FIX) return 0;; *) return 1;; esac; }
 
 # ---- done-when checks: each prints the evidence path and exits 0 when the step is done. They read the open step, so call them before step_end. ----
 # chk_NAME runs _chk_NAME once per open step: a second call for the same step changes nothing and prints the same result (only a success is remembered, so a failing check can be run again)
@@ -409,7 +438,7 @@ chk_run(){ local fn="$1" k rc; shift; need_open || return 1
   cat "$k.tmp"; rm -f "$k.tmp"; return $([ $rc -ne 0 ] && echo $rc || echo 1); }
 # out_check SKILL[:BLOCK] FILE: the called skill's own output check (`indra skills check`, newer indra only). Prints what fails on stderr and exits 1; exits 0 when it passes or when this indra has no such command.
 out_check(){ [ "$(sget has.skillcheck)" = true ] || return 0; local o; o=$(indra skills check "$1" "$2" --skills-dir "$(sget skills_root)" 2>&1) && return 0; { echo "output check failed for $2 (fix exactly these, then run the check again):"; printf '%s\n' "$o" | head -15; } >&2; return 1; }
-for _c in review tm pr surface fix retest coverage rules hardening memory incident hunt purple triage; do eval "chk_$_c(){ chk_run $_c \"\$@\"; }"; done
+for _c in review tm pr surface fix retest coverage rules hardening memory incident hunt purple triage scanner deps cve phish disclosure authz; do eval "chk_$_c(){ chk_run $_c \"\$@\"; }"; done
 _chk_review(){ local i; i=$(cat "$TARGET/.security-harness/latest" 2>/dev/null); [ -n "$i" ] && [ -s "$TARGET/.security-harness/$i/reports/README.md" ] && { set_run_dir; echo "$TARGET/.security-harness/$i/reports/README.md"; }; }
 _chk_tm(){ local i; i=$(cat "$TARGET/.security-harness/latest" 2>/dev/null); [ -n "$i" ] && [ -s "$TARGET/.security-harness/$i/threat-model.json" ] && { set_run_dir; echo "$TARGET/.security-harness/$i/threat-model.json"; }; }
 _chk_pr(){ local d; need_open || return 1; d=$(find "$WD/.security-harness" -maxdepth 1 -type d -name 'pr-*' -newer "$AD/marks/$(cur_n)" 2>/dev/null | sort | tail -1); [ -n "$d" ] && [ -s "$d/review/triage.json" ] && [ -s "$d/reports/REVIEW.md" ] && { ssets pr_dir "$d"; echo "$d"; }; }
@@ -433,10 +462,36 @@ _chk_purple(){ local f d; f=$(newest purple plan.md); [ -n "$f" ] && out_check s
 _chk_triage(){ local f best="" v; need_open || return 1
   while IFS= read -r f; do [ -n "$f" ] || continue; out_check sh-log-triage "$f" || return 1; v=$(triage_verdict "$f"); verdict_add triage "$(abspath "$f")" "$v"; best="$(abspath "$f")"; done < <(find triage -name '*.md' -type f -newer "$AD/marks/$(cur_n)" 2>/dev/null | sort)
   [ -n "$best" ] || return 1; ssets triage_file "$best"; echo "$best (verdict $(sget verdict))"; }
+# The six checks below are the "Done when" tests of the called skills' Contract blocks, plus the skill's own output check. Each stores what the report needs.
+# chk_scanner: the verify-stage check of the imported run passes and reports/scanner-triage.md holds its Result: line -> scan_result
+_chk_scanner(){ local f="$RD/reports/scanner-triage.md"; need_open || return 1
+  [ -s "$f" ] && [ "$f" -nt "$AD/marks/$(cur_n)" ] && [ "$(grep -cE '^Result: [0-9]+ real' "$f")" = 1 ] || return 1
+  indra review check "$RD" --stage verify > "$AD/scanner/verify-check.txt" 2>&1 || { echo "indra review check --stage verify failed for $RD (fix exactly these in verified.jsonl):" >&2; grep -m5 -iE '^ *error' "$AD/scanner/verify-check.txt" >&2; return 1; }
+  out_check sh-scanner-triage "$f" && { ssets scan_result "$(grep -m1 '^Result: ' "$f")"; echo "$f"; }; }
+# chk_deps: a new dependencies/<date>-audit.md with one Result: line and its .json -> deps_file, deps_result, counts.deps_fix_now
+_chk_deps(){ local f; f=$(newest dependencies '*-audit.md'); [ -n "$f" ] && [ "$(grep -cE '^Result: [0-9]+ to fix now' "$f")" = 1 ] && [ -s "${f%.md}.json" ] && out_check sh-dependency-audit "$f" && { f=$(abspath "$f"); ssets deps_file "$f"; ssets deps_result "$(grep -m1 '^Result: ' "$f")"; sset counts.deps_fix_now "$(grep -m1 '^Result: ' "$f" | grep -oE '[0-9]+' | head -1)"; rm -f .indra-start; echo "$f"; }; }
+# chk_cve: a new advisories/<id>/response.md with its Affected: and Exploited here: lines -> cve_file, cve_result
+_chk_cve(){ local f; f=$(newest advisories response.md); [ -n "$f" ] && [ "$(grep -cE '^Affected: (yes|no|unknown) in ' "$f")" -ge 1 ] && [ "$(grep -cE '^Exploited here: (evidence|no evidence|not checked)$' "$f")" = 1 ] && out_check sh-cve-response "$f" && { f=$(abspath "$f"); ssets cve_file "$f"; ssets cve_result "$(cve_line "$f")"; rm -f .indra-start; echo "$f"; }; }
+# cve_word FILE affected|exploited|urgency: one word of the response (affected: the worst of its Affected: lines, yes before unknown before no)
+cve_word(){ local a; case "$2" in
+  affected) a=$(grep -oE '^Affected: (yes|no|unknown)' "$1" 2>/dev/null | awk '{print $2}' | tr '\n' ' '); case " $a " in *" yes "*) echo yes;; *" unknown "*) echo unknown;; *" no "*) echo no;; *) echo "not stated";; esac;;
+  exploited) a=$(grep -m1 -E '^Exploited here: (evidence|no evidence|not checked)$' "$1" 2>/dev/null | sed 's/^Exploited here: //'); echo "${a:-not stated}";;
+  urgency) a=$(grep -m1 -E '^Urgency: (now|find out|soon|scheduled|close)$' "$1" 2>/dev/null | sed 's/^Urgency: //'); echo "${a:-not stated}";;
+esac; }
+cve_line(){ echo "affected $(cve_word "$1" affected), exploited here: $(cve_word "$1" exploited), urgency $(cve_word "$1" urgency)"; }
+# chk_phish: a new phishing/<date>-<slug>.md whose last line is the verdict, and its .iocs.txt -> phish_file, verdict
+_chk_phish(){ local f v; f=$(newest phishing '*.md'); [ -n "$f" ] && tail -1 "$f" | grep -qE '^Overall verdict: (phishing|suspicious|benign)$' && [ -s "${f%.md}.iocs.txt" ] && out_check sh-phishing-triage "$f" && { f=$(abspath "$f"); v=$(tail -1 "$f" | awk '{print $3}'); verdict_add phishing "$f" "$v"; ssets phish_file "$f"; rm -f .indra-start; echo "$f (verdict $v)"; }; }
+# chk_disclosure: triage: a new disclosures/<date>-<slug>/assessment.md with one Assessment: line, and reply.md. advisory: a new advisories/<slug>/advisory.md with its six headings -> disc_file, disc_result
+_chk_disclosure(){ local f d a; case "$(disc_args)" in
+  advisory*) f=$(newest advisories advisory.md); [ -n "$f" ] && [ "$(grep -cE '^## (Summary|Affected versions|Fixed versions|Severity|Credit|Timeline)$' "$f")" = 6 ] && out_check sh-disclosure:advisory "$f" && { f=$(abspath "$f"); ssets disc_file "$f"; ssets disc_result "advisory draft"; rm -f .indra-start; echo "$f"; };;
+  *) f=$(newest disclosures assessment.md); [ -n "$f" ] && [ "$(grep -cE '^Assessment: (valid|invalid|duplicate|needs-info)$' "$f")" = 1 ] && d=$(dirname "$f") && [ -s "$d/reply.md" ] && out_check sh-disclosure:assessment "$f" && out_check sh-disclosure:reply "$d/reply.md" && { f=$(abspath "$f"); a=$(grep -m1 -E '^Assessment: ' "$f" | awk '{print $2}'); ssets disc_file "$f"; ssets disc_result "$a"; rm -f .indra-start; echo "$f (assessment $a)"; };;
+esac; }
+# chk_authz: a new authz/<date>-matrix.md with one Gaps: line, and its .json -> authz_file, counts.authz_gaps
+_chk_authz(){ local f g; f=$(newest authz '*-matrix.md'); [ -n "$f" ] && [ "$(grep -cE '^Gaps: [0-9]+$' "$f")" = 1 ] && [ -s "${f%.md}.json" ] && out_check sh-authz-matrix "$f" && { f=$(abspath "$f"); g=$(grep -m1 -oE '^Gaps: [0-9]+' "$f" | grep -oE '[0-9]+'); ssets authz_file "$f"; sset counts.authz_gaps "${g:-0}"; rm -f .indra-start; echo "$f (gaps ${g:-0})"; }; }
 triage_verdict(){ local v; v=$(grep -iE 'overall verdict' "$1" 2>/dev/null | tail -1 | grep -oiE 'benign|suspicious|malicious' | head -1 | tr 'A-Z' 'a-z'); echo "${v:-suspicious}"; }
 # verdict_add KIND PATH WORD: records one verdict in $AD/verdicts.txt and sets the state verdict to the worst one
 verdict_add(){ touch "$AD/verdicts.txt"; { grep -vF "|$2|" "$AD/verdicts.txt"; echo "$1|$2|$3"; } > "$AD/verdicts.tmp"; mv "$AD/verdicts.tmp" "$AD/verdicts.txt"; ssets verdict "$(worst_verdict)"; }
-worst_verdict(){ local w; for w in malicious confirmed suspicious gap inconclusive benign; do if cut -d'|' -f3 "$AD/verdicts.txt" 2>/dev/null | grep -qx "$w"; then echo "$w"; return; fi; done; }
+worst_verdict(){ local w; for w in malicious phishing confirmed suspicious gap inconclusive benign; do if cut -d'|' -f3 "$AD/verdicts.txt" 2>/dev/null | grep -qx "$w"; then echo "$w"; return; fi; done; }
 
 # ---- gates ----
 # gate_answer G [DIGIT]: records the answer (no digit or an invalid one means the default), does what the answer means, prints the NEXT line to run
@@ -466,10 +521,10 @@ gate_text(){ local n; n=$(sget lists.fixable_ids | tr ',' '\n' | grep -c .)
     G2) echo "An engagement is active. The plan is in $(sget purple_dir)/plan.md; read it first. Answering 2 records you as its approver. Run its test cases against the engagement scope now? Each case is one benign, reversible action and every action is logged. 1) No, plan only 2) Yes, run the plan";;
     G3) echo "The verdict is $(sget verdict). Start the incident flow (scope, timeline, indicators, a response plan for humans)? The agent takes no response action. 1) Yes 2) No, stop with the triage report";;
     G4) echo "A security review of this code finished less than 24 hours ago ($(basename "$RD")). 1) Reuse it 2) Run a new full review";;
-    G5) echo "I could not tell what you want. Which flow? 1) everything 2) review 3) pr 4) threat-model 5) fix 6) retest 7) harden 8) shift 9) alert 10) incident 11) hunt 12) purple 13) coverage 14) rules";;
+    G5) echo "I could not tell what you want. Which flow? 1) everything 2) review 3) pr 4) threat-model 5) fix 6) retest 7) harden 8) shift 9) alert 10) incident 11) hunt 12) purple 13) coverage 14) rules 15) scanner 16) deps 17) cve 18) phishing 19) disclosure 20) authz";;
     *) echo "unknown gate $1" >&2; return 1;;
   esac; }
-g5_flow(){ local f=(everything review pr threat-model fix retest harden shift alert incident hunt purple coverage rules); echo "${f[$(( ${1:-1} - 1 ))]:-everything}"; }
+g5_flow(){ local f=(everything review pr threat-model fix retest harden shift alert incident hunt purple coverage rules scanner deps cve phishing disclosure authz); echo "${f[$(( ${1:-1} - 1 ))]:-everything}"; }
 go_incident(){ sset go_incident true; case "$(sget flow)" in alert) r_from_alert;; hunt) r_from_hunt;; esac; }
 # ---- recipe functions ----
 # r_counts: after a review. Sets counts.verified, lists.fixable_ids (worst first, at most 10), review.has_verified.
@@ -617,7 +672,7 @@ r_handoff(){ : > "$AD/handoff.md"; for g in $(sget lists.gaps | tr ',' ' ' | cut
 # probe_all: runs every preflight probe (SKILL.md Step 0.4), stores the results in state.json, prints the capability table.
 # Exit code 2 and a line starting with STOP: when the source named by source:<name> is not configured.
 probe_all(){
-  sset has '{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false}'
+  sset has '{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false,"skillcheck":false,"deps":false,"email":false,"import":false}'
   sset review.exists false; sset review.has_verified false; sset review.recent false; sset review.has_threat_model false; sset detections.has_rules false
   command -v jq >/dev/null 2>&1 && sset jq true || sset jq false
   command -v python3 >/dev/null 2>&1 && sset python3 true || sset python3 false
@@ -638,6 +693,9 @@ probe_all(){
   indra detect maps --help >/dev/null 2>&1 && sset has.maps true
   indra ioc extract --help 2>&1 | grep -q stix && sset has.stix true
   indra skills check --help >/dev/null 2>&1 && sset has.skillcheck true
+  indra deps --help >/dev/null 2>&1 && sset has.deps true
+  indra ioc email --help >/dev/null 2>&1 && sset has.email true
+  indra review import --help >/dev/null 2>&1 && sset has.import true
   # SIEM sources and the chosen one
   sset siem '[]'; ssets source ""; ssets source_kind ""; NOTE=""
   if [ "$(sget indra)" = true ]; then
@@ -676,33 +734,45 @@ EOF2
   echo "  earlier review: exists $(y review.exists), recent $(y review.recent), verified.jsonl $(y review.has_verified), run dir $(sget review.run_dir)"
   echo "  detections/ : rules found $(y detections.has_rules)   threat model: $(y review.has_threat_model)   pull request: $(sget pr)"
   echo "  newer commands: timeline $(y has.timeline) compare $(y has.compare) silent $(y has.silent) maps $(y has.maps) stix $(y has.stix) skill-check $(y has.skillcheck)"
+  echo "  newer commands: deps $(y has.deps) ioc-email $(y has.email) review-import $(y has.import)"
 }
 
 
 # ---- choosing the flow ----
-# pick_data: THE keyword table, one line per flow in matching order: flow:word,word,... (whole words, any case; the first line that matches wins).
+# pick_data: THE keyword table, one line per row in matching order: flow:word,word,... (whole words, any case; the first line that matches wins).
+# A flow may have two lines: an early one with words that can only mean that flow, and a late one with weaker words that count only when no line above matched.
+# CVEID stands for a CVE or GHSA id (CVE-2026-12345, GHSA-xxxx-xxxx-xxxx).
 # pick_flow reads it, pick_table prints it as the Markdown table of SKILL.md Step 1, and flow_sync_check compares that table with it.
 pick_data(){ cat <<'PICKDATA'
 pr:pr,prs,pull request,pull requests,pull-request
 incident:incident,breach,breached,compromised,compromise,hacked,intrusion,ransomware
+scanner:sarif,scanner results,scanner output,scanner findings,scanner alerts,scan results,code scanning,code-scanning,semgrep,codeql,gitleaks,findings are real
+phishing:eml,phishing e-mail,phishing email,suspicious e-mail,suspicious email,reported e-mail,reported email
+disclosure:vulnerability report,bug bounty,bounty,researcher,responsible disclosure,coordinated disclosure,vulnerability disclosure,write an advisory,write the advisory,draft an advisory,draft the advisory,write a security advisory,draft a security advisory,write the security advisory,draft the security advisory
+authz:access-control matrix,access control matrix,authorization matrix,permission matrix,permissions matrix,authz,who can call what,missing auth,missing authentication,authorization review
+deps:dependabot,dependency audit,dependency alerts,dependency vulnerabilities,vulnerable dependencies,vulnerable dependency,outdated dependencies,outdated dependency,audit dependencies,audit the dependencies,audit our dependencies,sca alerts,upgrade plan,scan deps
+cve:are we affected,affected by,are we vulnerable to,vendor advisory,vendor-advisory,triage CVEID,investigate CVEID
 alert:alert,alerts,triage,investigate,what happened on
 shift:shift,handover,hand-over,morning,soc
 hunt:hunt,hunting,threat hunt,threat hunting
 purple:purple,purple team,validate detections,validate our detections,simulate,simulation
 coverage:coverage,att&ck,attack matrix,navigator,not detecting,detection gaps
 rules:detection rule,detection rules,sigma,write a rule,siem rule,detection engineering
-harden:harden,hardening,what to fix first,remediation plan,secure configuration
+harden:harden,hardening,what to fix first,what do we fix first,remediation plan,secure configuration
 retest:retest,re-test,is it fixed,still exploitable,still there,confirm the fix
+cve:CVEID,cve,ghsa,advisory,advisories
+deps:dependencies,sbom,cves
+phishing:phishing,phish
 fix:fix,fixes,remediate,patch,patching
 threat-model:threat model,threat-model,threat modeling,threat modelling,stride,data flow diagram,trust boundaries
-review:review,audit,pentest,pen test,penetration test,find vulnerabilities,vulnerability,vulnerabilities,scan,security review
+review:review,audit,pentest,pen test,penetration test,find vulnerabilities,vulnerability,vulnerabilities,scan,security review,sqli,xss,ssrf,idor,csrf,rce
 everything:everything,all,autopilot,end to end,end-to-end,secure,full security,security pass,run it all,do it all,do everything,defend
 PICKDATA
 }
 # pick_flow: the first flow whose words occur in the request (whole words, any case); prints flow=[name], empty when no word matched
 pick_flow(){ local F="" fl w; _has(){ printf '%s' "$REQ" | grep -qiE "(^|[^a-z0-9])($1)([^a-z0-9]|\$)"; }
   if [ -n "$(sget pr)" ]; then F=pr
-  else while IFS=: read -r fl w; do if _has "${w//,/|}"; then F=$fl; break; fi; done < <(pick_data); fi
+  else while IFS=: read -r fl w; do w=${w//CVEID/(cve-[0-9]+-[0-9]+|ghsa(-[0-9a-z]+)+)}; if _has "${w//,/|}"; then F=$fl; break; fi; done < <(pick_data); fi
   [ -n "$F" ] || [ -n "$REQ" ] || F=everything
   echo "flow=[$F]"; }
 # pick_table: the keyword table of SKILL.md Step 1, printed from pick_data
@@ -710,25 +780,101 @@ pick_table(){ local n=2 fl w x
   echo "| # | Flow | Words (whole words, any case) |"; echo "|---|---|---|"; echo '| 1 | explicit | `flow:<name>` |'
   while IFS=: read -r fl w; do x=""
     case "$fl" in pr) x=', a PR URL, a PR number (state key `pr` not empty)';; everything) x=', an empty request';; esac
-    printf '| %s | `%s` | %s%s |\n' "$n" "$fl" "$(printf '%s' "$w" | sed 's/,/`, `/g; s/^/`/; s/$/`/')" "$x"; n=$((n+1)); done < <(pick_data)
+    printf '| %s | `%s` | %s%s |\n' "$n" "$fl" "$(printf '%s' "$w" | sed 's/CVEID/<a CVE or GHSA id>/g; s/,/`, `/g; s/^/`/; s/$/`/')" "$x"; n=$((n+1)); done < <(pick_data)
   echo "| $n | no match | ask gate G5 |"; }
 # set_flow NAME HOW: stores the flow (HOW = explicit, keyword, asked or default), prints "Flow: ...", then runs downgrades
 set_flow(){ ssets flow "$1"; ssets flow_source "$2"; echo "Flow: $1 ($2)"; downgrades; }
 # downgrades: the downgrade table of SKILL.md Step 1. A line "STOP: ..." means print it and end (exit 1); "Downgrade: ..." lines are information.
 downgrades(){ local f hs ix src w ok=""; f=$(sget flow); hs=$(sget has_source); ix=$(sget indra); src=$(sget source)
-  case "$f" in everything|review|pr|threat-model|fix|retest|harden|shift|alert|incident|hunt|purple|coverage|rules) ;; *) echo "STOP: unknown flow [$f]; the flows are: everything review pr threat-model fix retest harden shift alert incident hunt purple coverage rules"; return 1;; esac
-  case "$f" in everything|review|threat-model|fix|retest|harden) [ "$hs" = true ] || { echo "STOP: no source files found in $WD"; return 1; };; esac
-  case "$f" in pr|retest|coverage|rules|shift|alert|incident|hunt) [ "$ix" = true ] || { echo "STOP: this flow needs the indra binary; install it ($PLR/references/tooling-setup.md)"; return 1; };; esac
-  case "$f" in shift|alert|incident|hunt) [ "$(sget jq)" = true ] || { echo "STOP: this flow needs jq; install jq"; return 1; };; esac
+  case "$f" in everything|review|pr|threat-model|fix|retest|harden|shift|alert|incident|hunt|purple|coverage|rules|scanner|deps|cve|phishing|disclosure|authz) ;; *) echo "STOP: unknown flow [$f]; the flows are: everything review pr threat-model fix retest harden shift alert incident hunt purple coverage rules scanner deps cve phishing disclosure authz"; return 1;; esac
+  case "$f" in everything|review|threat-model|fix|retest|harden|authz) [ "$hs" = true ] || { echo "STOP: no source files found in $WD"; return 1; };; esac
+  case "$f" in scanner|disclosure) [ "$hs" = true ] || { echo "STOP: no source files found in $WD: give the folder of the code as the target and name the file in the request, for example: sh-autopilot ./api triage scans/semgrep.sarif"; return 1; };; esac
+  case "$f" in pr|retest|coverage|rules|shift|alert|incident|hunt|scanner|deps|cve|phishing) [ "$ix" = true ] || { echo "STOP: this flow needs the indra binary; install it ($PLR/references/tooling-setup.md)"; return 1; };; esac
+  case "$f" in shift|alert|incident|hunt|phishing) [ "$(sget jq)" = true ] || { echo "STOP: this flow needs jq; install jq"; return 1; };; esac
+  case "$f" in scanner|cve) [ "$(sget python3)" = true ] || { echo "STOP: this flow needs python3; install python3"; return 1; };; esac
+  if [ "$f" = scanner ]; then
+    [ "$(sget has.import)" = true ] || { echo "STOP: this indra has no review import command; run: indra update"; return 1; }
+    [ -n "$(scan_inputs)" ] || { echo "STOP: no SARIF file is named in the request and none (*.sarif, *.sarif.json) is in $WD; make one (indra review import --help lists the command of each scanner) and name it: sh-autopilot $WD triage <file.sarif>"; return 1; }; fi
+  if [ "$f" = deps ]; then [ "$(sget has.deps)" = true ] || { echo "STOP: this indra has no deps command; run: indra update"; return 1; }; fi
+  if [ "$f" = cve ]; then
+    [ -n "$(adv_arg)" ] || { echo "STOP: no CVE or GHSA id and no advisory file is named in the request; say for example: sh-autopilot $WD are we affected by CVE-2026-12345"; return 1; }
+    [ "$(sget has.deps)" = true ] || echo "Downgrade: this indra has no deps command: the skill reads the manifests with grep (its table If something fails)"
+    [ -n "$src" ] || echo "Downgrade: no SIEM source: signs of exploitation are not checked (Exploited here: not checked)"; fi
+  if [ "$f" = phishing ]; then
+    [ "$(sget has.email)" = true ] || { echo "STOP: this indra has no ioc email command; run: indra update"; return 1; }
+    [ -n "$(eml_arg)" ] || { echo "STOP: no .eml file is named in the request; save the message as .eml with full headers and say: sh-autopilot check <file.eml>"; return 1; }
+    [ "$(eml_files | grep -c .)" -le 1 ] || echo "Downgrade: $(eml_files | grep -c .) .eml files are named: this run takes the first ($(eml_arg)); the report lists the command for each of the others"
+    [ -n "$src" ] || echo "Downgrade: no SIEM source: the scope is not checked (Scope: not checked: no data source)"; fi
+  if [ "$f" = disclosure ]; then w=$(disc_args)
+    [ -n "$w" ] || { echo "STOP: no report file and no finding id is named in the request; say: sh-autopilot $WD triage this vulnerability report <file>, or: sh-autopilot $WD write the advisory for <finding id>"; return 1; }
+    case "$w" in advisory*) grep -qE "\"id\": *\"$(disc_id)\"" "$(disc_run)/verified.jsonl" 2>/dev/null || { echo "STOP: finding $(disc_id) is not in $(disc_run)/verified.jsonl; name its run with run:<run dir>"; return 1; };; esac
+    [ "$ix" = true ] || echo "Downgrade: no indra: the severity comes from the rubric table and the output checks are done by hand"; fi
+  [ "$f" = authz ] && { [ -n "$(authz_run)" ] || echo "Downgrade: no review run with a codebase map: the routes come from grep"; }
   case "$f" in shift|hunt) [ -n "$src" ] || { echo "STOP: no SIEM source is configured or reachable; add one to indra.toml (docs/guides/blue-team.md)"; return 1; };; esac
   if [ "$f" = alert ] && [ -z "$src" ]; then set -f; for w in $REQ; do [ -f "$w" ] && ok=1; done; set +f
     [ -n "$ok" ] || { echo "STOP: no SIEM source is configured or reachable; add one to indra.toml (docs/guides/blue-team.md)"; return 1; }
     echo "Downgrade: no SIEM source: the file named in the request is the alert; rows that need a source are skipped"; fi
   case "$f" in incident|everything|rules|coverage) [ -n "$src" ] || echo "Downgrade: no SIEM source: rows that need a source are skipped";; esac
+  [ "$f" = everything ] && [ "$(sget has.deps)" != true ] && echo "Downgrade: this indra has no deps command: the dependency audit rows (E3b, E3c) are skipped"
   [ "$f" = purple ] && [ "$(sget engagement)" != true ] && echo "Downgrade: no engagement: plan only (PU2 to PU5 are skipped); the report says: plan only: no engagement"
   case "$f" in everything|fix) [ "$(sget git.is_repo)" = true ] || echo "Downgrade: not a git repository: gate G1 is not asked, its answer is 2";; esac
   if [ "$f" = pr ] && [ "$(sget gh)" != true ]; then echo "STOP: gh is missing or not logged in; run gh auth login"; return 1; fi
   echo "downgrades checked"; return 0; }
+
+# ---- the six single-skill flows: scanner, deps, cve, phishing, disclosure, authz ----
+# jget FILE KEY: one top-level value of a JSON file (jq, or python3 when jq is missing)
+jget(){ if command -v jq >/dev/null 2>&1; then jq -r --arg k "$2" '.[$k]|if .==null then "" else . end' "$1" 2>/dev/null; else python3 -I -c 'import json,sys;v=json.load(open(sys.argv[1])).get(sys.argv[2]);print("" if v is None else v)' "$1" "$2" 2>/dev/null; fi; }
+# req_paths: every word of the request that is an existing file or folder, as an absolute path. A relative word is tried in the work folder, then in the folder the run was started from.
+req_paths(){ local w p; set -f; for w in $REQ; do w="${w/#\~/$HOME}"
+    for p in "$w" "$(sget start_dir)/$w"; do if [ -e "$p" ]; then abspath "$p"; break; fi; done; done; set +f; }
+req_files(){ local p; req_paths | while IFS= read -r p; do [ -f "$p" ] && echo "$p"; done; true; }
+req_dirs(){ local p; req_paths | while IFS= read -r p; do [ -d "$p" ] && echo "$p"; done; true; }
+# scan_inputs: the SARIF files of the scanner flow (at most 20): files named in the request, *.sarif and *.sarif.json in folders named in the request, else those in the work folder (4 levels deep)
+sarif_find(){ find "$@" -type f \( -name '*.sarif' -o -name '*.sarif.json' \) -not -path '*/.security-harness/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/autopilot/*' 2>/dev/null | sort; }
+scan_inputs(){ local d o; o=$(req_files | grep -iE '\.(sarif|json)$'; req_dirs | while IFS= read -r d; do sarif_find "$d" -maxdepth 4; done)
+  [ -n "$o" ] || o=$(sarif_find "$WD" -maxdepth 4)
+  printf '%s\n' "$o" | grep . | awk '!s[$0]++' | head -n 20; true; }
+r_scan_inputs(){ mkdir -p "$AD/scanner"; scan_inputs > "$AD/scanner/inputs.txt"; echo "inputs=$(grep -c . "$AD/scanner/inputs.txt")"; cat "$AD/scanner/inputs.txt"; }
+# r_scan_import: imports the files of inputs.txt into a new review run (indra review import) -> review.run_dir, counts.imported
+r_scan_import(){ local a=() f r n o="$AD/scanner/import.json"
+  while IFS= read -r f; do [ -n "$f" ] && a+=("$f"); done < "$AD/scanner/inputs.txt"
+  indra review import "${a[@]}" --target "$TARGET" --json > "$o" 2> "$AD/scanner/import.err" || { echo "indra review import failed:"; head -5 "$AD/scanner/import.err"; return 1; }
+  r=$(jget "$o" run_dir); n=$(jget "$o" imported); [ -n "$r" ] && [ -d "$r" ] || { echo "no run folder in $o"; return 1; }
+  ssets review.run_dir "$r"; RD="$r"; sset counts.imported "${n:-0}"
+  echo "imported=${n:-0} of $(jget "$o" results) results (skipped $(jget "$o" skipped)) run_dir=$r"
+  [ "${n:-0}" -gt 0 ] || echo "nothing was imported: the result paths do not exist under $TARGET (wrong target folder), or the files hold no results"; true; }
+# r_deps_list: the packages of the target (indra deps list) -> $AD/deps/inventory.json, counts.packages
+r_deps_list(){ local n; mkdir -p "$AD/deps"; indra deps list "$TARGET" --json > "$AD/deps/inventory.json" 2> "$AD/deps/list.err" || { echo "indra deps list failed:"; head -3 "$AD/deps/list.err"; return 1; }
+  if command -v jq >/dev/null 2>&1; then n=$(jq '.packages|length' "$AD/deps/inventory.json"); else n=$(python3 -I -c 'import json,sys;print(len(json.load(open(sys.argv[1])).get("packages",[])))' "$AD/deps/inventory.json"); fi
+  sset counts.packages "${n:-0}"; echo "packages=${n:-0}"; }
+# deps_tokens: the advisories:<path> (made absolute) and fix:plan|none words of the request, for sh-dependency-audit
+deps_tokens(){ local w v o=""; set -f; for w in $REQ; do case "$w" in
+    advisories:*) v="${w#advisories:}"; v="${v/#\~/$HOME}"; case "$v" in /*) ;; *) [ -e "$v" ] && v="$WD/$v" || v="$(sget start_dir)/$v";; esac; o="$o advisories:$v";;
+    fix:plan|fix:none) o="$o $w";; esac; done; set +f; printf '%s' "$o"; }
+# adv_id: the first CVE or GHSA id of the request (CVE in upper case). adv_arg: the first file named in the request (an advisory file), else that id.
+adv_id(){ local i; i=$(printf '%s' "$REQ" | grep -oiE 'CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[0-9a-z]{4}){3}' | head -1); case "$i" in [cC]*) printf '%s\n' "$i" | tr 'a-z' 'A-Z';; ?*) echo "GHSA$(printf '%s' "${i#????}" | tr 'A-Z' 'a-z')";; esac; }
+adv_arg(){ local f; f=$(req_files | head -1); if [ -n "$f" ]; then echo "$f"; else adv_id; fi; }
+# eml_files: the .eml files named in the request. eml_arg: the first one (one message per run).
+eml_files(){ req_files | grep -iE '\.eml$'; true; }
+eml_arg(){ eml_files | head -1; }
+# disc_id: the first finding id (SH-...-001) of the request. disc_run: the run folder named by run:<dir or id>, else the latest review run.
+# disc_args: with a finding id "advisory <id> run:<run dir>", else with a file "triage <file>", else empty.
+disc_id(){ printf '%s' "$REQ" | grep -oE 'SH-[A-Z][A-Z-]*-[0-9]+' | head -1; }
+disc_run(){ local w r=""; set -f; for w in $REQ; do case "$w" in run:*) r="${w#run:}";; esac; done; set +f
+  if [ -z "$r" ]; then echo "$RD"; return; fi
+  for w in "$r" "$TARGET/.security-harness/$r" "$(sget start_dir)/$r"; do if [ -d "$w" ]; then (cd "$w" && pwd); return; fi; done; echo "$r"; }
+disc_args(){ local i f; i=$(disc_id); if [ -n "$i" ]; then echo "advisory $i run:$(disc_run)"; return; fi; f=$(req_files | head -1); [ -n "$f" ] && echo "triage $f"; true; }
+# authz_run: " run:<run dir>" when a review run with a codebase map exists, else nothing
+authz_run(){ [ -n "$RD" ] && [ -s "$RD/codebase-map.json" ] && printf ' run:%s' "$RD"; true; }
+# flow_results: one line per result of the six flows that exists in this run (for the report and the final message)
+flow_results(){ local f
+  [ -n "$(sget scan_result)" ] && echo "Scanner triage: $(sget scan_result | sed 's/^Result: //') ($RD/reports/scanner-triage.md)"
+  [ -n "$(sget deps_result)" ] && echo "Dependencies: $(sget deps_result | sed 's/^Result: //') ($(sget deps_file))"
+  [ -n "$(sget cve_result)" ] && echo "Advisory $(basename "$(dirname "$(sget cve_file)")"): $(sget cve_result) ($(sget cve_file))"
+  [ -n "$(sget phish_file)" ] && echo "Phishing triage: verdict $(tail -1 "$(sget phish_file)" 2>/dev/null | awk '{print $3}') ($(sget phish_file))"
+  f=$(sget disc_file); [ -n "$f" ] && { if [ "$(sget disc_result)" = "advisory draft" ]; then echo "Disclosure: advisory draft, not published ($f)"; else echo "Disclosure: assessment $(sget disc_result); the reply draft was not sent ($f)"; fi; }
+  [ -n "$(sget authz_file)" ] && echo "Access-control matrix: $(pl "$(sget counts.authz_gaps)" "gap" "gaps") to confirm ($(sget authz_file))"
+  true; }
 
 # ---- small row commands ----
 r_wanted_req(){ r_wanted "$(printf '%s' "$REQ" | grep -oE 'T[0-9]{4}(\.[0-9]{3})?' | awk '!s[$0]++' | tr '\n' ',' | sed 's/,$//')"; }
@@ -790,7 +936,7 @@ needs_human(){ local I n k p v w id nt; NH=0
   if [ -f "$RD/verified.jsonl" ] && command -v jq >/dev/null 2>&1; then n=$(jq -rs '[.[]|select(.status=="needs-runtime")]|length' "$RD/verified.jsonl"); [ "$n" -gt 0 ] && nh "$n findings need a running target to confirm: $RD/reports/README.md."; fi
   if [ -s "$AD/verdicts.txt" ]; then while IFS='|' read -r k p v; do
       case "$v" in
-        suspicious|malicious|confirmed) nh "The verdict is $v: read $p and decide.";;
+        suspicious|malicious|confirmed|phishing) nh "The verdict is $v: read $p and decide.";;
         gap) nh "The hunt found a telemetry gap: read $p and see the hardening plan.";;
         benign) [ "$k" = triage ] && [ "$(sget flow)" = alert ] && nh "Tuning request: see Alert quality in $p.";;
       esac; done < "$AD/verdicts.txt"; fi
@@ -798,6 +944,17 @@ needs_human(){ local I n k p v w id nt; NH=0
   [ -n "$(sget lists.new_rules)" ] && nh "Review and deploy the rule drafts in detections/: $(sget lists.new_rules | tr ',' ' '). The agent deployed none. Noisy or failing ones are marked in $AD/validate/."
   for f in "$AD"/validate/*.note.txt; do [ -f "$f" ] && grep -qE 'noisy|silent' "$f" && nh "Tune or check the rule $(basename "$f" .note.txt): $(cat "$f")."; done
   [ -s "$AD/HANDOVER.md" ] && nh "Read the shift handover: $AD/HANDOVER.md."
+  [ -n "$(sget phish_file)" ] && nh "The recommended actions and the reply draft in $(sget phish_file) are for a person: nothing was blocked, deleted or sent."
+  if [ -n "$(sget scan_result)" ] && awk '/^## Rules to turn off or tune/{on=1;next} /^## /{on=0} on' "$RD/reports/scanner-triage.md" 2>/dev/null | grep -q '^- '; then nh "Scanner rules that were false in every result are listed under Rules to turn off or tune in $RD/reports/scanner-triage.md: give them to whoever owns the scanner's configuration."; fi
+  n=$(sget counts.deps_fix_now); [ -n "$(sget deps_file)" ] && [ "${n:-0}" -gt 0 ] && nh "$(pl "$n" "dependency vulnerability needs" "dependency vulnerabilities need") a fix now: apply the upgrade plan in $(sget deps_file). No manifest or lockfile was changed."
+  [ -n "$(sget deps_file)" ] && grep -qE '^Result: .* [1-9][0-9]* unknown$' "$(sget deps_file)" 2>/dev/null && nh "Some dependency vulnerabilities could not be decided: see Unknown in $(sget deps_file)."
+  p=$(sget cve_file); if [ -n "$p" ]; then
+    case "$(cve_word "$p" exploited)" in evidence) nh "The logs hold signs of exploitation (Exploited here: evidence in $p). Start the incident flow: sh-autopilot $WD flow:incident signs of exploitation, see $p${SRC:+ source:$SRC}";; esac
+    case "$(cve_word "$p" affected)" in yes|unknown) nh "Advisory $(basename "$(dirname "$p")"): $(sget cve_result). Decide on the mitigations and the fix in $p. Nothing was applied.";; esac; fi
+  p=$(sget disc_file); if [ -n "$p" ]; then
+    if [ "$(sget disc_result)" = "advisory draft" ]; then nh "Review the advisory draft $p and fill its UNKNOWN lines. It was not published and no CVE id was requested."
+    else nh "The report was assessed as $(sget disc_result): review $(dirname "$p")/reply.md, complete its UNKNOWN lines and send it yourself. Nothing was sent."; fi; fi
+  n=$(sget counts.authz_gaps); [ -n "$(sget authz_file)" ] && [ "${n:-0}" -gt 0 ] && nh "$(pl "$n" "access-control gap is a candidate" "access-control gaps are candidates"), not confirmed: run sh-security-review $WD classes:access-control (its hunter reads $(sget authz_file | sed 's/\.md$/.json/'))."
   while IFS='|' read -r id nt; do nh "Step $id failed: $nt. Fix the cause (see section 10 of sh-autopilot), then $(again_hint)"; done < <(failed_rows)
   if [ "$(sget status)" = stopped ]; then
     if cap_hit; then nh "The run reached the cap of $(pl "$SKILL_CAP" "skill call" "skill calls") and ran no more skills. Resume does not lift the cap. Rows not run: $(rows_left). Start them in a new run: $(new_invocation)"
@@ -809,7 +966,15 @@ how_to_continue(){ local g
   if [ "$(sget status)" = stopped ]; then if cap_hit; then echo "- The skill-call cap ($(pl "$SKILL_CAP" "skill call" "skill calls")) was reached and resume does not lift it. Start the rows not run in a new run: $(new_invocation)"; else echo "- sh-autopilot resume"; fi; fi
   [ -n "$(sget lists.new_rules)" ] && echo "- Check the rule files in CI: indra detect lint detections --strict and indra detect test detections --strict (newer indra: add --format github)."
   for g in $(sget lists.gaps | tr ',' ' '); do case ",$(sget lists.new_rules)," in *",ap-$(printf '%s' "$g" | tr 'A-Z.' 'a-z-'),"*) ;; *) echo "- sh-autopilot flow:rules write a detection for $g";; esac; done
-  [ "$(sget flow)" != everything ] && echo "- For the whole sequence: sh-autopilot everything"
+  if [ -n "$(sget scan_result)" ] && [ -n "$(sget lists.fixable_ids)" ]; then echo "- To fix the real critical and high findings of the scanner triage on a branch: sh-autopilot $WD flow:fix"; fi
+  [ -n "$(sget deps_file)" ] && echo "- The upgrade plan was not applied. To apply it, ask for that in so many words: sh-dependency-audit $WD apply the upgrade plan"
+  if [ -n "$(sget cve_file)" ]; then echo "- To plan this upgrade with everything else that is due: sh-autopilot $WD flow:deps"
+    grep -A2 '^## Detection' "$(sget cve_file)" 2>/dev/null | grep -qi 'none proposed' || echo "- A request for a detection rule is under Detection in $(sget cve_file): give it to sh-detection-rules"; fi
+  if [ "$(sget flow)" = phishing ]; then for g in $(eml_files | tail -n +2); do echo "- sh-autopilot $WD flow:phishing $g${SRC:+ source:$SRC}"; done
+    [ "$(sget verdict)" = phishing ] && echo "- If the Scope part of $(sget phish_file) shows a machine that contacted a link host: sh-autopilot $WD flow:incident phishing e-mail, report $(sget phish_file)${SRC:+ source:$SRC}"; fi
+  [ "$(sget disc_result)" = valid ] && echo "- Make the reported issue a finding and fix it: sh-security-review $WD classes:<class of the issue>, then sh-fix and sh-retest; after a fixed retest: sh-autopilot $WD flow:disclosure write the advisory for <finding id>"
+  [ -n "$(sget authz_file)" ] && [ "$(sget counts.authz_gaps)" -gt 0 ] 2>/dev/null && echo "- sh-security-review $WD classes:access-control"
+  case "$(sget flow)" in everything) ;; *) echo "- For the whole sequence: sh-autopilot everything";; esac
   true; }
 report_check(){ [ -s "$AD/REPORT.md" ] && ! grep -q 'FILL:' "$AD/REPORT.md" && echo "$AD/REPORT.md"; }
 # write_report: sets the final status first (running becomes complete, or complete-with-failures when a row ended failed), then writes $AD/REPORT.md with its two summary sentences. No FILL: line is left in the normal case.
@@ -827,6 +992,9 @@ write_report(){ [ "$(cut -d'|' -f3 "$AD/open_step" 2>/dev/null)" = report ] || {
   [ "$(sget status)" = stopped ] && s1="$s1 The run stopped and these rows were not run: ${nl:-none}."
   pt=""; [ "$V" -gt 0 ] && pt="$pt; $V verified findings ($CRIT critical, $HIGH high)"; [ "$FX" -gt 0 ] && pt="$pt; $FX fixed on branch ${FB:-none}"; [ "$RU" -gt 0 ] && pt="$pt; $(pl "$RU" "rule draft" "rule drafts")"
   [ "$(sget counts.gaps)" -gt 0 ] && pt="$pt; $(pl "$(sget counts.gaps)" "coverage gap" "coverage gaps")"; [ "$INC" -gt 0 ] && pt="$pt; $(pl "$INC" "incident" "incidents") triaged"; [ -n "$(sget verdict)" ] && pt="$pt; verdict $(sget verdict)"
+  [ -n "$(sget scan_result)" ] && pt="$pt; scanner results: $(sget scan_result | sed 's/^Result: //')"; [ -n "$(sget deps_result)" ] && pt="$pt; dependencies: $(sget deps_result | sed 's/^Result: //')"
+  [ -n "$(sget cve_result)" ] && pt="$pt; advisory $(basename "$(dirname "$(sget cve_file)")"): $(sget cve_result)"; [ -n "$(sget disc_result)" ] && pt="$pt; disclosure: $(sget disc_result)"
+  [ -n "$(sget authz_file)" ] && pt="$pt; $(pl "$(sget counts.authz_gaps)" "access-control gap" "access-control gaps") to confirm"
   s2="Result: ${pt#; }."; [ -n "$pt" ] || s2="Result: the flow found nothing to report."
   { echo "# Autopilot report $(sget run_id)"; echo
     echo "## What was asked"
@@ -843,10 +1011,11 @@ write_report(){ [ "$(cut -d'|' -f3 "$AD/open_step" 2>/dev/null)" = report ] || {
     echo "- Incidents triaged: $INC. Incident folder: ${ID:-none}"
     f=$(ls -t hardening/*-plan.md 2>/dev/null | head -1); echo "- Hardening plan: ${f:-not run}"
     echo "- Verdict of the flow: $(sget verdict | grep . || echo none)"
+    flow_results | sed 's/^/- /'
     echo "$s2"; echo
     echo "## What was changed"
     echo "Branch: ${FB:-none, no code was changed}. Changes are NOT committed. Files changed (git diff --stat):"; echo '```'; echo "$diff"; echo '```'
-    echo "New folders written by the skills:$(for d in fixes detections hardening triage incidents playbooks hunts purple .security-harness; do [ -e "$d" ] && printf ' %s/' "$d"; done) and $AD/"
+    echo "New folders written by the skills:$(for d in fixes detections hardening triage incidents playbooks hunts purple dependencies advisories phishing disclosures authz .security-harness; do [ -e "$d" ] && printf ' %s/' "$d"; done) and $AD/"
     echo "Nothing was committed, pushed, deployed, blocked, isolated or rotated."; echo
     echo "## What needs a human now"; needs_human; echo
     echo "## What was skipped and why"
@@ -862,7 +1031,8 @@ final_message(){ local V FX RU GP INC N1 st
   echo "Steps: $(led_total done) done, $(led_total skipped) skipped, $(led_total failed) failed."
   [ "$V" -gt 0 ] && echo "Findings: $V verified; $FX fixed on branch $(sget fix_branch | grep . || echo none)."
   [ "$RU" -gt 0 ] && echo "Detections: $(pl "$RU" "rule draft" "rule drafts") (validated in $AD/validate); $(pl "$GP" "coverage gap" "coverage gaps") found."
-  { [ "$INC" -gt 0 ] || [ -n "$(sget verdict)" ]; } && echo "SOC: $(pl "$INC" "incident" "incidents") triaged; verdict $(sget verdict | grep . || echo none)."
+  { [ "$INC" -gt 0 ] || { [ -n "$(sget verdict)" ] && [ "$(sget flow)" != phishing ]; }; } && echo "SOC: $(pl "$INC" "incident" "incidents") triaged; verdict $(sget verdict | grep . || echo none)."
+  flow_results | head -2
   N1=$(needs_human | head -1 | sed 's/^1\. //'); st=$(needs_human | grep -c .)
   if [ "$N1" = Nothing ]; then echo "Needs a human now: nothing."; else echo "Needs a human now: $(pl "$st" item items). First: $N1"; fi
   echo "Nothing was committed, pushed, deployed or blocked."
@@ -886,7 +1056,7 @@ What the functions do, in one line each:
 | `pick_data`, `pick_flow`, `pick_table`, `set_flow NAME HOW`, `downgrades` | Step 1: `pick_data` is the keyword table, `pick_flow` reads it, `pick_table` prints it as the table of SKILL.md Step 1; `set_flow` stores the flow; `downgrades` is the downgrade table (a `STOP:` line ends the run) |
 | `gate_text G`, `gate_answer G [DIGIT]` | `gate_text` prints the exact question of a gate with the values filled in. `gate_answer` records a gate answer (no digit: the default), does what it means, prints the `NEXT:` line to run; the note of the row gets `G1=1 (default)` by itself |
 | `cond NAME`, `dyn NAME` | the "run only if" tests; `dyn` is true when the value is only known while the flow runs |
-| `chk_*` | the "done when" checks; each prints the evidence path and exits 0 when the step is done. They read the open step; give them no number. Each runs once per open step (`chk_run`): a second call for the same step changes nothing and prints the same result. `chk_triage`, `chk_incident`, `chk_hunt`, `chk_purple` and `chk_pr` also set their state value; `chk_rules` also accepts a tuning outcome with no rule file (README line `No rule change proposed:`) and notes it |
+| `chk_*` | the "done when" checks; each prints the evidence path and exits 0 when the step is done. They read the open step; give them no number. Each runs once per open step (`chk_run`): a second call for the same step changes nothing and prints the same result. `chk_triage`, `chk_incident`, `chk_hunt`, `chk_purple` and `chk_pr` also set their state value; so do `chk_scanner`, `chk_deps`, `chk_cve`, `chk_phish`, `chk_disclosure` and `chk_authz`, which also run the skill's own output check (`out_check`); `chk_rules` also accepts a tuning outcome with no rule file (README line `No rule change proposed:`) and notes it |
 | `mem_recorded` | exit 0 when the memory vault already holds notes with `source: <run-id>` (what `indra mem record-run` leaves); the condition `MEMORY` uses it |
 | `newest DIR NAME [N]` | newest file named NAME under DIR written after the marker of the open step (or of ledger number N) |
 | `set_run_dir` | point `review.run_dir` at the folder named in `<target>/.security-harness/latest` |
@@ -898,6 +1068,11 @@ What the functions do, in one line each:
 | `s_summary`, `s_compare`, `s_silent`, `shift_alerts SOURCE KIND`, `shift_count SOURCE`, `write_handover`, `siem_names`, `siem_kind NAME` | the shift flow |
 | `r_alert_start`, `r_alert_iocs`, `r_alert_verdict`, `r_incident_notes`, `r_incident_iocs`, `r_incident_sweep`, `r_sweep DIR`, `r_timeline DIR`, `r_from_alert`, `r_from_hunt`, `go_incident`, `r_stix`, `r_handoff`, `r_hunt_before` | alert, incident and hunt helpers |
 | `r_have_verified`, `r_tm_ok`, `r_pr_verdict` | small row commands |
+| `r_scan_inputs`, `r_scan_import`, `scan_inputs`, `sarif_find` | flow `scanner`: list the SARIF files (named in the request, else found under the work folder, at most 20) and import them with `indra review import`; `r_scan_import` stores the new run in `review.run_dir` and prints `imported=N` |
+| `r_deps_list`, `deps_tokens` | `indra deps list` into `<ad>/deps/inventory.json`, prints `packages=N` (`counts.packages`); the `advisories:` and `fix:` words of the request |
+| `adv_arg`, `adv_id`, `eml_arg`, `eml_files`, `disc_args`, `disc_id`, `disc_run`, `authz_run` | the arguments of the six single-skill flows, taken from the request (SKILL.md section 5.2) |
+| `req_paths`, `req_files`, `req_dirs`, `jget FILE KEY` | the words of the request that are existing paths (tried in the work folder, then in the folder the run was started in); one value of a JSON file (jq, else python3) |
+| `flow_results`, `cve_word FILE WHICH`, `cve_line FILE` | one line per result of the six single-skill flows, copied from the skill's own report, for `write_report` and `final_message` |
 | `vq MODE FILE`, `json_ok FILE` | the jq queries on `verified.jsonl` and the JSON check, each with a python3 fallback when jq is missing |
 | `cfg_reminder`, `nv VALUE`, `cap_hit`, `failed_rows`, `rows_left`, `again_hint`, `new_invocation`, `pl N ONE MANY`, `tl_clean FILE` | the config reminder `next_row` prints for skill rows, `(not set)` for empty placeholders, the skill-call cap test, report helpers (failed rows, rows never run, resume or new-run advice, plurals) and the colour-code cleaner of `r_timeline` |
 | `plan` | the dry-run table of the chosen flow, written to `$AD/PLAN.md` |
@@ -917,6 +1092,8 @@ Defend this codebase.
 | E1 | `sh-security-review` | `<target>` | NEED_REVIEW | `<target>/.security-harness/<id>/ with verified.jsonl and reports/README.md` | `chk_review` | retry |
 | E2 | `command r_counts` | none | ALWAYS | `counts.verified, lists.fixable_ids` | `the verified= line is printed` | stop |
 | E3 | `sh-attack-surface` | `<target> run:<review_run_id>` | VERIFIED | `<run_dir>/attack-surface.md` | `chk_surface` | skip |
+| E3b | `command r_deps_list` | none | HAS_DEPS | `counts.packages, <ad>/deps/inventory.json` | `the packages= line is printed` | skip |
+| E3c | `sh-dependency-audit` | `<target>` | HAS_PKGS | `dependencies/<date>-audit.md, <date>-audit.json` | `chk_deps` | skip |
 | E4 | `GATE G1` | `ask G1, then run: gate_answer G1 <digit, or nothing for the default>` | FIXABLE,GIT | `fix_ok, fix_branch` | `gate_answer printed its NEXT line` | skip |
 | E5 | `sh-fix` | `run:<run_dir> finding:<finding ids> branch:current` | FIX_OK | `code on the branch, fixes/<date>-<slug>.md` | `chk_fix` | skip |
 | E5b | `command r_fixed` | none | FIX_OK | `lists.fixed_ids, counts.fixed` | `the fixed= line is printed` | skip |
@@ -1092,5 +1269,67 @@ Without an engagement only PU1 and the report run, and the report says `plan onl
 | PU4b | `command r_new_rule purple-<purple slug>` | none | DONE:PU4,HAS_RULE:purple-<purple slug> | `<ad>/validate/purple-<purple slug>.*` | `r_new_rule exits 0 (prints purple-<purple slug>: ok)` | skip |
 | PU5 | `sh-hardening` | `<target> from:engagement` | PURPLE_RUN | `hardening/<date>-plan.md` | `chk_hardening` | skip |
 | PU6 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
+
+### Flow `scanner`
+
+Decide which scanner results are real. SC0 lists the SARIF files, SC1 imports them into a review run, SC2 triages that run.
+SC4 and SC5 run only when the triage kept a result of class `dependency`.
+
+| Id | Skill or command | Arguments | Run only if | Produces | Done when | On failure |
+|---|---|---|---|---|---|---|
+| SC0 | `command r_scan_inputs` | none | ALWAYS | `<ad>/scanner/inputs.txt (one SARIF file per line)` | `test -s <ad>/scanner/inputs.txt` | stop |
+| SC1 | `command r_scan_import` | none | DONE:SC0 | `a review run made by indra review import (findings.jsonl, import.json), review.run_dir, counts.imported` | `the imported= line is printed` | stop |
+| SC2 | `sh-scanner-triage` | `run:<run_dir>` | IMPORTED | `<run_dir>/verified.jsonl, <run_dir>/reports/scanner-triage.md` | `chk_scanner` | retry |
+| SC3 | `command r_counts` | none | DONE:SC2 | `counts.verified, lists.fixable_ids` | `the verified= line is printed` | skip |
+| SC4 | `command r_deps_list` | none | DEP_RESULTS,HAS_DEPS | `counts.packages, <ad>/deps/inventory.json` | `the packages= line is printed` | skip |
+| SC5 | `sh-dependency-audit` | `<target>` | DEP_RESULTS,HAS_PKGS | `dependencies/<date>-audit.md, <date>-audit.json` | `chk_deps` | skip |
+| SC6 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
+
+### Flow `deps`
+
+Which dependency vulnerabilities matter here, and the upgrade plan. With no dependency file D1 is skipped and the report says so.
+
+| Id | Skill or command | Arguments | Run only if | Produces | Done when | On failure |
+|---|---|---|---|---|---|---|
+| D0 | `command r_deps_list` | none | ALWAYS | `counts.packages, <ad>/deps/inventory.json` | `the packages= line is printed` | stop |
+| D1 | `sh-dependency-audit` | `<target><deps tokens>` | HAS_PKGS | `dependencies/<date>-audit.md, <date>-audit.json` | `chk_deps` | retry |
+| D2 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
+
+### Flow `cve`
+
+Answer one advisory: are we affected, was it used against us, how urgent. `<advisory>` is the advisory file named in the
+request, else the CVE or GHSA id.
+
+| Id | Skill or command | Arguments | Run only if | Produces | Done when | On failure |
+|---|---|---|---|---|---|---|
+| CV1 | `sh-cve-response` | `<advisory> <target> source:<source>` | ALWAYS | `advisories/<id>/response.md` | `chk_cve` | retry |
+| CV2 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
+
+### Flow `phishing`
+
+Triage one reported e-mail (`.eml`). The agent blocks nothing and sends nothing.
+
+| Id | Skill or command | Arguments | Run only if | Produces | Done when | On failure |
+|---|---|---|---|---|---|---|
+| PH1 | `sh-phishing-triage` | `<eml> source:<source>` | ALWAYS | `phishing/<date>-<slug>.md (last line Overall verdict: ...), <date>-<slug>.iocs.txt` | `chk_phish` | retry |
+| PH2 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
+
+### Flow `disclosure`
+
+A finding id in the request: write the advisory for it. Otherwise: assess the report file and draft the reply. Nothing is sent.
+
+| Id | Skill or command | Arguments | Run only if | Produces | Done when | On failure |
+|---|---|---|---|---|---|---|
+| DS1 | `sh-disclosure` | `<disclosure args>` | ALWAYS | `triage: disclosures/<date>-<slug>/assessment.md, reply.md; advisory: advisories/<slug>/advisory.md` | `chk_disclosure` | retry |
+| DS2 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
+
+### Flow `authz`
+
+Build the access-control matrix. Its `GAP:` rows are leads: `sh-security-review <target> classes:access-control` confirms them.
+
+| Id | Skill or command | Arguments | Run only if | Produces | Done when | On failure |
+|---|---|---|---|---|---|---|
+| AZ1 | `sh-authz-matrix` | `<target><authz run>` | HAS_SOURCE | `authz/<date>-matrix.md, <date>-matrix.json` | `chk_authz` | retry |
+| AZ2 | `Final report` | `SKILL.md section 9` | ALWAYS | `<ad>/REPORT.md` | `report_check` | stop |
 
 Within the report rows, the report is made by `write_report` (SKILL.md section 9).

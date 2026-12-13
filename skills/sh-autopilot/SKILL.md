@@ -1,6 +1,6 @@
 ---
 name: sh-autopilot
-description: "Autopilot for the indra security harness: takes any security request (or none), picks the right flow, and runs the existing skills in order, end to end, checking each step with a command and keeping a ledger so it can resume. Flows: everything (review, attack surface, fix, retest, detection coverage, rules, hardening, memory), review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple. Static analysis only; never deploys a rule, never acts on a SIEM, never takes a response action, never pushes. Use when the user says 'do everything', 'run it all', 'autopilot', 'end to end', 'secure this repo', 'full security pass', 'handle this alert', 'start my shift', or makes any security request without naming a skill."
+description: "Autopilot for the indra security harness: takes any security request (or none), picks the right flow, and runs the existing skills in order, end to end, checking each step with a command and keeping a ledger so it can resume. Flows: everything (review, attack surface, dependency audit, fix, retest, detection coverage, rules, hardening, memory), review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple, scanner (triage SARIF results), deps (dependency audit), cve (are we affected by an advisory), phishing (one reported .eml), disclosure (an incoming vulnerability report, or an advisory draft), authz (access-control matrix). Static analysis only; never deploys a rule, never acts on a SIEM, never takes a response action, never pushes. Use when the user says 'do everything', 'run it all', 'autopilot', 'end to end', 'secure this repo', 'full security pass', 'handle this alert', 'start my shift', 'triage these scanner results', 'audit the dependencies', 'are we affected by CVE-...', 'check this e-mail', or makes any security request without naming a skill."
 argument-hint: "[request in plain words] [target path] [source:<siem name>] [config:<indra.toml path>] [flow:<name>] [resume] [dry-run] [ask:never|gates|always]"
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Skill, Task, Agent
 ---
@@ -13,6 +13,9 @@ allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Skill, Task, Agent
 /sh-autopilot secure this repo                      review, attack surface, fixes on a branch, retests, detections, hardening
 /sh-autopilot start my shift source:wazuh           summary, what changed, silent hosts, triage, a handover note
 /sh-autopilot handle the Webshell alert on web-01 source:wazuh
+/sh-autopilot triage scans/semgrep.sarif            import the scanner's results, one verdict per result
+/sh-autopilot are we affected by CVE-2026-12345     the advisory, this code, the logs, what to do now
+/sh-autopilot check reported/invoice.eml            a reported e-mail: verdict, indicators, reply draft
 /sh-autopilot dry-run secure this repo              only print the plan
 /sh-autopilot resume                                continue the last unfinished run
 ```
@@ -56,7 +59,8 @@ helper functions and the checks. The flow tables in `references/flows.md` are ma
    - `autopilot/<run-id>/`, and one line `autopilot/` in `.git/info/exclude` (probe P6).
    - The output folders the skills document under "Writes", inside the work folder: `.security-harness/`
      (run folders, `latest`, `memory/`, `pr-*`), `detections/`, `triage/`, `incidents/`, `playbooks/`,
-     `hunts/`, `purple/`, `hardening/`, `fixes/`.
+     `hunts/`, `purple/`, `hardening/`, `fixes/`, `dependencies/`, `advisories/`, `phishing/`, `disclosures/`,
+     `authz/`. Some skills make a marker file `.indra-start` there; the done-when check removes it.
    - One line `.security-harness/` appended to the target's `.gitignore` (`sh-security-review` Stage 0
      step 9, `sh-threat-model` step 1).
    - The graft wiring `sh-security-review` Stage 0 step 4 does in the target: `.mcp.json`,
@@ -181,7 +185,7 @@ for w in $ARGS; do
     config:*) P_CONFIG="${w#config:}";;
     resume) P_RESUME=true;;
     dry-run) P_DRY=true;;
-    .|/*|./*|../*|~*) if [ -z "$P_TARGET" ]; then P_TARGET="$w"; else P_REQ="$P_REQ $w"; fi;;
+    .|/*|./*|../*|~*) if [ -z "$P_TARGET" ] && [ ! -f "${w/#\~/$HOME}" ]; then P_TARGET="$w"; else P_REQ="$P_REQ $w"; fi;;
     */*) if [ -z "$P_TARGET" ] && [ -d "$w" ]; then P_TARGET="$w"; else P_REQ="$P_REQ $w"; fi;;
     *) P_REQ="$P_REQ $w";;
   esac
@@ -192,8 +196,9 @@ echo "target=[$P_TARGET] source=[$P_SOURCE] ask=$P_ASK dry=$P_DRY resume=$P_RESU
 if [ "$P_RESUME" = true ]; then echo "RESUME: do not run 0.2 and 0.3; go to Section 6"; exit 0; fi
 ```
 
-A word is the target only if it is `.`, starts with `/`, `./`, `../` or `~`, or contains a `/` and is an
-existing folder. Every other word belongs to the request. If the call printed `RESUME`, do Section 6 ("Resume"), which
+A word is the target only if it is `.`, starts with `/`, `./`, `../` or `~` and is not an existing file, or
+contains a `/` and is an existing folder. Every other word belongs to the request: a file the request names (a
+SARIF file, an `.eml` file, a report, an advisory) stays in the request, and the flow finds it there. If the call printed `RESUME`, do Section 6 ("Resume"), which
 tells you what to do, then continue at Step 2.
 
 ### 0.2 Fix the work folder
@@ -224,15 +229,17 @@ printf '| N | Flow step | What | Started UTC | Ended UTC | Result | Evidence | N
 cat > "$AD/state.json" <<'EOF'
 {"run_id":"","slug":"","status":"running","started_utc":"","ended_utc":"","request":"","flow":"","flow_source":"",
  "ask":"gates","dry_run":false,"work_dir":"","target":"","jq":false,"python3":false,"indra":false,"indra_version":"",
- "gh":false,"has_source":false,"engagement":false,"skills_root":"","plugin_root":"","go_incident":false,
+ "gh":false,"has_source":false,"engagement":false,"skills_root":"","plugin_root":"","start_dir":"","go_incident":false,
  "git":{"is_repo":false,"branch":"","default_branch":"","head":"","dirty":false},
  "siem_config":"","siem":[],"source":"","source_kind":"","source_given":"",
- "has":{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false,"skillcheck":false},
+ "has":{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false,"skillcheck":false,"deps":false,"email":false,"import":false},
  "review":{"exists":false,"run_dir":"","has_verified":false,"has_threat_model":false,"recent":false,"reuse":false},
  "detections":{"has_rules":false},
  "pr":"","fix_ok":false,"fix_branch":"","verdict":"","alert_time":"","purple_ok":false,
  "triage_file":"","incident_dir":"","hunt_file":"","purple_dir":"","pr_dir":"","flows_md":"",
- "counts":{"verified":0,"fixable":0,"fixed":0,"gaps":0,"rules_drafted":0,"incidents":0,"indicators_swept":0},
+ "scan_result":"","deps_file":"","deps_result":"","cve_file":"","cve_result":"","phish_file":"","disc_file":"","disc_result":"","authz_file":"",
+ "counts":{"verified":0,"fixable":0,"fixed":0,"gaps":0,"rules_drafted":0,"incidents":0,"indicators_swept":0,
+           "imported":0,"packages":0,"deps_fix_now":0,"authz_gaps":0},
  "lists":{"fixable_ids":"","fixed_ids":"","wanted":"","gaps":"","new_rules":""},
  "consecutive_failures":0}
 EOF
@@ -266,7 +273,7 @@ Store the first values (still the same Bash call):
 ```bash
 ssets run_id "$RUNID"; ssets slug "$SLUG"; ssets started_utc "$(utc)"; ssets request "$P_REQ"; ssets ask "$P_ASK"
 ssets work_dir "$P_WD"; ssets target "$P_WD"; ssets flow "$P_FLOW"; ssets source_given "$P_SOURCE"; ssets flows_md "$FLOWS"
-ssets skills_root "$P_SKR"; ssets plugin_root "$P_PLR"
+ssets skills_root "$P_SKR"; ssets plugin_root "$P_PLR"; ssets start_dir "$P_START"
 sset dry_run "$P_DRY"
 if [ -n "$P_CONFIG" ]; then case "$P_CONFIG" in /*) ;; *) P_CONFIG="$P_START/$P_CONFIG";; esac
   if [ -f "$P_CONFIG" ]; then ssets siem_config "$P_CONFIG"; else echo "NOTE: config file not found: $P_CONFIG"; fi; fi
@@ -300,6 +307,7 @@ probe_all
 | P10 | `find "$WD/detections"` for `*.yml` or `*.yaml` | `detections.has_rules` |
 | P11 | `indra siem timeline\|compare\|silent --help`, `indra detect maps --help`, `indra ioc extract --help` containing `stix`, `indra skills check --help` | `has.timeline`, `has.compare`, `has.silent`, `has.maps`, `has.stix`, `has.skillcheck` |
 | P12 | the request: a `https://github.com/<o>/<r>/pull/<n>` URL, else a number after `pr`, `pull` or `pull request` | `pr` |
+| P13 | `indra deps --help`, `indra ioc email --help`, `indra review import --help` (exit code 0 means the command exists) | `has.deps`, `has.email`, `has.import` |
 
 Read the output:
 - A line `STOP: source ... is not configured`: print it and end.
@@ -332,26 +340,37 @@ AD="<work_dir>/autopilot/<run-id>"; . "$AD/prelude.sh"
 pick_flow
 ```
 
-Rows in the same order as a table, with the words they cover:
+Rows in the same order as a table, with the words they cover. A flow can have two rows: its exact phrases early and its
+single weak words late (`cve`, `deps`, `phishing`), so "write a detection rule for CVE-2026-12345" is still `rules` and
+"hunt for phishing" is still `hunt`. `<a CVE or GHSA id>` means an id such as `CVE-2026-12345` or `GHSA-xxxx-xxxx-xxxx`:
 
 | # | Flow | Words (whole words, any case) |
 |---|---|---|
 | 1 | explicit | `flow:<name>` |
 | 2 | `pr` | `pr`, `prs`, `pull request`, `pull requests`, `pull-request`, a PR URL, a PR number (state key `pr` not empty) |
 | 3 | `incident` | `incident`, `breach`, `breached`, `compromised`, `compromise`, `hacked`, `intrusion`, `ransomware` |
-| 4 | `alert` | `alert`, `alerts`, `triage`, `investigate`, `what happened on` |
-| 5 | `shift` | `shift`, `handover`, `hand-over`, `morning`, `soc` |
-| 6 | `hunt` | `hunt`, `hunting`, `threat hunt`, `threat hunting` |
-| 7 | `purple` | `purple`, `purple team`, `validate detections`, `validate our detections`, `simulate`, `simulation` |
-| 8 | `coverage` | `coverage`, `att&ck`, `attack matrix`, `navigator`, `not detecting`, `detection gaps` |
-| 9 | `rules` | `detection rule`, `detection rules`, `sigma`, `write a rule`, `siem rule`, `detection engineering` |
-| 10 | `harden` | `harden`, `hardening`, `what to fix first`, `remediation plan`, `secure configuration` |
-| 11 | `retest` | `retest`, `re-test`, `is it fixed`, `still exploitable`, `still there`, `confirm the fix` |
-| 12 | `fix` | `fix`, `fixes`, `remediate`, `patch`, `patching` |
-| 13 | `threat-model` | `threat model`, `threat-model`, `threat modeling`, `threat modelling`, `stride`, `data flow diagram`, `trust boundaries` |
-| 14 | `review` | `review`, `audit`, `pentest`, `pen test`, `penetration test`, `find vulnerabilities`, `vulnerability`, `vulnerabilities`, `scan`, `security review` |
-| 15 | `everything` | `everything`, `all`, `autopilot`, `end to end`, `end-to-end`, `secure`, `full security`, `security pass`, `run it all`, `do it all`, `do everything`, `defend`, an empty request |
-| 16 | no match | ask gate G5 |
+| 4 | `scanner` | `sarif`, `scanner results`, `scanner output`, `scanner findings`, `scanner alerts`, `scan results`, `code scanning`, `code-scanning`, `semgrep`, `codeql`, `gitleaks`, `findings are real` |
+| 5 | `phishing` | `eml`, `phishing e-mail`, `phishing email`, `suspicious e-mail`, `suspicious email`, `reported e-mail`, `reported email` |
+| 6 | `disclosure` | `vulnerability report`, `bug bounty`, `bounty`, `researcher`, `responsible disclosure`, `coordinated disclosure`, `vulnerability disclosure`, `write an advisory`, `write the advisory`, `draft an advisory`, `draft the advisory`, `write a security advisory`, `draft a security advisory`, `write the security advisory`, `draft the security advisory` |
+| 7 | `authz` | `access-control matrix`, `access control matrix`, `authorization matrix`, `permission matrix`, `permissions matrix`, `authz`, `who can call what`, `missing auth`, `missing authentication`, `authorization review` |
+| 8 | `deps` | `dependabot`, `dependency audit`, `dependency alerts`, `dependency vulnerabilities`, `vulnerable dependencies`, `vulnerable dependency`, `outdated dependencies`, `outdated dependency`, `audit dependencies`, `audit the dependencies`, `audit our dependencies`, `sca alerts`, `upgrade plan`, `scan deps` |
+| 9 | `cve` | `are we affected`, `affected by`, `are we vulnerable to`, `vendor advisory`, `vendor-advisory`, `triage <a CVE or GHSA id>`, `investigate <a CVE or GHSA id>` |
+| 10 | `alert` | `alert`, `alerts`, `triage`, `investigate`, `what happened on` |
+| 11 | `shift` | `shift`, `handover`, `hand-over`, `morning`, `soc` |
+| 12 | `hunt` | `hunt`, `hunting`, `threat hunt`, `threat hunting` |
+| 13 | `purple` | `purple`, `purple team`, `validate detections`, `validate our detections`, `simulate`, `simulation` |
+| 14 | `coverage` | `coverage`, `att&ck`, `attack matrix`, `navigator`, `not detecting`, `detection gaps` |
+| 15 | `rules` | `detection rule`, `detection rules`, `sigma`, `write a rule`, `siem rule`, `detection engineering` |
+| 16 | `harden` | `harden`, `hardening`, `what to fix first`, `what do we fix first`, `remediation plan`, `secure configuration` |
+| 17 | `retest` | `retest`, `re-test`, `is it fixed`, `still exploitable`, `still there`, `confirm the fix` |
+| 18 | `cve` | `<a CVE or GHSA id>`, `cve`, `ghsa`, `advisory`, `advisories` |
+| 19 | `deps` | `dependencies`, `sbom`, `cves` |
+| 20 | `phishing` | `phishing`, `phish` |
+| 21 | `fix` | `fix`, `fixes`, `remediate`, `patch`, `patching` |
+| 22 | `threat-model` | `threat model`, `threat-model`, `threat modeling`, `threat modelling`, `stride`, `data flow diagram`, `trust boundaries` |
+| 23 | `review` | `review`, `audit`, `pentest`, `pen test`, `penetration test`, `find vulnerabilities`, `vulnerability`, `vulnerabilities`, `scan`, `security review`, `sqli`, `xss`, `ssrf`, `idor`, `csrf`, `rce` |
+| 24 | `everything` | `everything`, `all`, `autopilot`, `end to end`, `end-to-end`, `secure`, `full security`, `security pass`, `run it all`, `do it all`, `do everything`, `defend`, an empty request |
+| 25 | no match | ask gate G5 |
 
 If it printed a name, store it with `set_flow <name> keyword`. If it printed `flow=[]` (no match): when `ask` is `gates` or
 `always`, ask gate G5 and turn the answer into the flow with `g5_flow <digit>` (no digit: `everything`) and store it with
@@ -371,9 +390,23 @@ source, a verified finding and so on carry that test in their run-only-if names,
 
 | Test | What happens |
 |---|---|
-| `has_source` is false and flow is one of `everything`, `review`, `threat-model`, `fix`, `retest`, `harden` | STOP: `no source files found in <work_dir>`. End |
-| `indra` is false and flow is one of `pr`, `retest`, `coverage`, `rules`, `shift`, `alert`, `incident`, `hunt` | STOP: `this flow needs the indra binary; install it (<plugin_root>/references/tooling-setup.md)`. End |
-| `jq` is false and flow is one of `shift`, `alert`, `incident`, `hunt` | STOP: `this flow needs jq; install jq`. End |
+| `has_source` is false and flow is one of `everything`, `review`, `threat-model`, `fix`, `retest`, `harden`, `authz` | STOP: `no source files found in <work_dir>`. End |
+| `has_source` is false and flow is `scanner` or `disclosure` | STOP: `no source files found in <work_dir>: give the folder of the code as the target and name the file in the request, ...`. End |
+| `indra` is false and flow is one of `pr`, `retest`, `coverage`, `rules`, `shift`, `alert`, `incident`, `hunt`, `scanner`, `deps`, `cve`, `phishing` | STOP: `this flow needs the indra binary; install it (<plugin_root>/references/tooling-setup.md)`. End |
+| `jq` is false and flow is one of `shift`, `alert`, `incident`, `hunt`, `phishing` | STOP: `this flow needs jq; install jq`. End |
+| `python3` is false and flow is `scanner` or `cve` | STOP: `this flow needs python3; install python3`. End |
+| flow is `scanner` and `has.import` is false | STOP: `this indra has no review import command; run: indra update`. End |
+| flow is `scanner` and `scan_inputs` prints nothing (no SARIF file named in the request, none found in `<work_dir>`) | STOP: `no SARIF file is named in the request and none (*.sarif, *.sarif.json) is in <work_dir>; ...`. End |
+| flow is `deps` and `has.deps` is false | STOP: `this indra has no deps command; run: indra update`. End |
+| flow is `cve` and `adv_arg` prints nothing (no CVE or GHSA id, no advisory file in the request) | STOP: `no CVE or GHSA id and no advisory file is named in the request; ...`. End |
+| flow is `cve` and `has.deps` is false, or `source` is empty | Run the flow. `Downgrade:` line: the skill reads the manifests with grep; signs of exploitation are `not checked` |
+| flow is `phishing` and `has.email` is false | STOP: `this indra has no ioc email command; run: indra update`. End |
+| flow is `phishing` and `eml_arg` prints nothing (no `.eml` file in the request) | STOP: `no .eml file is named in the request; save the message as .eml with full headers and say: sh-autopilot check <file.eml>`. End |
+| flow is `phishing` and more than one `.eml` file is named, or `source` is empty | Run the flow on the first file. `Downgrade:` line; the report lists the command for each other file; without a source the scope is `not checked` |
+| flow is `disclosure` and `disc_args` prints nothing (no report file, no finding id) | STOP: `no report file and no finding id is named in the request; ...`. End |
+| flow is `disclosure`, a finding id is named, and the id is not in `<run_dir>/verified.jsonl` | STOP: `finding <id> is not in <run_dir>/verified.jsonl; name its run with run:<run dir>`. End |
+| flow is `authz` and no review run has a codebase map | Run the flow. `Downgrade:` line: the routes come from grep |
+| flow is `everything` and `has.deps` is false | Run the flow. `Downgrade:` line: the dependency audit rows (E3b, E3c) are skipped |
 | `source` is empty and flow is `shift` or `hunt` | STOP: `no SIEM source is configured or reachable; add one to indra.toml (docs/guides/blue-team.md)`. End |
 | `source` is empty and flow is `alert` | If the request has a word that is an existing file (`[ -f word ]`): run the flow (A0 adds the file's text to `alert.txt`; the rows that need a source are skipped). Otherwise STOP with the same message as the row above |
 | `source` is empty and flow is `incident`, `everything`, `rules` or `coverage` | Run the flow. Rows that need a source are skipped by their condition |
@@ -382,8 +415,8 @@ source, a verified finding and so on carry that test in their run-only-if names,
 | `gh` is false and flow is `pr` | STOP: `gh is missing or not logged in; run gh auth login`. End |
 | otherwise | nothing |
 
-Works without indra: `review`, `threat-model`, `fix`, `harden`, a reduced `everything`, `purple` (plan only). Every other flow
-needs indra.
+Works without indra: `review`, `threat-model`, `fix`, `harden`, `disclosure`, `authz`, a reduced `everything`, `purple` (plan
+only). Every other flow needs indra.
 
 ## 5. Step 2 - Run the flow
 
@@ -407,8 +440,8 @@ AD="<work_dir>/autopilot/<run-id>"; . "$AD/prelude.sh"
 plan
 ```
 
-Placeholders whose value is known at plan time (`<target>`, `<work_dir>`, `<source>`, `<kind>`, `<request>`, `<pr>`, `<ad>`) are
-filled in. A row whose id or arguments hold a placeholder that only exists at run time (`<finding id>`, `<gap>`, `<rule name>`,
+Placeholders whose value is known at plan time (`<target>`, `<work_dir>`, `<source>`, `<kind>`, `<request>`, `<pr>`, `<ad>`,
+`<advisory>`, `<eml>`, `<disclosure args>`, `<deps tokens>`, `<authz run>`) are filled in. A row whose id or arguments hold a placeholder that only exists at run time (`<finding id>`, `<gap>`, `<rule name>`,
 `<run_dir>`, `<techniques>`) is printed with that placeholder unchanged and the word `DEPENDS`; so is a row whose run-only-if test is set by an earlier step. Print the table to the
 user and end.
 
@@ -431,6 +464,11 @@ cases where you need one by hand. In a table cell a pipe is written `\|`; type i
 | `<fix branch>` (`$FIXBR`), `<request>`, `<pr>` | `sget fix_branch`, `sget request`, `sget pr` | the user's words for the request |
 | `<triage file>`, `<incident dir>`, `<hunt file>`, `<purple dir>` | `sget triage_file`, `sget incident_dir`, `sget hunt_file`, `sget purple_dir` | each is set by its row's done-when check |
 | `<cap left>` | `cap_left` | 10 minus `counts.incidents` |
+| `<advisory>` | `adv_arg` | flow `cve`: the first word of the request that is an existing file, else the CVE or GHSA id in the request (`adv_id`) |
+| `<eml>` | `eml_arg` | flow `phishing`: the first word of the request that is an existing `.eml` file (`eml_files` lists all of them) |
+| `<disclosure args>` | `disc_args` | flow `disclosure`: `advisory <finding id> run:<run_dir>` when the request holds a finding id (`SH-...`), else `triage <report file>` |
+| `<deps tokens>` | `deps_tokens` | flow `deps`: the `advisories:<path>` and `fix:plan` or `fix:none` words of the request, with a leading space; empty when there are none |
+| `<authz run>` | `authz_run` | flow `authz`: a space and `run:<run_dir>` when the newest review run has a codebase map; empty otherwise |
 | `$SIEMCFG` | already set | goes right after `indra siem` only (`indra siem $SIEMCFG summary ...`); after `ioc sweep` or `detect backtest` it goes at the end |
 
 ### 5.3 Notes for the flows
@@ -441,6 +479,18 @@ cases where you need one by hand. In a table cell a pipe is written `\|`; type i
   `sh-detection-rules` once to fix it and runs `validate` again. Still failing: the row stays `failed`, which the report lists.
 - `validate` also writes `$AD/validate/<rule name>.note.txt` (`silent in 7d`, `noisy: N hits in 7d, needs tuning`, or the hit
   count). The report copies those lines into "needs a human".
+- `everything`: E3b (`r_deps_list`) counts the packages with `indra deps list`; E3c (`sh-dependency-audit`) runs only when that
+  count is above 0 (condition `HAS_PKGS`), and both are skipped when this indra has no `deps` command. `sh-authz-matrix` is not
+  a row of `everything`: run `flow:authz` for it, then a review with `classes:access-control` to confirm its gaps.
+- The six single-skill flows (`scanner`, `deps`, `cve`, `phishing`, `disclosure`, `authz`) have no gate. What a human does
+  next (start the incident flow, fix the real findings, send the reply) is printed as exact commands in the report under
+  "needs a human" and "how to continue"; the agent sends, blocks and upgrades nothing.
+- `scanner`: SC0 (`r_scan_inputs`) lists the SARIF files (named in the request, else `*.sarif` and `*.sarif.json` under the work
+  folder, at most 20). SC1 (`r_scan_import`) runs `indra review import` on them and stores the new run folder in
+  `review.run_dir`. SC2 calls `sh-scanner-triage run:<run_dir>`. SC4 and SC5 audit the dependencies only when the triage kept a
+  result of class `dependency` (condition `DEP_RESULTS`).
+- `phishing`: one `.eml` file per run. `chk_phish` adds the verdict to `verdicts.txt` (`phishing`, `suspicious` or `benign`).
+- `disclosure`: a finding id in the request (`SH-...`) selects the advisory mode, anything else the triage mode.
 - `sh-publish` is never run by autopilot. The report shows how to run it.
 - `sh-security-review` records the run in the memory vault itself (its Stage 6 runs `indra mem record-run`). Rows E12 and RV4
   (`sh-memory record`) are therefore run only when `mem_recorded` says the run was not recorded; `next_row` skips them otherwise.
@@ -507,7 +557,7 @@ the branch `indra/fixes-<run-id>`) and puts `G1=1 (asked)` or `G1=1 (default)` i
 | G2 | row PU2 (`ask` is `gates` or `always`), only inside an engagement | `An engagement is active. The plan is in <purple dir>/plan.md; read it first. Answering 2 records you as its approver. Run its test cases against the engagement scope now? Each case is one benign, reversible action and every action is logged. 1) No, plan only 2) Yes, run the plan` | 1, 2 | 1 |
 | G3 | rows A6 or HU3 (`ask` is `gates` or `always`), only when the verdict is `malicious` (alert) or `confirmed` (hunt) | `The verdict is <malicious or confirmed>. Start the incident flow (scope, timeline, indicators, a response plan for humans)? The agent takes no response action. 1) Yes 2) No, stop with the triage report` | 1, 2 | 1. The incident flow only writes advice for humans and takes no response action, so starting it without a question (`ask:never`) is within the rules |
 | G4 | row E0 or RV0 (`ask` is `gates` or `always`), when `review.recent` is true | `A security review of this code finished less than 24 hours ago (<review_run_id>). 1) Reuse it 2) Run a new full review` | 1, 2 | 1 |
-| G5 | Step 1 only (no row), when no keyword matched and `ask` is `gates` or `always` | `I could not tell what you want. Which flow? 1) everything 2) review 3) pr 4) threat-model 5) fix 6) retest 7) harden 8) shift 9) alert 10) incident 11) hunt 12) purple 13) coverage 14) rules` | 1 to 14 (the flow name in that position) | 1 (`everything`) |
+| G5 | Step 1 only (no row), when no keyword matched and `ask` is `gates` or `always` | `I could not tell what you want. Which flow? 1) everything 2) review 3) pr 4) threat-model 5) fix 6) retest 7) harden 8) shift 9) alert 10) incident 11) hunt 12) purple 13) coverage 14) rules 15) scanner 16) deps 17) cve 18) phishing 19) disclosure 20) authz` | 1 to 20 (the flow name in that position) | 1 (`everything`) |
 
 ## 8. Budgets and stop conditions
 
@@ -542,8 +592,9 @@ write_report
 from the ledger, the counts, `git diff --stat`, the branch, the skipped and failed rows with their notes, the "needs a human"
 list from the state, the "how to continue" commands, and its two summary sentences, which it writes itself in fixed patterns:
 "The <flow> flow finished <n> of <m> rows; <s> skipped; <k> failed: <ids>." (n counts the done rows and this report row, m
-the rows of the flow) and "Result: <parts>." (verified findings, fixed, rule drafts, coverage gaps, incidents, verdict; "the flow
-found nothing to report" when there is none). In the normal case no `FILL:` line is left. If one is left anyway, replace it by one
+the rows of the flow) and "Result: <parts>." (verified findings, fixed, rule drafts, coverage gaps, incidents, verdict, and for the six single-skill
+flows the result line of the skill's own report, printed by `flow_results`; "the flow found nothing to report" when there is
+none). In the normal case no `FILL:` line is left. If one is left anyway, replace it by one
 plain sentence or delete it (Edit tool on `$AD/REPORT.md`). Never write a status, a count or a list by hand. Then the done-when check:
 
 ```bash
@@ -577,6 +628,10 @@ final_message
 | A done-when check fails | run the check again by hand and print its output (a check that succeeded for the open step prints the same result again and changes nothing); if it fails again record `failed` (`step_end failed ...`) and follow what `step_end` prints. Never mark `done` by reading the skill's summary |
 | `fatal: not a git repository` | `git.is_repo` stays `false`: gate G1 takes answer 2 and no branch is made; flows without code changes are not affected |
 | `jq: command not found` | With python3 and no jq these work through a `python3 -I` fallback: `sget`, `sset`, `ssets`, `r_counts`, `r_wanted` (without jq it uses the starter technique list when it has no verified finding to read), `validate`, `r_fix_pick`, `r_retest_ids` (`vq`), `r_tm_ok` (`json_ok`), `siem_names`, `siem_kind`. These use jq with no fallback, so the flows `shift`, `alert`, `incident` and `hunt` stop at Step 1 without jq (`downgrades`): `s_summary`, `shift_alerts`, `write_handover`, the condition `EVENTS:`, `r_alert_iocs`, `r_incident_iocs`, `r_timeline`. In the other flows the report counts and `needs_human` skip the jq-only lines. The list comes from `grep -n jq` on the prelude. If both jq and python3 are missing: stop with `install jq or python3` |
+| `STOP: no SARIF file is named ...` (flow `scanner`) | make one with the scanner (`indra review import --help` lists the command of each scanner), then name it in the request: `sh-autopilot <work_dir> triage <file.sarif>` |
+| `STOP: no .eml file is named ...` (flow `phishing`) | ask the user to save the reported message as `.eml` with full headers (a forward loses them), then `sh-autopilot check <file.eml>` |
+| `STOP: this indra has no ... command; run: indra update` | run `indra update`, then start again. The probe row P13 shows which of `deps`, `ioc email`, `review import` are missing |
+| A file named in the request became the target | cannot happen: a word that is an existing file is never the target (Step 0.1). Name the folder of the code as well when it is not the current folder |
 | The run folder already exists | Step 0.3 adds an `x` to the run id until it is free. Never reuse or delete an old run folder |
 | A subagent returned nothing (inside sh-security-review) | do nothing yourself; the skill retries once. If `chk_review` still fails, record `failed`, note the stage that is missing (`ls "$RD"`), and go on |
 | `chk_pr` fails after `sh-pr-review` | the run folder is under `$WD/.security-harness/pr-*`; for a PR of another repository it is inside a temporary clone the skill printed. Record `failed`, note `PR run folder not under work_dir`, and print the path the skill gave |

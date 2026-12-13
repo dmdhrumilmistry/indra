@@ -40,20 +40,27 @@ sh-disclosure advisory SH-SQLI-001 run:.security-harness/run-20260105-101500
    of the Claim table in the template with the report's own words. A field the report does not
    give is `not stated`.
 3. **Find the code.** With the Write tool create `disclosures/<date>-<slug>/.search.txt`: up to
-   three lines, each a literal string from the claim (the route path, the parameter name, one
-   distinctive identifier). Then:
+   three lines, each a literal string from the claim: the route path; the parameter name; one
+   distinctive identifier (a file name, function name or command the report names: take the
+   longest). Leave out a string shorter than 4 characters (a parameter called `q` or `id` matches
+   everywhere): search the route and the identifier instead. Then, with `<report folder>` = the
+   folder of the report file (its name only, such as `reports-in`):
 
    ```bash
-   grep -rnF --exclude-dir={.git,node_modules,vendor,dist,build,.security-harness,disclosures} -f disclosures/<date>-<slug>/.search.txt .
+   grep -rnF --exclude-dir={.git,node_modules,vendor,dist,build,.security-harness,disclosures,advisories,"<report folder>"} -f disclosures/<date>-<slug>/.search.txt .
    ```
 
-   Open the handler it leads to. Every `file:line` you write comes from `grep -n` or `cat -n` of one
+   A hit inside a report, a README or a test is the text of a claim, not the code: skip it.
+   Open the handler the code hits lead to. Every `file:line` you write comes from `grep -n` or `cat -n` of one
    file. No hit for any of the three strings: the code is `not found` (table A row 5).
-4. **Verify from the code** (the method of `agents/sh-verifier.md` in this plugin, steps 1 to 6).
+4. **Verify from the code** (the method of `agents/sh-verifier.md` in this plugin, steps 1 to 6; its
+   step 5 tests each guard with the seven bypass rows of `agents/sh-hunter.md` step 4, in the same
+   folder: read that step too).
    Fill the hop table of the template from the entry point to the claimed effect, then answer:
    - PATH: `rebuilt` (you read every hop), `broken at <file:line>`, or `not found`.
    - R (reachable from a registered entry point): `yes <entry point>`, `no`, `unknown`.
-   - W (who controls the input): `anyone`, `signed-in user`, `admin only`, `nobody <where it is set>`.
+   - W (who controls the input): `anyone`, `signed-in user`, `admin or operator only`,
+     `nobody <where it is set>` (the verifier's four labels, word for word).
    - G (guards on every path to the effect): `none`, `holds <file:line>`, `fails <why>`,
      `exists, not fully tested`.
    Judge the code, not the claim: when the code is vulnerable at that place but the report names
@@ -68,14 +75,19 @@ sh-disclosure advisory SH-SQLI-001 run:.security-harness/run-20260105-101500
    grep -l -F '<file>' disclosures/*/assessment.md 2>/dev/null
    ```
 
-   A record is the same issue when it names the same file, a line within 10 of yours, and the same
+   The second command prints nothing and exits 2 when no assessment exists yet: that means "no
+   earlier assessment", not an error. A record is the same issue when it names the same file, a line within 10 of yours, and the same
    operation (the same query, call or check). Its state: the last line of
    `grep -E '"finding": *"<id>"' <run_dir>/retests.jsonl` gives `reproducible` or `fixed`; no line
    means `open`. Write the commands and what they printed under "Duplicates checked".
 6. **Score it** (only when table A will say `valid`). Build the vector with the tests of
    `references/severity-rubric.md` section 2.1, then `indra review cvss '<vector>'`. Copy the score
    and the band. Any other assessment: `Severity: not scored`.
-7. **Decide** with table A, first row that fits. Take the questions from table B.
+7. **Decide** with table A, first row that fits. Questions come from table B only when the
+   assessment is `needs-info`; for every other assessment the "Questions for the reporter" part is
+   `None.` Status comes from this list: `valid` (row 2) `open`; `valid` (row 3)
+   `already fixed in <commit>`; `duplicate` `duplicate of <id> (<state>)`; `invalid` and
+   `needs-info` `waiting for the reporter`.
 8. **Write `assessment.md`** from the template, then `reply.md` with the draft of table C.
 9. **Check both:**
    `indra skills check sh-disclosure:assessment disclosures/<date>-<slug>/assessment.md` and
@@ -119,10 +131,10 @@ sh-disclosure advisory SH-SQLI-001 run:.security-harness/run-20260105-101500
 | # | What you established | Assessment | The file must hold |
 |---|---|---|---|
 | 1 | an earlier finding (not refuted) or assessment covers the same file, a line within 10, the same operation | `duplicate` | the earlier id and run, or the assessment path, and its state |
-| 2 | PATH rebuilt, R yes, W not `nobody`, G `none` or `fails`, and you wrote the request and its effect yourself from the code | `valid` | the hop table, the four-label proof, the vector and score |
+| 2 | PATH rebuilt, R yes, W not `nobody`, G `none` or `fails`, and the Proof part holds a request and its effect that YOU derived from the hop table (not copied from the report; mark it `not sent`: nothing is run) | `valid` | the hop table, the four-label proof, the vector and score |
 | 3 | as row 2 for the version the report names, and HEAD has the guard | `valid` | the same, and `Status: already fixed in <commit>` |
 | 4 | G `holds` on every path, or a hop is broken at `file:line` with no other path, or W is `nobody` | `invalid` | the guard, broken hop or constant with `file:line`, and the reported step that fails |
-| 5 | code not found; or no version stated and HEAD does not match the report; or R `unknown`; or G `exists, not fully tested` | `needs-info` | the numbered questions (table B) |
+| 5 | code not found; or the report states no version and HEAD does not match it (the file, function or parameter the report names is not at HEAD, or the code there does something else); or R `unknown`; or G `exists, not fully tested` | `needs-info` | the numbered questions (table B) |
 | 6 | otherwise | `needs-info` | the numbered questions (table B) |
 
 These are never a reason for `invalid`: the report's tone or a demand for payment; wrong details

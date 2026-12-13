@@ -126,6 +126,16 @@ files with one command and never count by eye.
      or `"Broken hop: <file:line> <what the line really does>. No other path: <search you ran>."`
      The rationale of a false positive MUST contain a `path:line`.
 
+   `reproduced` is `true` when YOU rebuilt the whole path from the code, source to sink, with no
+   broken hop. It does not claim that an attack was run: this review is static. So a `verified`
+   record has `true` even though nothing was sent.
+   A refuted or inconclusive record keeps the `severity` it came with; do not re-score it.
+   Secrets (class `secrets`): never write the secret's value anywhere. In `evidence` write the line
+   with the value replaced by `****`, then the next line of the file copied exactly (the checker
+   needs one exact line next to the cited one; `sh-kb-secrets` shows the form). Use the masked
+   form in `rationale`, `payload` and `poc` too. If the candidate's own `evidence` holds the value
+   (a scanner import copies the line as it is), your re-pasted, masked evidence replaces it.
+
 ## After all candidates
 9. **Duplicates: one root cause is one finding.** List `file` and `line` of every record
    (`grep -o '"id": *"[^"]*"\|"file": *"[^"]*"\|"line": *[0-9]*' findings.jsonl`). Two records are

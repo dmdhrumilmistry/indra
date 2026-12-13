@@ -63,11 +63,15 @@ Do them in order. Keep every command you run: the report lists them.
        "form-links: \([.links[] | select(.kind == "form")] | length)",
        "other-link-hosts: \([.links[].host | select(. != "") | n | select(. != $f and (endswith("." + $f) | not) and (. as $h | $f | endswith("." + $h) | not))] | unique | join(" "))",
        "ask-fields: \([.headers.subject, .bodies[].text, .attachments[].filename] | map(strings | select(test("wire transfer|bank details|banking details|bank account|gift card|payment|invoice|password|verify your account|confirm your account|confidential"; "i"))) | length)",
-       "body-parts: \(.bodies | length)", "attachments: \(.attachments | length)", "notes: \(.notes | length)"
+       "body-parts: \(.bodies | length)", "attachments: \(.attachments | length)", "notes: \(.notes | length)",
+       "recorded-by: \([.authentication.results[]? | .server | select(. != "")] | first // "not shown")",
+       "last-hop-by: \((.received | last | .by) // "not shown")"
      ' phishing/.email-<date>-<slug>.json
    ```
 
-   Check: nine lines, the first starts `from-domain:`. Copy them into your notes. Your signal list
+   Check: eleven lines, the first starts `from-domain:`. Copy them into your notes. OWN-GATEWAY is
+   `yes` when `recorded-by:` and `last-hop-by:` name the same server and it is not `not shown`
+   (the server that received the message is the one that recorded the results); otherwise `no`. Your signal list
    is the ids after `signals:`; when `form-links:` is above 0 add the item `form-link` (the message
    body holds a form). Put each signal in its group (table A).
 4. **Write the indicators file.**
@@ -78,9 +82,14 @@ Do them in order. Keep every command you run: the report lists them.
 
    Check: `test -s phishing/<date>-<slug>.iocs.txt`. If its only line is `No indicators found.`,
    the report says `Indicators: none`. The file holds the sender's side only: the From, Reply-To
-   and Return-Path addresses, the link targets, the attachment hashes (`--public-only` drops
-   targets on private or reserved addresses). The recipients, the mail servers and the text a link
-   shows are left out on purpose: they are not the attacker's.
+   and Return-Path addresses, the link targets, the attachment hashes. `--public-only` drops
+   private and reserved values, so an address or host on a reserved name or range (`.test`,
+   `.example`, `.invalid`, `.local`, `example.com`, `192.0.2.x`, `198.51.100.x`, `203.0.113.x`,
+   `10.x`, `192.168.x`) is NOT in the file: that is expected, do not add it by hand. In the
+   report's Indicators part write what the file holds, then one line
+   `Left out as private or reserved: <n> values` when the command's input had more values than
+   the file. The recipients, the mail servers and the text a link shows are left out on purpose:
+   they are not the attacker's.
 5. **Scope** (with a `source:` argument, or when `indra siem list` shows exactly one source).
 
    ```bash
@@ -143,15 +152,22 @@ another word of the same display name (`Microsoft Outlook` sent from `microsoft.
 | 8 | `display-name-spoof`, or one LURE signal, or `executable-attachment` | `suspicious` | medium |
 | 9 | an AUTH-FAIL signal | `suspicious` | medium |
 | 10 | `reply-to-differs` and ASK `yes` (possible business e-mail compromise) | `suspicious` | medium |
-| 11 | AUTH-PASS `yes`, OWN-LINKS `yes`, ASK `no`, `attachments: 0`, and no LURE, MALWARE or IDENTITY signal | `benign` | high |
-| 12 | AUTH-PASS `yes`, KNOWN-SENDER `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
-| 13 | otherwise (say what is missing: no authentication record, a sender that is not known, a request, an attachment nobody inspected) | `suspicious` | low |
+| 11 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, OWN-LINKS `yes`, ASK `no`, `attachments: 0`, and no LURE, MALWARE or IDENTITY signal | `benign` | high |
+| 12 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, KNOWN-SENDER `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
+| 13 | otherwise | `suspicious` | low |
+
+Row 13: after the row text write `(what is missing: <items>)`, the items taken from this list, each
+one that is true, joined with `; `: `no authentication record` (AUTH-PASS is not `yes`);
+`the results were not recorded by the receiving server` (OWN-GATEWAY `no`);
+`the sender is not known` (KNOWN-SENDER is not `yes`); `the message asks for something` (ASK
+`yes`); `the attachment was not inspected` (`attachments:` above 0); `part of the message was not
+analysed` (`notes:` above 0).
 
 WEAK signals alone never make a message phishing: they are context for the reader, no row uses them.
 Never write `phishing` without the evidence of each signal the row uses. Never write `benign`
 without the cause ("authenticated mail from <domain>, links only to it, no request") and the server
-that recorded the results: if that server is not the reader's own mail gateway, the results can be
-forged and the verdict does not hold. Never write `benign` when `notes:` is above 0 (part of the
+that recorded the results: when OWN-GATEWAY is `no`, the results may have been written by the
+sender and the verdict does not hold (rows 11 and 12 do not fit). Never write `benign` when `notes:` is above 0 (part of the
 message was not analysed): use row 13. Passing authentication proves which domain sent the
 message, not that the domain is honest: an attacker passes it on a domain they own. That is why
 rows 11 and 12 ask for more, why an attachment needs a known sender (its content is not inspected),
@@ -167,14 +183,17 @@ confirms it with the sender through a channel they already had.
 | an attachment hash in endpoint events | the file is on a host | host, time; set `Needs a human now: yes` |
 | nothing | no evidence in this source (it may not hold mail or proxy logs) | `No hits in <source> for <n> indicators over 30d` |
 
-`Needs a human now` is also `yes` whenever the verdict is `phishing`.
+`Needs a human now`: `yes` when the verdict is `phishing`; `yes` when the verdict is `suspicious`
+and the message has an attachment, ASK is `yes`, or a Scope row above says so; otherwise `no`.
+With no Scope (no sweep ran), the rows of table D that apply to "users from Scope" are written
+with `none (Scope not checked)` in "Applies to".
 
 ### D. Recommended actions (for a human; this skill does none of them)
 
 | Verdict | Action | Applies to | Blast radius | Undo |
 |---|---|---|---|---|
 | phishing | Quarantine or remove the message in every mailbox that got it (search by Message-ID) | Message-ID, sender | recipients lose this one message | release it from quarantine |
-| phishing | Block the sender address, unless it is at a To or Cc domain (a spoofed colleague: the address is real). Block the whole domain only when it is not a shared mail provider | sender | its mail is rejected for everyone | remove the block entry |
+| phishing | Block the sender address, unless it is at a To or Cc domain (a spoofed colleague: the address is real). Block the whole domain only when you can show it is not a shared mail provider (the domain is not one of gmail, googlemail, outlook, hotmail, live, yahoo, icloud, proton, gmx, aol, zoho, mail.com); when you cannot tell, block the address only and write `UNKNOWN: whether to block the whole domain` | sender | its mail is rejected for everyone | remove the block entry |
 | phishing | Block the host of each link target at the web proxy or DNS filter: the address after `->` in the Links part, never the text shown before it (a real site used as bait). For a shared service (file sharing, URL shortener, CDN) block the full URL only | link targets | everyone loses that host | remove the block entry |
 | phishing | Add the attachment hashes to the endpoint block list and search endpoints for them | SHA-256 values | the file cannot run anywhere | remove the hash |
 | phishing | For each user whose machine contacted a link host (Scope): reset the password, end the sessions, review sign-ins since the first contact | users from Scope | the user is signed out | none: a reset cannot be undone |
@@ -204,7 +223,7 @@ File: {{eml path}}. Analysed {{date}} (UTC). Source: {{siem name or none}}.
 - First hop outside private address space: {{the Received line marked `*`: ip and host, or not shown}}
 
 ## Authentication
-SPF: {{result}}. DKIM: {{result}}. DMARC: {{result}}. As recorded by: {{the server after `by` in the Authentication part, or not shown}}.
+SPF: {{result}}. DKIM: {{result}}. DMARC: {{result}}. As recorded by: {{the `recorded-by:` value of step 3}}. Received by: {{the `last-hop-by:` value}}. OWN-GATEWAY: {{yes|no}}.
 AUTH-PASS: {{yes|no|not shown}}. OWN-LINKS: {{yes|no}}. ASK: {{yes|no|not shown}}. KNOWN-SENDER: {{yes|no|not shown}}.
 
 ## Signals
@@ -232,7 +251,7 @@ Nothing was blocked, deleted or sent by this triage.
 {{what was not looked at and why: no data source, no readable body, the domain's age, the attachment's content, every line under Notes in the analysis; or: Nothing was left out.}}
 
 ## Commands
-{{every command you ran, one per line}}
+{{every command you ran, one per line; a command that spans several lines (the jq programs) is written on one line, or as "the jq command of step 3 on <file>"}}
 
 Overall verdict: {{phishing|suspicious|benign}}
 ```

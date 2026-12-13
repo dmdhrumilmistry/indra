@@ -116,10 +116,19 @@ the map, and `since:<ref>` reviews only what changed, so repeat reviews cost far
 - `sh-purple-team`: validates your detections. Plans a benign, reversible test case per ATT&CK technique, and runs test actions only inside an authorized engagement. Without one it only plans.
 - `sh-hardening`: an ordered, verifiable fix plan from findings, a threat model and detection gaps, with the detection and response gaps included.
 
+## Everyday security work
+
+- `sh-scanner-triage`: takes the SARIF output of any scanner (Semgrep, CodeQL, Trivy, Gitleaks...), imports it with `indra review import`, and decides each result against the code: real, false positive or needs a runtime check, with duplicates merged and noisy rules named.
+- `sh-dependency-audit`: lists every pinned package, looks up known vulnerabilities (`indra deps audit`, online through OSV or offline), decides with evidence which ones affect this code, and writes an upgrade plan. It changes no manifest.
+- `sh-cve-response`: for one CVE, GHSA id or vendor advisory: are we affected (per target), is there a sign it was used here, what to do now and what fixes it, and a detection idea.
+- `sh-phishing-triage`: static triage of a saved `.eml` (`indra ioc email`): headers, authentication results, links, attachments, a verdict from a decision table, the indicators, and drafts for the reply. It opens no link and sends nothing.
+- `sh-disclosure`: triages a vulnerability report from a researcher against the code (valid, invalid, duplicate or needs-info) with a reply draft, or writes a security advisory for a fixed finding.
+- `sh-authz-matrix`: one row per route: authentication, role, object ownership, state change, and the gap, each with the `file:line` that shows it. The gaps feed the access-control hunt.
+
 ## Fix and autopilot
 
 - `sh-fix`: turns verified findings into root-cause fixes with a regression test for each, on a branch. It never commits to the default branch and never pushes.
-- `sh-autopilot`: takes any security request, picks a flow (everything, review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple) and runs the other skills in order, with a check after each step, a ledger, `resume` and `dry-run`. See the [autopilot guide](../../docs/guides/autopilot.md).
+- `sh-autopilot`: takes any security request, picks a flow (everything, review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple, scanner, deps, cve, phishing, disclosure, authz) and runs the other skills in order, with a check after each step, a ledger, `resume` and `dry-run`. See the [autopilot guide](../../docs/guides/autopilot.md).
 
 Every skill ends with a Contract block (call with, needs, writes, done when, never, then). The autopilot does not read these blocks while it runs: the done-when checks in its flow data were written from them.
 
