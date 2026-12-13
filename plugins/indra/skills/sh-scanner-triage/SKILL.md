@@ -59,13 +59,23 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
    c. Append each finished record as ONE JSON line to `$R/verdicts-<nn>.jsonl`. Do not write
       `verified.jsonl` yet. To correct a record later, append the corrected line: the last line for an
       id wins.
+   d. `verification.reproduced` follows the verifier's definition: `true` when you rebuilt the whole
+      path from the code. It does not say an attack was run: none is. A `false-positive` record keeps
+      the severity it was imported with.
+   e. A result of class `secrets`: the imported `evidence` may hold the value. Your record replaces
+      it with the masked form (last row of the list under table A); never repeat the value.
    Check: `python3 "$R/triage-helper.py" next` counts the batch as done.
 5. **Repeat steps 3 and 4** until the helper prints `0 to do`. Never give a result a verdict you did
    not check. Out of time: table B.
 6. **Duplicates.** Do the verifier's step 9 over the records that are `verified` or `needs-runtime`:
    same `file`, lines within 3, same sink (two tools reporting one line is the usual case). Keep one;
-   append the others again with `status: "false-positive"` and a rationale that starts
-   `duplicate of <kept id>:`. The kept record is never a `false-positive` itself.
+   append the others again, to the newest `$R/verdicts-<nn>.jsonl`, with `status: "false-positive"`
+   and a rationale that starts `duplicate of <kept id>:`. The kept record is never a
+   `false-positive` itself.
+   Then count: `python3 "$R/triage-helper.py" status` prints the records per status and lists every
+   id with its status. Compare the list with your decisions, id by id: a record whose status is not
+   what you decided (a script or a copied line that wrote `verified` everywhere is the usual cause)
+   is corrected now, by appending the right line.
 7. **Assemble and check.**
 
    ```bash
@@ -78,8 +88,10 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
 8. **Report.** Spawn ONE `sh-reporter` with `run_dir` (without subagents: follow
    `<plugin_root>/agents/sh-reporter.md`), then `indra review check "$R" --stage report`. Then:
    `python3 "$R/triage-helper.py" summary` writes `$R/reports/scanner-triage.md`: tool and rule come
-   from each candidate's `scanner` field, the inputs and skipped results from `import.json`. Open it and
-   replace the two `{{...}}` placeholders (under Summary and Not checked). Do not retype numbers.
+   from each candidate's `scanner` field in `findings.jsonl`, the inputs and skipped results from
+   `import.json`. Open it and replace the two `{{...}}` placeholders (under Summary and Not
+   checked). Every number in your Summary lines is copied from the `Result:` line, the "By tool"
+   table or the "Skipped at import" line of that same file: do not count anything yourself.
 9. **Check:** `indra skills check sh-scanner-triage "$R/reports/scanner-triage.md"`. Fix what it names,
    at most three rounds.
 10. **Tell the user:** the `Result:` line, each verified id with its severity, the rules listed under
@@ -141,7 +153,11 @@ cand = lines(os.path.join(R, "findings.jsonl")); files = sorted(glob.glob(os.pat
 last = {}
 for p in files:
     for r in lines(p): last[r["id"]] = r
-if cmd == "next":
+if cmd == "status":
+    c = collections.Counter(r.get("status") for r in last.values()); print(dict(c), "| no verdict yet:", len([f for f in cand if f["id"] not in last]))
+    for f in cand:
+        r = last.get(f["id"]); print(f["id"], (r or {}).get("status", "NO VERDICT"), "%s:%s" % (f.get("file"), f.get("line")))
+elif cmd == "next":
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     todo = sorted([f for f in cand if f["id"] not in last], key=lambda f: (order.get(f.get("severity"), 5), f.get("file", ""), f.get("line", 0)))
     print("%d done, %d to do. This batch goes to: verdicts-%02d.jsonl" % (len(last), len(todo), len(files) + 1))

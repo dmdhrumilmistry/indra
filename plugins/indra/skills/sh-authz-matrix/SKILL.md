@@ -39,34 +39,54 @@ establish is `unknown`: never fill a cell from the route's name or from what suc
      `jq -r '.entry_points[] | [.method, .path, .handler, .file, .line, .auth_required] | @tsv' <run_dir>/codebase-map.json`
      (no `jq`: read the file with the Read tool).
    - Without one: run the patterns of `references/attack-surface-checklist.md` section 6 for the
-     stack (in this plugin's folder), or the general one:
+     stack (in this plugin's folder) with `G` (that file names `rg` or `graft grep`; here use `G`
+     with the same pattern), or the general one:
      `G '@[A-Za-z_.]*(route|get|post|put|patch|delete)\(|router\.(get|post|put|patch|delete|use)\(|@(Get|Post|Put|Patch|Delete|Request)Mapping|Route::(get|post|put|patch|delete)|resources? :' .`
-   Confirm each handler's line with `grep -n '<handler name>' <file>` (a map can be stale).
-   Write one row per route: method, path, handler `file:line`. Count them: this is N.
+   Confirm each handler's line with `grep -n '<handler name>' <file>` or `cat -n` of that one file
+   (a map can be stale).
+   The path is the FULL path: join the prefix of the router the route hangs on with the route's
+   own path. Where the prefix is set: Flask `Blueprint(..., url_prefix=)` or
+   `register_blueprint(..., url_prefix=)`; Express `app.use('/x', router)`; FastAPI
+   `APIRouter(prefix=)` or `include_router(..., prefix=)`; Spring a class-level `@RequestMapping`;
+   Rails `namespace` or `scope`; Laravel `Route::prefix`; Django `path('x/', include(...))`.
+   Write one row per method AND path: a route registered for GET and POST is two rows; a route
+   with no method named is one GET row. Count the rows: this is N.
    Check: N is above 0. If it is 0, stop and say that no route was found, with the commands tried.
 3. **Group the routes.** Each route gets a group: the first path segment (`/invoices/...` is
    `invoices`; under `/api/v1/` take the segment after it). Routes of one group are siblings.
 4. **Authentication cell.** For each route apply section 7 of `attack-surface-checklist.md`
-   (first matching row). The evidence:
+   (first matching row). Where that section and this step differ, this step wins: a case you
+   cannot tell is `unknown` (not `no`), and a gate counts only with its rejecting line. The evidence:
    `grep -n -B6 '<handler name>' <file>` (decorators and annotations above the handler) and once
    for the whole target
    `G 'before_request|before_app_request|app\.use\(|add_middleware|MIDDLEWARE|SecurityFilterChain|authorizeHttpRequests|before_action|->middleware\(|\.Use\(|UseAuthentication|RequireAuthorization|dependencies=' .`
    Open each gate function once and find the line where it rejects (returns 401 or 403, raises,
    aborts or redirects to sign-in). No rejecting line: the gate does not count.
-   Cell: `yes <file:line> <gate name>`, `no`, or `unknown`.
+   Then read how the gate learns who the caller is. It is WEAK when it accepts an identity
+   without proof: a token decoded with the signature check off (`verify_signature` False,
+   `verify=False`, algorithm `none`, `jwt.decode` without a key, `ignoreExpiration`), a user id
+   or role read from a header, cookie or body field the client sets (`X-User-Id`, `X-Role`), or a
+   comparison with a constant that is in the code.
+   Cell: `yes <file:line> <gate name>`, `weak <file:line> <gate name>: <why>` (the line is the
+   one that skips the proof), `no`, or `unknown`.
 5. **Role cell.** In the handler and its decorators:
    `grep -nE 'admin|role|permission|is_staff|is_superuser|has_perm|hasRole|hasAuthority|authorize|can\(|policy|scope' <file>`
    A check counts when failing it rejects the request. Cell: `<role or permission> <file:line>`
    or `none`.
 6. **Object cell.** Does the route take an object id? Yes when the path has a variable segment
-   (`<...>`, `{...}`, `:name`) or the handler reads `id`, `ids`, `uuid`, `pk` or `key` from the
-   request. No: the cell is `n/a`. Yes: find the line that loads or changes the object, then
+   (`<...>`, `{...}`, `:name`) or the handler reads `id`, `ids`, `uuid`, `pk`, `key` or a file or
+   record name from the request, AND the handler uses that value to load or change a stored
+   record or file. A value that only picks public reference data (a currency code, a language, a
+   page number, a format) or is passed on to another service is not an object: the cell is
+   `n/a (not a stored object: <file:line>)`. No value at all: `n/a`. Yes: note the RESOURCE (the
+   table, model or folder named on the line that loads or changes it, and the id parameter's
+   name), then
    answer: is the caller (`current_user`, `g.user`, `req.user`, `request.user`, the session's user
    id, a tenant or org id) inside that query, or compared with the loaded object before it is
    returned or changed? Cell: `owner <file:line>`, `tenant <file:line>`, `none`, or `unknown`
    (the load goes through a helper you could not read).
 7. **State cell.** `yes` when the method is POST, PUT, PATCH or DELETE, or the handler writes:
-   `grep -nE 'INSERT|UPDATE|DELETE|\.save\(|\.delete\(|\.create\(|\.update\(|\.commit\(|\.write\(|subprocess|send_mail' <file>`
+   `grep -nE 'INSERT|UPDATE|DELETE|\.save\(|\.delete\(|\.create\(|\.update\(|\.commit\(|\.write\(|send_mail' <file>`
    inside the handler's lines. Otherwise `no`.
 8. **Gap cell:** table A, first row that fits, for every route.
 9. **Write both files** from the templates. `Gaps:` counts the cells that start with `GAP:`.
@@ -92,14 +112,20 @@ More than 200 routes: work file by file and write rows as you go. Never sample.
 | # | The route shows | Gap cell |
 |---|---|---|
 | 1 | public by design: sign-in, sign-out, sign-up, password reset (request or confirm), a health or status check, static files, or a webhook that checks a signature or secret (cite the check) | `none (public by design: <which>)` |
-| 2 | Authentication `no` and State `yes` | `GAP: state-changing route without authentication` |
-| 3 | Authentication `no` and the handler reads stored data (cite the query or file read) | `GAP: reads stored data without authentication` |
-| 4 | Object `none`, and a sibling on the same resource has `owner` or `tenant` | `GAP: no ownership check; sibling <METHOD path> has one at <file:line>` |
-| 5 | Object `none`, no sibling has one, and the resource's model or table has a column `owner_id`, `user_id`, `account_id`, `tenant_id`, `org_id` or `created_by` (cite the line) | `GAP: no ownership check on a resource with an owner column (<file:line>)` |
-| 6 | the path is under `/admin`, `/internal`, `/manage`, `/management`, `/ops`, `/debug` or `/actuator`, or the handler's file or name contains `admin`; Role is `none`; a sibling in that group has a role check | `GAP: admin route without the role check its siblings carry (<METHOD path> at <file:line>)` |
-| 7 | as row 6, and no sibling has a role check | `GAP: admin route with no role check` |
-| 8 | Authentication, Role or Object is `unknown`; or row 5 could not be settled because no model or schema was found | `unknown: <which cell, and what is missing>` |
-| 9 | otherwise | `none` |
+| 2 | Authentication starts with `weak` | `GAP: authentication can be passed without proof (<file:line>)` |
+| 3 | Authentication `no` and State `yes` | `GAP: state-changing route without authentication` |
+| 4 | Authentication `no` and the handler reads stored data (cite the query or file read) | `GAP: reads stored data without authentication` |
+| 5 | Object `none`, and another route on the same resource has `owner` or `tenant` | `GAP: no ownership check; sibling <METHOD path> has one at <file:line>` |
+| 6 | Object `none`, no route on the same resource has one, and the resource's model or table has a column `owner_id`, `user_id`, `account_id`, `tenant_id`, `org_id` or `created_by` (cite the line) | `GAP: no ownership check on a resource with an owner column (<file:line>)` |
+| 7 | the path is under `/admin`, `/internal`, `/manage`, `/management`, `/ops`, `/debug` or `/actuator`, or the handler's file or name contains `admin`; Role is `none`; a sibling in that group has a role check | `GAP: admin route without the role check its siblings carry (<METHOD path> at <file:line>)` |
+| 8 | as row 7, and no sibling has a role check | `GAP: admin route with no role check` |
+| 9 | Object `none`, no route on the same resource has a check, and no model, table or schema for the resource was found | `unknown: Object: no model or schema found for <resource>` |
+| 10 | Authentication, Role or Object is `unknown` | `unknown: <which cell, and what is missing>` |
+| 11 | otherwise | `none` |
+
+"The same resource" (rows 5, 6 and 9): two routes whose load lines name the same table, model or
+folder, or whose id parameter has the same name (`invoice_id`), in ANY group. "Sibling" (rows 7 and
+8): a route of the same group (step 3).
 
 A gap is what the code shows, not a verdict: a check may live in a layer you did not find. That is
 why step 11 hands it to the hunt. Not covered by this matrix: mass assignment, roles taken from
@@ -124,7 +150,7 @@ Unknown: {{N}}
 ## Matrix
 | Method | Path | Handler | Authentication | Role | Object | State | Gap |
 |---|---|---|---|---|---|---|---|
-| {{GET}} | `{{/path}}` | {{name file:line}} | {{yes file:line gate \| no \| unknown}} | {{role file:line \| none}} | {{owner file:line \| tenant file:line \| none \| n/a \| unknown}} | {{yes\|no}} | {{table A cell}} |
+| {{GET}} | `{{/path}}` | {{name file:line}} | {{yes file:line gate \| weak file:line gate: why \| no \| unknown}} | {{role file:line \| none}} | {{owner file:line \| tenant file:line \| none \| n/a \| unknown}} | {{yes\|no}} | {{table A cell}} |
 
 ## Gaps
 {{for each GAP cell: the route, table A row number, and the lines that show it pasted under their file:line (the handler's decorators, the load line, the sibling's check); or: None.}}
@@ -146,12 +172,13 @@ Unknown: {{N}}
    "auth": {"required": true, "evidence": "app/invoices.py:57", "note": "@login_required"},
    "role": {"check": "none", "evidence": ""},
    "object": {"takes_id": true, "check": "none", "evidence": ""},
-   "gap": "GAP: no ownership check; sibling DELETE /invoices/<int:invoice_id> has one at app/invoices.py:73", "gap_row": 4}
+   "gap": "GAP: no ownership check; sibling DELETE /invoices/<int:invoice_id> has one at app/invoices.py:73", "gap_row": 5}
  ],
  "gaps": 1, "unknown": 0}
 ```
 
-`auth.required` is `true`, `false` or `null` (unknown). `source` is `codebase-map` or `grep`;
+`generated` is what `date -u +%FT%TZ` prints. `auth.required` is `true`, `false` or `null`
+(unknown); for a `weak` gate it is `true` and `auth.note` starts with `weak:`. `source` is `codebase-map` or `grep`;
 `run` is the run id or `null`. `gap` is the table A cell, word for word as in the Markdown.
 
 ```output-check
@@ -211,9 +238,12 @@ Unknown: 0
 | POST | `/login` | login app/accounts.py:13 | no | none | n/a | yes | none (public by design: sign-in) |
 ```
 
-Row 1 of the matrix is table A row 4 (the DELETE sibling has `owner_id` in its query). Row 4 takes
-an id with Object `none`: rows 4 and 5 of table A do not fit (no sibling with an owner check, the
-users table has no owner column), row 6 does. `/login` is table A row 1, so row 2 is never reached.
+Row 1 of the matrix is table A row 5 (the DELETE route on the same resource has `owner_id` in its
+query). Row 4 takes an id with Object `none`: rows 5 and 6 of table A do not fit (no route on the
+users resource has an owner check, the users table has no owner column), row 7 does. `/login` is
+table A row 1, so row 3 is never reached. Had `login_required` decoded a token with the signature
+check off, every cell that names it would read `weak app/auth.py:<line> login_required: signature
+not verified` and those routes would be table A row 2.
 
 ## If something fails
 
