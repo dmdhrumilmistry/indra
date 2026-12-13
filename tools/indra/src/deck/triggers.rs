@@ -1246,6 +1246,12 @@ mod tests {
             "builtins = false\n[[harness]]\nname = \"h\"\n[[runner]]\nname = \"echo\"\ncommand = \"echo\"\nargs = [\"{{prompt}}\"]\n[[runner]]\nname = \"fake\"\ncommand = \"echo\"\nargs = [\"{{prompt}}\"]\nformat = \"claude-stream-json\"\n{}",
             toml_text
         )
+        // On Windows the canonical path is a verbatim one (`\\?\C:\...`), where `/` is not a
+        // separator: join with the platform's own.
+        .replace(
+            "@WORK@/",
+            &format!("{}{}", work.display(), std::path::MAIN_SEPARATOR),
+        )
         .replace("@WORK@", &work.display().to_string());
         let file: ConfigFile = toml::from_str(&text).unwrap_or_else(|e| panic!("{}\n{}", e, text));
         let opts = LoadOptions {
