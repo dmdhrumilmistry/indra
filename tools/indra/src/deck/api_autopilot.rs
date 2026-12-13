@@ -1810,6 +1810,7 @@ not a row\n";
     #[tokio::test]
     async fn run_ids_and_confinement() {
         let (app, dir, tc) = fixture("confine");
+        let _ = &tc; // used only in the Unix part below
         for (id, want) in [
             ("..", StatusCode::BAD_REQUEST),
             ("../outside", StatusCode::FORBIDDEN),
