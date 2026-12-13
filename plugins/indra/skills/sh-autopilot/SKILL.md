@@ -7,6 +7,20 @@ allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Skill, Task, Agent
 
 # Autopilot
 
+## Quick start
+
+```
+/sh-autopilot secure this repo                      review, attack surface, fixes on a branch, retests, detections, hardening
+/sh-autopilot start my shift source:wazuh           summary, what changed, silent hosts, triage, a handover note
+/sh-autopilot handle the Webshell alert on web-01 source:wazuh
+/sh-autopilot dry-run secure this repo              only print the plan
+/sh-autopilot resume                                continue the last unfinished run
+```
+
+One request in, one report out: `autopilot/<run-id>/REPORT.md`, with every step in `steps.md`. Add
+`ask:never` to take every default without questions. It never pushes, never deploys a rule and never
+takes a response action.
+
 You are a runner, not a thinker. You follow this file top to bottom. Every step has a command or a
 file test that says whether it worked. Where a choice exists, a table gives it. If a table does not
 cover the case, take the row marked "otherwise" and write it in the ledger. Do not invent steps.
@@ -94,6 +108,10 @@ AD="<work_dir>/autopilot/<run-id>"; . "$AD/prelude.sh"
 5. Run the done-when check the row printed (a `chk_*` function, `test` command or function). Exit code 0
    means `done`, anything else `failed`. Never decide this by reading a skill's own summary. The `chk_*`
    functions read the open step themselves: give them no number.
+   With a newer indra (`has.skillcheck` is `true`) a `chk_*` function also runs the called skill's own
+   output check (`indra skills check <skill> <file>`). When it prints `output check failed`, the lines
+   under it name exactly what is missing in that file: for a row that will be retried, add them to the
+   retry's arguments as `fix: <those lines>`.
 6. Close the row. `step_end` reads the open step, so it needs no number and no flow step id:
 
    ```bash
@@ -209,7 +227,7 @@ cat > "$AD/state.json" <<'EOF'
  "gh":false,"has_source":false,"engagement":false,"skills_root":"","plugin_root":"","go_incident":false,
  "git":{"is_repo":false,"branch":"","default_branch":"","head":"","dirty":false},
  "siem_config":"","siem":[],"source":"","source_kind":"","source_given":"",
- "has":{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false},
+ "has":{"timeline":false,"compare":false,"silent":false,"maps":false,"stix":false,"skillcheck":false},
  "review":{"exists":false,"run_dir":"","has_verified":false,"has_threat_model":false,"recent":false,"reuse":false},
  "detections":{"has_rules":false},
  "pr":"","fix_ok":false,"fix_branch":"","verdict":"","alert_time":"","purple_ok":false,
@@ -280,7 +298,7 @@ probe_all
 | P8 | `[ -n "${INDRA_ENGAGEMENT:-}" ]` | `engagement` |
 | P9 | `cat <target>/.security-harness/latest`, then `verified.jsonl` there, `verified.jsonl` newer than 24 hours (`find -mmin -1440`), `threat-model.json` in the run or in `<target>/.security-harness/` | `review.exists`, `review.run_dir`, `review.has_verified`, `review.recent`, `review.has_threat_model` |
 | P10 | `find "$WD/detections"` for `*.yml` or `*.yaml` | `detections.has_rules` |
-| P11 | `indra siem timeline\|compare\|silent --help`, `indra detect maps --help`, `indra ioc extract --help` containing `stix` | `has.timeline`, `has.compare`, `has.silent`, `has.maps`, `has.stix` |
+| P11 | `indra siem timeline\|compare\|silent --help`, `indra detect maps --help`, `indra ioc extract --help` containing `stix`, `indra skills check --help` | `has.timeline`, `has.compare`, `has.silent`, `has.maps`, `has.stix`, `has.skillcheck` |
 | P12 | the request: a `https://github.com/<o>/<r>/pull/<n>` URL, else a number after `pr`, `pull` or `pull request` | `pr` |
 
 Read the output:

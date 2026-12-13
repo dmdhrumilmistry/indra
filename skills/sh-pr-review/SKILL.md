@@ -7,6 +7,37 @@ allowed-tools: Read, Write, Grep, Glob, Bash, Task, Skill
 
 # PR Security Review
 
+## Quick start
+
+```
+review PR 42                                        this repository's PR 42; asks before posting
+review https://github.com/acme/api/pull/7           a PR in any repository you can read
+review this PR --dry-run                            everything except posting and the commit status
+review PR 42 --fail-on=high                         only high and critical findings fail the check
+```
+
+Out come inline review comments on the PR, one summary comment, and a commit status
+`security/pr-review` (`success`, `failure` or `error`), after you confirm. Files are in
+`.security-harness/pr-<n>-<timestamp>/`: `review/triage.json`, `review/verdict.json`, `reports/REVIEW.md`.
+
+## Step index (do the phases in this order; each is a section below)
+
+| # | Phase | What you do | Stop here when |
+|---|---|---|---|
+| 0 | Resolve the PR | Find the repository, number, head commit; fetch the patch; make the run folder; set the status to `pending` (not with `--dry-run` or `--no-status`) | The PR cannot be read: set `error`, report, stop |
+| 1 | Triage | Index the diff, map changed paths and added lines to classes, pick the tier, load what is already posted and cached | Tier 0: write the reports, set `success`, stop. Unchanged PR: fast path |
+| 2 | Scoped recon | Tier 2 and 3 only: map the code around the change | |
+| 3 | Routed hunting | One hunter per class that fired, on the changed lines and their callers | |
+| 4 | Verification | Tier 2 and 3: refute or confirm each candidate | |
+| 5 | Chains | Tier 3, `--chains`, or 4 or more findings | |
+| 6 | Assemble | Decide introduced, aggravated or pre-existing for each finding; apply `--fail-on` and the confidence floor of 80; write `verdict.json` and `REVIEW.md` | |
+| 7 | Post and set the status | Show the payload; post only after an explicit yes (or `--ci` with `SH_PR_REVIEW_AUTOPOST=1`); set the final status | `--dry-run`: print the payload, post nothing, set nothing |
+| 8 | Write the cache | Store this run for the next push | `--no-cache` |
+| 9 | Final step | Close the metrics run, join the audit trail, print the summary | |
+
+The tier comes from the table in `pr-review-mapping.md`, never from your own impression of the diff.
+When a rule in a phase section and this index disagree, the phase section wins.
+
 ## Current state
 
 - Repo: !`gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo "(gh unavailable or not a GitHub repo)"`
@@ -698,6 +729,20 @@ findings and push, which re-runs the check. Do not leave them to infer it from a
 If the repo does not yet require this check, add one line after the summary:
 *"`security/pr-review` is not a required check on this repo. See 'Enforcing the check' in
 pr-review-mapping.md to make it one."* Say it once, not on every run.
+
+## Check your work (before the final message)
+
+Run each line. Every one must hold; if one does not, fix it or report it as the reason the run is incomplete.
+
+| Check | Command or test |
+|---|---|
+| Triage was written | `test -s <LOG_DIR>/review/triage.json` |
+| A verdict exists (every tier, Tier 0 included when the Tier 0 section says so) | `test -s <LOG_DIR>/reports/REVIEW.md` |
+| The status is not left at `pending` (skip with `--dry-run` or `--no-status`) | `gh api "repos/$REPO/commits/$HEAD_SHA/statuses" --jq '[.[]|select(.context=="security/pr-review")][0].state'` prints `success`, `failure` or `error` |
+| Every posted finding is anchored to a line the PR added | each inline comment's `path` and `line` are in `review/diff-index.json` |
+| Nothing was posted without a yes | you asked and got an explicit yes, or both `--ci` and `SH_PR_REVIEW_AUTOPOST=1` were set |
+| Only introduced or aggravated findings at or above `--fail-on` with confidence 80 or more set `failure` | compare `verdict.json` with the status |
+| The metrics run is closed | the `indra review metrics finish` command of the Final step ran |
 
 ## Important
 
