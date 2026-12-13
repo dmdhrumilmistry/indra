@@ -24,8 +24,7 @@ one small binary that runs and watches them.
 | Gemini CLI | `gemini extensions install https://github.com/dmdhrumilmistry/indra` |
 | Codex, opencode, others | clone this repository, then `indra skills install --to agents` |
 
-**The `indra` binary** (one file; optional for reviews, needed for the console, memory, SIEM and
-detection tools):
+**The `indra` binary** (one file; optional for reviews, needed for the console, memory and SIEM tools):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.sh | sh    # Linux, macOS
@@ -55,16 +54,10 @@ Or hand the whole job to the autopilot, which runs the skills in order and check
 /sh-autopilot secure this repo dry-run        # print the steps, run nothing
 ```
 
-Call one skill by name when you know which you want, for example `/sh-security-review .`,
-`/sh-detection-rules`, `/sh-log-triage` or `/sh-fix`.
+Call one skill by name when you know which you want (`/sh-security-review .`, `/sh-detection-rules`,
+`/sh-log-triage`, `/sh-fix`). Open the console to launch and watch agents with `indra serve --open`.
 
-Open the console to launch and watch agents:
-
-```bash
-indra serve --open
-```
-
-Results of a review are in `<target>/.security-harness/<run-id>/reports/`. More: [docs/usage.md](docs/usage.md).
+A review writes its results to `<target>/.security-harness/<run-id>/reports/`. More: [docs/usage.md](docs/usage.md).
 
 ## Remove
 
@@ -89,7 +82,6 @@ Every path and step: [docs/uninstall.md](docs/uninstall.md).
 | The pipeline, what is inside, adding a class | [docs/how-it-works.md](docs/how-it-works.md) |
 | Pull request review | [docs/pr-review.md](docs/pr-review.md) |
 | Blue team: detections, triage, hunting, incidents | [docs/guides/blue-team.md](docs/guides/blue-team.md) |
-| Live testing inside a written scope | [docs/guides/engagements.md](docs/guides/engagements.md) |
 | The `indra` CLI and console | [docs/cli-overview.md](docs/cli-overview.md), [tools/indra/README.md](tools/indra/README.md) |
 | Knowledge bases and their updates | [docs/guides/knowledge-base.md](docs/guides/knowledge-base.md), [docs/knowledge-base-updates.md](docs/knowledge-base-updates.md) |
 | Packaging, architecture, what is next | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md), [docs/architecture.md](docs/architecture.md), [docs/checklist.md](docs/checklist.md) |
