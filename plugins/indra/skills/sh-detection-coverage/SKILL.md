@@ -224,6 +224,7 @@ Backlog:
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-detection-coverage/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | `indra detect coverage` exits 1 with "no rule files" | Every wanted id is `missing`; write the report without the layer |
 | `--navigator` path's folder does not exist | `mkdir -p detections/coverage` first |
 | No source, or `indra siem test <name>` fails | Telemetry `not checked` for every row; skip the backtest; say so under Not checked |
@@ -234,6 +235,6 @@ Backlog:
 - **Call with:** `[<rules folder, default detections>] [from:threat-model|findings|engagement|techniques:T1059,T1110] [source:<siem name>]`
 - **Needs:** `command -v indra`; rule files (`find detections -name '*.yml' | head -1`; with none, `indra detect coverage` exits 1 and every wanted technique counts as missing); with `source:` the source answers (`indra siem test <name>`).
 - **Writes:** `detections/coverage/<date>-coverage.md` and `detections/coverage/<date>-layer.json` (ATT&CK Navigator layer).
-- **Done when:** `test -n "$(find detections/coverage -name '*-coverage.md' -newer <file touched before the call>)"` exits 0; the gaps are `indra detect coverage detections --want <ids> --json | jq -r '.wanted[]|select(.status!="covered")|.technique'`.
+- **Done when:** `test -n "$(find detections/coverage -name '*-coverage.md' -newer .indra-start)"` exits 0; the gaps are `indra detect coverage detections --want <ids> --json | jq -r '.wanted[]|select(.status!="covered")|.technique'`. `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
 - **Never:** writes no rules and changes nothing in a SIEM.
 - **Then:** `sh-detection-rules` for the top backlog items (one technique per call); `sh-hardening` for risks that will not get a detection soon.

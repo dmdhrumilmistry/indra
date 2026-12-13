@@ -35,7 +35,10 @@ mask values in notes and reports (`AKIA****`, `<REDACTED>`).
 
 Work through every step. Write each hit into your work list as `file:line`, and close each one as
 `found`, `clean` or `inconclusive` before you finish. Never copy a secret value into your notes, the
-finding or the ledger: write the name, the file and line, and a masked value.
+finding or the ledger: write the name, the file and line, and a masked value. In `evidence`, write
+the masked line and then the neighbouring line of the file (the one before or after) copied exactly:
+`indra review check` passes when ANY one evidence line occurs word for word in the file near the
+cited line, so masking the value is compatible with the check.
 
 1. **Find assignments and provider prefixes.** Run with ignore rules off, so hidden and build folders
    are included (`grep -r` does that; with ripgrep add `-uu`). Graft form: `graft grep "<pattern>" --json`.
@@ -150,6 +153,10 @@ The safe near-twin of line 9, and the ledger block for the whole file once it is
 | A secret written to logs or returned in errors | medium (high when the log is widely readable) |
 | A test or sandbox credential with no real data | low |
 | Public by design, placeholder, or revoked and stated so in the repository | info, or no finding |
+
+Each row already says who can reach it. The table follows `<plugin_root>/references/severity-rubric.md`
+section 1, which wins where they differ. This is the hunter's first severity; the verifier sets the
+final one from CVSS.
 
 ## Detection patterns (grep targets)
 - Assignment patterns: `password\s*[:=]`, `passwd`, `api[_-]?key`, `secret`, `token`, `access[_-]?key`,

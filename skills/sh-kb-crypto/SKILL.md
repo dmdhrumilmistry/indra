@@ -82,7 +82,7 @@ Take the first row that matches.
 | 4 | ECB mode, DES, 3DES or RC4 protecting real data | candidate, 80+ |
 | 5 | A fixed or reused IV or nonce with CBC, CTR or GCM | candidate, 80+ |
 | 6 | CBC or CTR with no MAC, and the ciphertext comes back from the client | candidate, 50 to 79 |
-| 7 | An encryption or signing key that is a literal or a shipped config default | candidate, 80+ (also note for `secrets`) |
+| 7 | An encryption or signing key that is a literal or a shipped config default | not filed by this class: outcome `-> other class: secrets` and a ledger note `for secrets: <file>:<line> ...` (file it here, 80+, only when `secrets` is not in `scope.json` `classes`) |
 | 8 | Certificate verification turned off in production code | candidate, 80+ |
 | 9 | Certificate verification turned off only in tests or a script marked dev-only | clean (name the file) |
 | 10 | MD5 or SHA-1 for an ETag, cache key, dedup checksum, or file fingerprint, with no attacker benefit from a collision | clean (say what it is used for) |
@@ -143,6 +143,12 @@ The ledger block for the safe one:
 | Confidential data under ECB, a fixed IV, or unauthenticated CBC | high or medium, by the data |
 | Integrity of low-value data; timing-only comparison issues | medium or low |
 | A deprecated algorithm with no security role | not a finding |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sinks (grep targets)
 `md5(|sha1(|MD5|SHA1|DES|RC4|Math.random|random\.(random|randint|choice)|util.Random|AES/ECB|ECB|

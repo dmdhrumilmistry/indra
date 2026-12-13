@@ -215,6 +215,7 @@ Record lines: `Closes: SH-SQLI-001` and `Not fixed: none`.
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-fix/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | The new test passes before the fix | The test does not reach the bug: compare it with the finding's `data_flow`; if it still passes, mark `not fixed: could not reproduce in a test` |
 | Tests cannot run (missing dependencies, no database) | Do not install system packages; write the test, mark it "written, not run", say what is missing |
 | The fix breaks an existing test | Your change is too broad: narrow it. If the old test asserted the vulnerable behaviour, stop and ask (table B row 3) |
@@ -226,6 +227,6 @@ Record lines: `Closes: SH-SQLI-001` and `Not fixed: none`.
 - **Call with:** `run:<run dir or id> finding:<id>[,<id>...] [branch:current]` or `run:<run dir or id> class:<slug>`
 - **Needs:** `test -s <run dir>/verified.jsonl` with `verified` or `needs-runtime` findings; a git repository for a branch (`git rev-parse --is-inside-work-tree`); with `branch:current` the current branch must not be the default branch (`git branch --show-current`).
 - **Writes:** the code and test changes on the branch or in the working tree (never committed unless the user asks) and `fixes/<date>-<slug>.md` in the current folder, which names every finding id it claims to close.
-- **Done when:** `test -n "$(find fixes -name '*.md' -newer <file touched before the call>)"` exits 0 and `git status --porcelain --untracked-files=no` lists changes; each id the change closes appears in that `fixes/` file (`grep -q <id> <file>`).
+- **Done when:** `test -n "$(find fixes -name '*.md' -newer .indra-start)"` exits 0 and `git status --porcelain --untracked-files=no` lists changes; each id the change closes appears in that `fixes/` file (`grep -q <id> <file>`). `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
 - **Never:** never commits to the default branch, never pushes, never weakens or deletes a test or check, never touches secret values (a leaked secret is rotated by a human), never writes `retests.jsonl` or calls a finding fixed.
 - **Then:** `sh-retest` once per finding id the fix record names (`run:<run dir> finding:<id>`).

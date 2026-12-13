@@ -175,10 +175,16 @@ The safe near-twin validates each line and the result:
 
 | What breaking the rule gains | Severity |
 |---|---|
-| Money out or credit created at will, by any user, repeatable (payout, refund, balance) | critical |
+| Money out or credit created at will, repeatable (payout, refund, balance) | critical |
 | Goods or paid service for free or below price, or another customer's money or stock affected | high |
 | A paid limit, trial or plan feature bypassed | medium |
 | A small discount, a cosmetic rule, or something only an administrator can do | low |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sources
 Every client-controlled field that carries a number, id, state or flag: JSON and form bodies, query strings,

@@ -117,6 +117,12 @@ Both routes match the grep and both look alike in the first three lines. Step 5 
 | Delete of arbitrary files | high |
 | Read confined to one non-sensitive folder, or of files with a fixed harmless extension | medium or low |
 
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
+
 ## Sinks (grep targets)
 - **Read/write**: `open(`, `readFile`/`readFileSync`, `fs.createReadStream`, `fs.writeFile`, `sendFile`/
   `send_file`, `res.download`, `File(`/`FileInputStream`, `Files.newInputStream`, `new File(base, user)`,

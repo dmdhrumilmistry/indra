@@ -53,7 +53,7 @@ Take the first row that matches.
 | 5 | `argument list`, request value is an element, it can start with `-`, no `--` before it, and the program has a dangerous option | candidate, 50 to 79 |
 | 6 | `argument list`, the value is converted with `int()` or picked from an allowlist, or follows `--` | clean (name the line) |
 | 7 | `shell string` or `argument list` made only of constants and server-side config | clean |
-| 8 | Template is a constant file or name and the request value is only in the context data | clean for this class (note for `xss` if autoescape is off) |
+| 8 | Template is a constant file or name and the request value is only in the context data | clean for this class (if autoescape is off, write a ledger note for `xss`; do not file a second finding) |
 | 9 | The value is checked against a fixed allowlist or a fully anchored regex of safe characters before use | clean (name the line) |
 | 10 | The trace ends at a stored value whose writer you could not find | inconclusive: name the store and field |
 | 11 | Otherwise | inconclusive: say where the trace stops |
@@ -101,11 +101,17 @@ Both lines match the grep for `subprocess.`. The procedure separates them:
 
 | What the injection reaches | Severity |
 |---|---|
-| Operating system commands or code evaluation from a request, any authentication level | critical |
+| Operating system commands or code evaluation from a request | critical |
 | Server-side template evaluation with attacker template text | critical (high when the engine is sandboxed and no escape is known) |
 | Argument injection into a program with a file-write or execute option | high |
 | Second-order command or template injection that needs an admin or a job to trigger | high |
 | LDAP, XPath or expression injection limited to reading or bypassing a filter | high or medium, by the data |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sub-classes & sinks
 ### OS command injection (CWE-78)
@@ -142,8 +148,8 @@ expressions in some Thymeleaf setups), and **stored** templates (email/notificat
 a tenant admin) that render server-side. A reflected value that is evaluated (`{{7*7}}` gives 49) is the tell.
 
 ### LDAP / expression / NoSQL injection
-LDAP filters built by concat (CWE-90): `(&(uid=<user>)...)`. NoSQL `$where`, operator injection (see sqli
-cheatsheet): Express `findOne({user: req.body.user, pass: req.body.pass})` where JSON or `qs` bracket syntax
+LDAP filters built by concat (CWE-90): `(&(uid=<user>)...)`. NoSQL `$where`, operator injection (see
+`<skills_root>/sh-kb-sqli/references/cheatsheet.md`): Express `findOne({user: req.body.user, pass: req.body.pass})` where JSON or `qs` bracket syntax
 (`pass[$ne]=x`) supplies an object; Mongoose `$where`/`$function`; Python `pymongo` fed `request.json`. SpEL/OGNL/
 MVEL expression eval on user input (CWE-917).
 Related, owned by sibling KBs but often found here: XPath injection, header/CRLF injection (CWE-113), SMTP header

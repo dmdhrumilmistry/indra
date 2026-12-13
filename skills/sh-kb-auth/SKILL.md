@@ -80,7 +80,7 @@ Take the first row that matches.
 |---|---|---|
 | 1 | A token is decoded with signature verification off, with `alg` taken from the token, or with `none` accepted, and the result identifies the caller | candidate, 80+ |
 | 2 | A login-like path issues or accepts an identity without the credential, MFA or lockout check the main path has | candidate, 80+ |
-| 3 | The signing key or session secret is a literal in source or a config default that reaches production | candidate, 80+ (also note for `secrets`) |
+| 3 | The signing key or session secret is a literal in source or a config default that reaches production | not filed by this class: outcome `-> other class: secrets` and a ledger note `for secrets: <file>:<line> ...` (file it here, 80+, only when `secrets` is not in `scope.json` `classes`) |
 | 4 | Passwords stored plain, or hashed with MD5, SHA-1 or unsalted SHA-256 | candidate, 80+ |
 | 5 | Reset or OTP token from a non-cryptographic random source, with no expiry, or reusable after success | candidate, 50 to 79 (80+ when two of the three hold) |
 | 6 | Reset link host built from a request header | candidate, 50 to 79 |
@@ -140,7 +140,14 @@ no row matches a defect, and the ledger block is:
 | Take over one account with user interaction or a guessable or leaked value (reset poisoning, predictable token) | high |
 | Offline cracking made easy (weak or unsalted password hash), missing lockout on login or OTP | high |
 | Session fixation, sessions that survive logout or password change | medium |
-| Missing cookie flags, username enumeration | medium or low |
+| Missing `Secure` or `HttpOnly` on the session cookie in the production configuration | low |
+| Username or email enumeration (a sign-up, login or reset message that says whether an account exists), no rate limit on a form with nothing else wrong | not a finding (a `- hardening:` ledger line) |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sinks / patterns (grep targets)
 `jwt.decode(`/`verify(`, `algorithms=`, `verify=False`, `verify_signature`, `md5(`/`sha1(` near "password",

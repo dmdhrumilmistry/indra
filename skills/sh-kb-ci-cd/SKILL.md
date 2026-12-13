@@ -165,6 +165,10 @@ The safe near-twin uses the same trigger and the same field. The value arrives a
 | Third-party action by tag, download-and-run, or unlocked install in a job with secrets | medium |
 | Over-broad permissions with no untrusted input, missing pinning in jobs without secrets, other hygiene | low |
 
+Each row already says who can reach it. The table follows `<plugin_root>/references/severity-rubric.md`
+section 1, which wins where they differ. This is the hunter's first severity; the verifier sets the
+final one from CVSS.
+
 ## Sources
 Attacker-influenced fields: PR title, body, branch and head ref names, commit messages, author names, issue and
 comment bodies, labels, release names, `workflow_dispatch` inputs, file contents of a fork's checkout, build

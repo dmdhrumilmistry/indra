@@ -47,7 +47,10 @@ All commands run from the target root. `G` means
 
 ## Finding or not (decision table)
 
-Take the first row that matches.
+Take the first row that matches. CSRF is ONE finding for the whole application: file the first
+route that matches a candidate row, list up to five more routes in its `evidence` (each as
+`path:line` plus the pasted route line), and give every other matching hit the outcome
+`-> other class: <that id>`.
 
 | # | What the code shows | Outcome |
 |---|---|---|
@@ -55,12 +58,12 @@ Take the first row that matches.
 | 2 | Route changes state, credential is `cookie`, token check absent or exempted, SameSite is `None` or the route is a GET | candidate, 80+ |
 | 3 | Route changes state, credential is `cookie`, token check absent or exempted, SameSite `Lax`, `Strict` or not set, method is not GET | candidate, 50 to 79 (say that the browser default may block it) |
 | 4 | Token check exists but is skipped when the token is missing, is not tied to the session, or covers only some methods the handler accepts | candidate, 50 to 79 |
-| 5 | CORS reflects any `Origin` and allows credentials | candidate, 80+ (note for `misconfig` too) |
+| 5 | CORS reflects any `Origin` and allows credentials | not filed by this class: outcome `-> other class: misconfig` and a ledger note `for misconfig: <file>:<line> ...` (file it here, 80+, only when `misconfig` is not in `scope.json` `classes`) |
 | 6 | OAuth link or callback without a `state` check; cookie-authenticated WebSocket without an `Origin` check | candidate, 50 to 79 |
 | 7 | The exempt route is a webhook or API authenticated by a signature or key in the request, not by cookie | clean (name the signature check) |
 | 8 | Route requires a custom header or JSON content type that the server enforces, and CORS does not allow other origins | clean (name the enforcing line) |
 | 9 | Framework protection is on globally and the route has no exemption | clean |
-| 10 | The action has no effect worth forging (changes nothing, or only a display preference) | clean or candidate under 50, say which |
+| 10 | The action has no effect worth forging (changes nothing, a display preference, logout) | clean; when the missing token is still worth fixing, write `- hardening: <one sentence> (<file>:<line>)` in the ledger block |
 | 11 | Otherwise | inconclusive: say which cell of step 5 is empty |
 
 ## Worked example
@@ -112,6 +115,12 @@ The ledger block for the safe sibling:
 | Changes or deletes the user's data; links an attacker's external account | medium to high, by the data |
 | Login CSRF, logout, low-value toggles | low to medium |
 | Credentialed CORS that lets another origin read responses | high |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sinks / patterns (grep targets)
 State-changing route handlers (`POST`/`PUT`/`PATCH`/`DELETE`, or `GET` that mutates) that:

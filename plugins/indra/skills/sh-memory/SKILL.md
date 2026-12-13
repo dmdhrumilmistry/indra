@@ -178,6 +178,6 @@ opens as it is in Obsidian. All commands accept `--json`.
 - **Call with:** `record <run dir> <target>`, `recall <query> <target>`, `remember <learning> <target>` or `graph <target>`
 - **Needs:** `command -v indra` (without it the skill is skipped, never replaced by hand-written vault files); for `record` `test -s <run dir>/verified.jsonl`.
 - **Writes:** notes in `<target>/.security-harness/memory/` (the target vault) and, for portable learnings only, the global vault (`indra mem where`); `graph` writes `<run dir>/reports/memory-graph.html`.
-- **Done when:** `test -n "$(find <target>/.security-harness/memory -name '*.md' -newer <file touched before the call>)"` exits 0 (for `record` and `remember`).
+- **Done when:** `test -n "$(find <target>/.security-harness/memory -name '*.md' -newer .indra-start)"` exits 0 (for `record` and `remember`). `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
 - **Never:** never stores secrets, credentials, tokens or PII in either vault; never puts target code, paths or names in the global vault; never blocks a review.
 - **Then:** nothing.

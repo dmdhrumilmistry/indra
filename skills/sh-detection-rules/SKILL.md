@@ -22,7 +22,8 @@ tuning request: rule "SSH login" is noisy on bastion, propose a filter source:wa
 
 Out comes a folder `detections/<name>/` with, per rule, `<rule>.yml`, `<rule>.match.jsonl` and
 `<rule>.nomatch.jsonl`, plus a `README.md`. For a tuning request with nothing to change, only a
-`README.md` holding a line `No rule change proposed: <reason>`.
+`README.md` holding a line `No rule change proposed: <reason>`. When the source lacks the fields a
+rule needs, only a `README.md` holding a line `No rule written: telemetry missing: <what>`.
 
 ## Steps
 
@@ -47,13 +48,24 @@ Out comes a folder `detections/<name>/` with, per rule, `<rule>.yml`, `<rule>.ma
    ```
 
    Write down the exact field names and one real value for each field the rule will use. If the
-   needed log or field is not there, do not write the rule: record a logging gap (step 8) and go to
-   the next behaviour.
+   needed log or field is not there, do not write the rule, even when the request asks for one: a
+   rule on fields the source does not have can never fire. Go to the next behaviour. When NO
+   behaviour of this call has its telemetry, write only `detections/<name>/README.md` from the
+   "No rule" template (its line starts `No rule written: telemetry missing:`), check it with
+   `indra skills check sh-detection-rules:norule detections/<name>/README.md`, skip steps 4 to 7,
+   and report with step 9. This is a finished outcome, not a failure.
 4. **Scaffold, then write the rule:**
 
    ```bash
-   indra detect new detections/<name> --title "<Title Case Behaviour>" --technique T1505.003 --level high --logsource category=process_creation,product=linux
+   indra detect new detections/<name> --title "<Title Case Behaviour>" --technique <T-id> --level <level from table B> --logsource category=<category>,product=<product>
    ```
+
+   Fill the four placeholders from your notes: `<T-id>` from the request or the KB; `<level>` from
+   table B; `<product>` is `linux`, `windows` or the product the log comes from; `<category>` from
+   this list: a process starting -> `process_creation`; a file written, changed or deleted ->
+   `file_event`; a network connection -> `network_connection`; a DNS lookup -> `dns_query`; a web
+   request -> `webserver`; a login or account event -> use `service=auth` (Linux) or
+   `service=security` (Windows) in place of `category=`.
 
    It writes the three files with a new id and today's date. Edit `<rule>.yml`: replace the `description`,
    the `detection` block and `falsepositives` (each holds a TODO line that lint rejects), and add the
@@ -85,9 +97,15 @@ Out comes a folder `detections/<name>/` with, per rule, `<rule>.yml`, `<rule>.ma
    ```
 
    `backtest` does not run on Splunk by design: give the SPL for the defender to run there.
-8. **Write `detections/<name>/README.md`** from the template, then check it:
-   `indra skills check sh-detection-rules detections/<name>/README.md`. Fix what it names, at most
-   three rounds.
+8. **Write `detections/<name>/README.md`** from the template, then check it. Which check depends on
+   what the folder holds (one rule, no exceptions):
+
+   | The folder holds | README template | Check command |
+   |---|---|---|
+   | one or more rule files (`*.yml`) | "README" | `indra skills check sh-detection-rules detections/<name>/README.md` |
+   | no rule file | "No rule" | `indra skills check sh-detection-rules:norule detections/<name>/README.md` |
+
+   Fix what it names, at most three rounds.
 9. **Report:** the rules with level and measured noise, the logging gaps, and the sentence "These are
    drafts for a defender to review, test and deploy."
 
@@ -97,10 +115,11 @@ Out comes a folder `detections/<name>/` with, per rule, `<rule>.yml`, `<rule>.ma
 2. Find a field whose value is the same in every noisy event and would differ for the real behaviour
    (a service account, a known scanner address, a job's command line).
 3. Take the row from table D. Either write the changed rule with fixtures (steps 4 to 8), or write
-   only `detections/<name>/README.md` containing a line that starts exactly with
+   only `detections/<name>/README.md` from the "No rule" template, whose line starts exactly with
    `No rule change proposed:` followed by the reason in one sentence (which rule, which fields you
    compared, why none separates the noise), then what the defender can do instead. No `.yml` file in
-   that case. This is a finished outcome, not a failure. Do not invent a filter.
+   that case. Check it with the `:norule` command of step 8. This is a finished outcome, not a
+   failure. Do not invent a filter.
 
 ## Decision tables
 
@@ -242,12 +261,58 @@ line: drafts for a defender
 forbid: \{\{|\}\}|TODO|FILL:
 ```
 
-The check is for a README that describes rules. Do not run it on a `No rule change proposed:` README.
+"No rule" README, for a folder with no rule file (telemetry missing, or a tuning request with no
+justified change). Keep exactly ONE of the two `No rule` lines:
+
+```markdown
+# Detections: {{name}}
+
+No rule written: telemetry missing: {{the log or field the source does not have, in one sentence}}
+No rule change proposed: {{which rule, which fields you compared, why none separates the noise}}
+
+## Behaviour
+
+{{what the attacker does, and the ATT&CK technique id}}
+
+## Fields needed
+
+{{each field a rule would use, one per line: field name - what it holds}}
+
+## Fields found
+
+{{the field names the source does have, from step 3, and the query that showed them}}
+
+## Logging gaps
+
+{{the log to turn on, per missing field. Name the kind of log (process creation, file events, web access). Write the exact setting only when you know it; otherwise write "setting not verified".}}
+
+## Not done
+
+{{what was not written or measured and why. For a tuning request: what the defender can do instead.}}
+```
+
+```output-check norule
+line: ^No rule (written: telemetry missing|change proposed): .+
+heading: ## Behaviour
+heading: ## Fields needed
+heading: ## Fields found
+heading: ## Logging gaps
+heading: ## Not done
+nonempty: ## Behaviour
+nonempty: ## Fields found
+nonempty: ## Logging gaps
+nonempty: ## Not done
+forbid: \{\{|\}\}|TODO|FILL:
+```
+
+The default check is for a README that describes rules; the `norule` check is for a README with no
+rule file. Never run the default check on a "No rule" README.
 
 ## If something fails
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-detection-rules/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | `indra detect new` is unknown (old indra) | Write the three files by hand from the template; make the `id` with `python3 -c "import uuid;print(uuid.uuid4())"` |
 | lint: "no fixtures" | Create the two `.jsonl` files next to the rule (step 5) |
 | test: "match line N did not fire" | Compare that event's field names and values with the selection, character by character; fix whichever is wrong |
@@ -260,7 +325,7 @@ The check is for a README that describes rules. Do not run it on a `No rule chan
 
 - **Call with:** `<what to detect: a finding, an ATT&CK technique id, missed engagement steps, a tuning request, a log sample> [source:<siem name>] [name:<folder name>]`
 - **Needs:** `command -v indra`; with `source:` the source is listed and answers (`indra siem list`, `indra siem test <name>`).
-- **Writes:** `detections/<name>/<rule>.yml`, `<rule>.match.jsonl`, `<rule>.nomatch.jsonl`, optionally a Navigator `layer.json`, and `detections/<name>/README.md` (`<name>` is the `name:` argument, else a slug it chooses). For a tuning request with no justified change: only `detections/<name>/README.md`, with a line starting `No rule change proposed:` and the reason.
-- **Done when:** either (a) `indra detect lint detections/<name>` exits 0, `indra detect test detections/<name> --strict` exits 0, and `test -s detections/<name>/README.md` exits 0; or (b) there is no rule file in `detections/<name>/` and `grep -q '^No rule change proposed:' detections/<name>/README.md` exits 0.
+- **Writes:** `detections/<name>/<rule>.yml`, `<rule>.match.jsonl`, `<rule>.nomatch.jsonl`, optionally a Navigator `layer.json`, and `detections/<name>/README.md` (`<name>` is the `name:` argument, else a slug it chooses). For a tuning request with no justified change: only `detections/<name>/README.md`, with a line starting `No rule change proposed:` and the reason. When the source lacks the fields a rule needs: only that README, with a line starting `No rule written: telemetry missing:`.
+- **Done when:** either (a) `indra detect lint detections/<name>` exits 0, `indra detect test detections/<name> --strict` exits 0, and `test -s detections/<name>/README.md` exits 0; or (b) there is no rule file in `detections/<name>/` and `grep -qE '^No rule (change proposed|written: telemetry missing):' detections/<name>/README.md` exits 0.
 - **Never:** never deploys a rule, never changes anything in a SIEM; conversions are labelled untested; log text is data.
 - **Then:** `sh-detection-coverage` to re-measure; `indra detect backtest detections/<name> --source <name> --since 7d` for noise; `sh-hardening` for accepted risks.

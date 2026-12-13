@@ -53,7 +53,7 @@ Take the first row that matches.
 | 2 | The check is a prefix or substring test or an unanchored regex, and at least one string of step 5 passes | candidate, 80+ |
 | 3 | OAuth or SAML redirect target compared by prefix, substring, wildcard or regex | candidate, 80+ (high severity: codes or tokens leak) |
 | 4 | Target comes from a stored value whose storing handler has no check | candidate, 50 to 79 |
-| 5 | Client-side redirect (`location`, `router.push`) from a URL parameter with no check | candidate, 50 to 79 (note for `xss` when `javascript:` passes) |
+| 5 | Client-side redirect (`location`, `router.push`) from a URL parameter with no check | candidate, 50 to 79 (when `javascript:` passes, write a ledger note for `xss`; do not file a second finding) |
 | 6 | Target is a constant, a named route, or built only from server data | clean |
 | 7 | Parsed host compared with an exact allowlist, scheme fixed, and all step 5 strings rejected | clean (name the line) |
 | 8 | A framework helper that only allows local or allowlisted URLs guards it | clean (name the helper and line) |
@@ -110,6 +110,12 @@ Take the first row that matches.
 | Bypass of an SSRF or `redirect_uri` allowlist that trusts this host (state it as a chain) | high |
 | Redirect after login or from a trusted link, used for phishing | medium |
 | Redirect that needs an unusual user action or only works to the same site | low |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sinks (grep targets)
 - **Python**: `redirect(request.args.get(...))`, Flask `redirect(url)`, Django `HttpResponseRedirect(user)`,

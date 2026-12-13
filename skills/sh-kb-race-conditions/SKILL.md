@@ -145,6 +145,12 @@ many parallel requests to send and what result shows the race.
 | Duplicate records, counters off by a few, with no value gained | medium or low |
 | File system check-then-use leading to privilege gain | high |
 
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
+
 ## Sinks / patterns (grep targets)
 Non-atomic sequences: a SELECT/read followed by an UPDATE/write of the same field without a transaction,
 `SELECT ... FOR UPDATE`, optimistic-lock version, or atomic DB op. Grep near money/credits/quota/inventory:

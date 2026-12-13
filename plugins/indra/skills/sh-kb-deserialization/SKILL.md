@@ -47,7 +47,7 @@ Take the first row that matches.
 |---|---|---|
 | 1 | Unsafe form, bytes come from a request, upload, cookie or header, no verified signature before the load | candidate, 80+ |
 | 2 | Unsafe form, bytes come from a cache, queue, database or shared file that a request handler or another tenant can write | candidate, 50 to 79 |
-| 3 | Unsafe form behind a signature check whose key is a literal, a shipped default, or logged | candidate, 50 to 79 (note for `secrets`) |
+| 3 | Unsafe form behind a signature check whose key is a literal, a shipped default, or logged | candidate, 50 to 79 for the unsafe load (write a ledger note for `secrets`; do not file a second finding for the key) |
 | 4 | Framework sessions, cookies or task messages configured with a pickle or marshal serializer | candidate, 50 to 79 (80+ when the signing key is weak or absent) |
 | 5 | Polymorphic JSON or XML typing enabled and the document comes from a request | candidate, 50 to 79 (say that gadget availability was not checked) |
 | 6 | Safe form: `yaml.safe_load`, `json.loads`, `torch.load(weights_only=True)`, `unserialize` with `allowed_classes => false`, Jackson without default typing, protobuf | clean (name the form) |
@@ -99,9 +99,15 @@ Take the first row that matches.
 | What the load reaches | Severity |
 |---|---|
 | Native deserializer (pickle, Java native, Marshal, BinaryFormatter, unsafe YAML) on request data | critical |
-| The same on data from a store an attacker can write, or behind a weak or leaked signing key | high to critical |
+| The same on data from a store an attacker can write, or behind a weak or leaked signing key | high |
 | Polymorphic typing with no known gadget on the classpath; object or property injection with limited effect | high |
 | Denial of service by nested or huge structures only | medium |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sinks by ecosystem (grep targets)
 - **Python**: `pickle.load(s)`, `cPickle`, `yaml.load(` without `SafeLoader`, `jsonpickle.decode`,

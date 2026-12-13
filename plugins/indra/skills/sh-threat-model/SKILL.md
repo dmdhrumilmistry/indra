@@ -77,6 +77,7 @@ level-2 headings.
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-threat-model/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | no source files and no `design:` document | stop: say what you need |
 | `indra` is not installed | skip the check commands; the agents walk their manual checklists; say so |
 | a check still fails after three rounds | deliver the files, and list the remaining error lines to the user |

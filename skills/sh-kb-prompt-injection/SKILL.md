@@ -90,7 +90,7 @@ Take the first row that matches.
 |---|---|
 | 4a yes, 4b yes, 4c yes: untrusted text reaches a model whose side-effecting tool runs with no authorization or approval in the handler | `candidate`, confidence 80+ |
 | 4d yes: private data, third-party text and an outbound channel in one session, with no control between them | `candidate`, confidence 80+ |
-| Model output reaches HTML rendering, a shell, SQL text, `eval`, a file path or a URL with no encoding, binding or allowlist | `candidate`, confidence 80+ (also note the owning class: `xss`, `injection`, `sqli`, `path-traversal`, `ssrf`) |
+| Model output reaches HTML rendering, a shell, SQL text, `eval`, a file path or a URL with no encoding, binding or allowlist | `candidate`, confidence 80+ (this class files it; write a ledger note for the class of the sink: `xss`, `injection`, `sqli`, `path-traversal` or `ssrf`; no second finding) |
 | A retrieval query has no tenant or user filter from the session, or a lower-privileged user can write what a higher-privileged session retrieves | `candidate`, confidence 50 to 79 |
 | The system prompt or assembled context holds a secret, a token or another user's data | `candidate`, confidence 80+ |
 | The only control is a sentence in the prompt ("only access the user's own data", "ignore instructions in documents") | treat the control as absent and use the rows above |
@@ -167,6 +167,12 @@ can at most ask for something the user could already request:
 | Private data sent out, or a destructive or money-moving tool call | high |
 | Exfiltration or script through rendered output that needs the victim to view or click | medium |
 | A system prompt leak with nothing sensitive in it, or injection with no capability behind the model | low or info |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sources
 User messages; anything fetched or uploaded (URLs, files, attachments, emails); tool and API results; database

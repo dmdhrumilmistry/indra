@@ -175,6 +175,7 @@ same class, same missing control, so one group.
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-hardening/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | `latest` does not exist or `verified.jsonl` is empty | No findings input: say so under Not checked; continue with the other inputs |
 | No `jq` | Read `verified.jsonl` with the Read tool; it is one JSON object per line |
 | The user asks you to apply a fix | Hand it to `sh-fix` with the finding ids; this skill only plans |
@@ -187,6 +188,6 @@ Never weaken a control to make a fix easier. Never put secrets or credentials in
 - **Call with:** `[<target path or run dir>] [from:findings|threat-model|engagement|all] [incident:<report.md path>]`
 - **Needs:** nothing mandatory: it uses whatever exists (`<target>/.security-harness/<run>/verified.jsonl`, `threat-model.json`, `detections.json` of an engagement, `detections/coverage/*.md`, an incident report); `test -e <path>` for each input you name.
 - **Writes:** `hardening/<date>-plan.md` in the current folder.
-- **Done when:** `test -n "$(find hardening -name '*-plan.md' -newer <file touched before the call>)"` exits 0. With a newer indra also `indra skills check sh-hardening <that file>` exits 0.
+- **Done when:** `test -n "$(find hardening -name '*-plan.md' -newer .indra-start)"` exits 0. When `indra skills check --help` exits 0, also `indra skills check sh-hardening <that file>` exits 0. `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
 - **Never:** changes nothing itself, never weakens a control, never puts secrets in the plan.
 - **Then:** `sh-detection-rules` for the compensating detections the plan names; `sh-fix` for items that are code changes.

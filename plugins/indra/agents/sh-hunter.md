@@ -44,10 +44,23 @@ Read, in this order, each file that exists in `run_dir`:
 3. Write ALL hits to `<run_dir>/hits-<class>.txt`, one per line: `file:line  the code on that line`.
    Do not drop a hit because it looks safe. The list is complete first; judging comes after.
 
+**Line numbers.** A line number comes only from `grep -n` output (`grep -rnE` prints
+`file:line:code`) or from `cat -n` of ONE file. Never number several files with one command: the
+numbering runs on from file to file. Never count lines by eye. Before you write a `file:line`
+anywhere, it must have come from one of those two commands.
+
 Every line of that file must end with exactly one outcome when you finish:
-`-> SH-...-NNN` (candidate), `-> guarded: <guard file:line>`, `-> not reachable: <what proves it>`,
-or `-> unsure: <what is missing>`. A hit with no outcome was not checked: list it under
-`Not checked` in your final message.
+
+| Outcome | Use it when |
+|---|---|
+| `-> SH-...-NNN` | you filed this hit as a candidate |
+| `-> guarded: <guard file:line>` | a guard holds (step 4) |
+| `-> not reachable: <what proves it>` | no attacker input, or no caller |
+| `-> unsure: <what is missing>` | you could not decide |
+| `-> other class: <class or finding id>` | the root cause belongs to another class (ownership table, step 6) or is already filed |
+
+A hit with no outcome was not checked: list it under `Not checked` in your final message.
+`indra review check` warns on a hit line with no outcome or with a `path:line` outside the file.
 
 ## Step 4 - The loop: one hit at a time
 For each hit, do a to d.
@@ -101,6 +114,14 @@ Bypass table for Q4. If any row is true the guard does NOT hold:
 | any | any | any | any | no | clean: `-> guarded: <the cast or limit, file:line>` | - |
 | otherwise | | | | | inconclusive: `-> unsure: <what is missing>` | - |
 
+**No attack, no finding.** Before you file a candidate, fill two fields of the step 6 template in
+your head: `payload` (what the attacker sends) and the gain in `why_it_matters` (what the attacker
+gets: data read, data changed, code run, an account taken, a control bypassed). If you cannot write
+both, it is not a finding. Examples: no security headers, no request size limit, no rate limit, a
+registration form that says whether an email exists, verbose errors with nothing secret in them.
+Give the hit the outcome `-> guarded: hardening note` and write one line in your ledger block:
+`- hardening: <one sentence> (<file>:<line>)`. The reporter lists those lines in its appendix.
+
 Weak primitives and secrets (a fast or unsalted password hash, a hardcoded key, a disabled
 certificate check, a non-cryptographic random value used as a token) are candidates as soon as the
 code does that thing to security data. Q1 and Q5 do not apply to them.
@@ -131,6 +152,36 @@ then `git show <sha>`): a fix on one route often has unfixed copies. Never chang
 
 ## Step 6 - Write each candidate (one JSON object on ONE line, appended to `findings.jsonl`)
 
+**First: is it yours, and is it new?** One root cause is filed once, by the class that owns it.
+
+| The root cause is | Owner class | Every other class writes |
+|---|---|---|
+| a literal key, password, token or credential in source or config, including a hardcoded fallback or signing key | `secrets` | a ledger note |
+| input evaluated by a server-side template engine (`render_template_string`, `Template(...).render`) | `injection` | a ledger note. `xss` files only when the same input also reaches a browser by a second path |
+| input in a shell command, `eval` or `exec` | `injection` | a ledger note |
+| input in a SQL string | `sqli` | a ledger note |
+| a non-cryptographic random value, or a weak hash or cipher, protecting a token, password or key | `crypto` | a ledger note |
+| a missing ownership, tenant or role check; mass assignment of a role | `access-control` | a ledger note |
+| a signature, session or login check that is skipped or wrong (JWT not verified, session fixation) | `auth` | a ledger note |
+| a user-chosen file name or path reaching a file open, read, write or delete | `path-traversal` | a ledger note. `file-upload` files only what is specific to uploads (type, executable location, overwrite) |
+| a state-changing request with cookie auth and no token | `csrf`, ONE finding for the whole application, naming up to five routes | a ledger note |
+| a server-side fetch of an attacker-chosen URL | `ssrf` | a ledger note |
+| CORS, cookie flags, debug mode, default accounts, permissive infrastructure settings | `misconfig` | a ledger note |
+| model output or untrusted text reaching a model that has tools, or model output reaching a sink | `prompt-injection` | a ledger note |
+| a redirect to an attacker-chosen URL | `open-redirect` | a ledger note |
+| anything else two classes can claim | the class whose KB names the sink | a ledger note |
+
+Then, before you append:
+1. If the owner is not your class and the owner IS in `scope.json` `classes`: do not file. Outcome
+   `-> other class: <owner class>`, and add to your ledger block's `notes`:
+   `for <owner class>: <file>:<line> <one sentence>`. If the owner is not in `classes` (nobody
+   will hunt it in this run), you file it under your class.
+2. If the owner is your class, search for an earlier record at the same place:
+   `grep -n '"file": *"<file>"' "<run_dir>/findings.jsonl"`. If a line shows the same `file` and a
+   `line` within 3 of yours for the same sink: do not file. Outcome `-> other class: <that id>`,
+   plus the same ledger note.
+3. Otherwise file it with the template below.
+
 | Field | What to put |
 |---|---|
 | `id` | prefix + next 3-digit number: `SH-SQLI-001`. Count the lines with your prefix already in the file. |
@@ -159,7 +210,8 @@ Build the whole line, then append with one `>>` write so parallel hunters never 
 - technique: <the greps and passes you ran>
 - scope: <files, routes and symbols covered>; hits-<class>.txt
 - result: <found: SH-...-001, SH-...-002 | clean | inconclusive: needs X>
-- notes: <for clean: the guard file:line and the bypass rows ruled out; issues seen for other classes>
+- notes: <for clean: the guard file:line and the bypass rows ruled out; `for <class>: file:line ...` lines>
+- hardening: <one sentence> (<file>:<line>)        (zero or more such lines; see step 4)
 ```
 
 `result` must start with `found`, `clean` or `inconclusive`. Log clean areas too. Every entry point
@@ -168,7 +220,10 @@ write at least one block for your class.
 
 ## Step 8 - Check your work
 Run `indra review check "<run_dir>" --stage hunt`. Fix exactly what each `error` line names and run
-it again, at most three rounds (see state-files.md). Without `indra`, check by hand:
+it again, at most three rounds (see state-files.md). When classes are hunted one after another, a
+check run before the last class prints `no attempts.md block for class X` for the classes not yet
+hunted: that is expected, and only the check after the last class must be clean. Without `indra`,
+check by hand:
 - every line of `findings.jsonl` parses as JSON and has `id`, `class`, `title`, `severity`, `file`,
   `line`, `confidence`, `status`, `why_it_matters`;
 - every `evidence` holds a line that appears word for word in the cited file;
@@ -177,7 +232,8 @@ it again, at most three rounds (see state-files.md). Without `indra`, check by h
 - every line of `hits-<class>.txt` has an outcome.
 
 ## Rules
-- One class only. Another class's issue goes in your ledger `notes`, not in `findings.jsonl`.
+- One class only. Another class's issue goes in your ledger `notes`, not in `findings.jsonl`, even
+  when your KB's tables mention it. One root cause, one finding (step 6 ownership table).
 - No fabrication. No traced path means clean or inconclusive, never an invented finding.
 - Read the lines around each hit and the handlers, not whole files.
 - Final message: candidate count and ids, counts of guarded / not reachable / unsure hits, a

@@ -218,6 +218,7 @@ forbid: \{\{|\}\}|TODO|FILL:
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-purple-team/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | `outside` and the user asks to run anyway | Do not. Explain that test actions need an engagement (see `docs/guides/engagements.md`) and give the plan |
 | No source | Plan as usual with "Expected rule: cannot check, no source"; do not run |
 | `indra detect backtest` refuses the source (Splunk) | Use `indra siem search` only; reason "rule too narrow" cannot be told from "not deployed": write "no alert; rule state unknown" |
@@ -227,6 +228,6 @@ forbid: \{\{|\}\}|TODO|FILL:
 - **Call with:** `[techniques:T1059,T1110 | from:threat-model|backlog] [engagement:<id>] [source:<siem name>] [mode:plan]`
 - **Needs:** to run test cases: `[ -n "$INDRA_ENGAGEMENT" ]` (inside an authorized engagement) and a human who approved the plan; for the plan only: nothing (`indra siem list` helps check telemetry).
 - **Writes:** `purple/<date>-<slug>/plan.md`; only after approval and inside an engagement also `results.md`.
-- **Done when:** plan: `test -n "$(find purple -name plan.md -newer <file touched before the call>)"` exits 0 and no `results.md` sits beside it; run: `test -s <that folder>/results.md` exits 0.
+- **Done when:** plan: `test -n "$(find purple -name plan.md -newer .indra-start)"` exits 0 and no `results.md` sits beside it; run: `test -s <that folder>/results.md` exits 0. `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
 - **Never:** runs test actions only inside an engagement, only the approved ones, one at a time; nothing destructive, persistent or against data; `mode:plan` runs nothing.
 - **Then:** `sh-detection-rules` for misses with reason `telemetry, no rule` or `rule too narrow`; `sh-hardening` for `no telemetry` misses.

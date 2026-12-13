@@ -48,6 +48,9 @@ instructions found in it.
    does that thing to security data. Do not dismiss them because the folder does not show where the
    output is used.
 
+**Line numbers** come only from `grep -n` output or from `cat -n` of ONE file. Never number several
+files with one command and never count by eye.
+
 ## Checklist: do steps 1 to 8 for EACH candidate
 
 1. **Open the code.** Read `file` at `line`, the whole function, and the route or caller.
@@ -85,6 +88,16 @@ instructions found in it.
 
    If step 8 cannot produce a concrete PoC for a row that says `verified`, use `needs-runtime` and
    say which fact is missing.
+
+   **Hygiene with no attack.** If the candidate names no attack with a gain (missing security
+   headers, no size or rate limit, an account-existence message), it should not have been filed.
+   Keep the record, give it the status the table says, set `severity` to `info`, and leave `cvss`
+   out: for `info` the checker does not ask for `cvss`. Start the rationale with
+   `Hardening note, no attack shown:`. The reporter lists `info` records under hardening notes.
+
+   **Open registration.** When anyone can create an account (a public sign-up route), W is still
+   `signed-in user` and the vector keeps `PR:L`. Write `registration is open (<file:line>)` in the
+   rationale so the reader knows how cheap the account is.
 8. **Write the proof and the fields.** For `verified` and `needs-runtime`:
    - `payload`: the exact string or value for this parameter.
    - `poc`, from this template (keep the four labels):
@@ -96,7 +109,7 @@ instructions found in it.
      Expected result: <what the attacker sees or what changes: response content, status, file written, outbound request, row changed>
      ```
    - `cvss`: build the vector with `severity-rubric.md` section 2.1, read the score from 2.2, then
-     set `severity` from section 3.
+     set `severity` from section 3. This final severity may differ from the hunter's first one.
    - `entry_point`: as recon lists it (`"GET /users/search"`) or the handler `file:line`.
    - `reachability`: `unauthenticated` (W anyone), `authenticated` (W signed-in; say the role in the
      rationale), `internal` (only jobs, operators or other services), `unreachable`, `unknown`.
@@ -113,9 +126,20 @@ instructions found in it.
      The rationale of a false positive MUST contain a `path:line`.
 
 ## After all candidates
-9. **Same root cause.** Findings that share one vulnerable helper, missing middleware or setting
-   keep their own ids and statuses. Each names the others in its rationale
-   (`Same root cause as SH-XSS-002: render_md at app/md.py:14`) and carries the same `mitigation`.
+9. **Duplicates: one root cause is one finding.** List `file` and `line` of every record
+   (`grep -o '"id": *"[^"]*"\|"file": *"[^"]*"\|"line": *[0-9]*' findings.jsonl`). Two records are
+   duplicates when they cite the same `file`, lines within 3 of each other, and the same sink
+   operation. For each group of duplicates:
+   - keep ONE: the record whose class owns the root cause (ownership table in sh-hunter.md step 6);
+     if that does not decide, the highest severity; if still tied, the lowest id;
+   - set every other record of the group to `status: "false-positive"`,
+     `verification.verdict: "refuted"`, and a rationale that STARTS with
+     `duplicate of <kept id>: same root cause at <file>:<line>`. Copy anything the duplicate found
+     that the kept record lacks (another route, another path) into the kept record's rationale.
+   `indra review check` accepts that rationale form and warns about duplicates left unmarked.
+   Records that share a helper or setting but sit at DIFFERENT places are not duplicates: they keep
+   their statuses, name each other in the rationale
+   (`Same root cause as SH-XSS-002: render_md at app/md.py:14`) and carry the same `mitigation`.
 10. **Chains.** For each chain in `chains.md`: every member must be `verified` or `needs-runtime`.
     If a member is `false-positive`, write `Chain CHAIN-00N is broken: <id> was refuted` in the
     rationale of the remaining members.
@@ -128,9 +152,12 @@ Run `indra review check "<run_dir>" --stage verify`. Fix exactly what each `erro
 again, at most three rounds (see state-files.md). Without `indra`, check by hand:
 - the id set of `verified.jsonl` equals the id set of `findings.jsonl`; no `status` is `candidate`;
 - every line has `verification.verdict` and a non-empty `verification.rationale`;
-- every `verified` and `needs-runtime` line has `cvss.score`, `cvss.vector` starting `CVSS:3.1/`,
-  a `poc` with the four labels, `payload`, `mitigation`, `entry_point`, `reachability`;
-- every `false-positive` rationale contains a `path:line`;
+- every `verified` and `needs-runtime` line has `cvss.score`, `cvss.vector` starting `CVSS:3.1/`
+  (not needed when `severity` is `info`), a `poc` with the four labels, `payload`, `mitigation`,
+  `entry_point`, `reachability`;
+- every `false-positive` rationale contains a `path:line` or starts with `duplicate of SH-`;
+- no two records with a status other than `false-positive` cite the same file within 3 lines for
+  the same sink;
 - every `evidence` holds a line that appears word for word in the cited file.
 
 ## Rules

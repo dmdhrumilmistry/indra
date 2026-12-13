@@ -77,11 +77,11 @@ Take the first row that matches.
 | # | What the code shows | Outcome |
 |---|---|---|
 | 1 | Extension from the client, stored under a folder where a script handler runs (step 4) | candidate, 80+ |
-| 2 | Client file name used in the path as sent (no `basename` or `secure_filename`) | candidate, 80+ (traversal or overwrite; note for `path-traversal`) |
+| 2 | Client file name used in the path as sent (no `basename` or `secure_filename`) | not filed by this class: outcome `-> other class: path-traversal` and a ledger note `for path-traversal: <file>:<line> ...` (file it here, 80+, only when `path-traversal` is not in `scope.json` `classes`) |
 | 3 | Type check is `Content-Type` header only or none, file served inline from the app's own origin | candidate, 80+ when the stored extension comes from the client, 50 to 79 otherwise |
 | 4 | SVG or HTML accepted and served inline from the app's own origin | candidate, 80+ |
 | 5 | Archive, XML or document handed to a parser or converter after upload | candidate in the matching class, per that KB |
-| 6 | No size or count limit and nothing else wrong | candidate, under 50 (denial of service only) |
+| 6 | No size or count limit and nothing else wrong | not a finding: write `- hardening: <one sentence> (<file>:<line>)` in the ledger block |
 | 7 | Server-generated name, extension from an allowlist, stored outside the web root or in object storage, served as attachment or from a separate origin | clean (name the lines) |
 | 8 | Extension allowlist plus content check with a library, name sanitized, folder cannot run scripts | clean (name the lines) |
 | 9 | Server config for the upload folder is not in the repository and rows 2 to 4 do not match | inconclusive: needs the web server config |
@@ -139,6 +139,12 @@ Name the executor or the reader in every finding: "upload accepted" alone is not
 | Script in other users' browsers on the app origin (HTML, SVG), overwrite of other users' files | high |
 | Triggers a parser bug class (archive traversal, XXE) | per that class |
 | Storage exhaustion, wrong content type with download-only serving | medium or low |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sinks / patterns (grep targets)
 Upload handlers and where they write: `request.files`, `MultipartFile`, `multer`, `formidable`,

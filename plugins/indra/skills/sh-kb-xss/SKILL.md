@@ -123,11 +123,17 @@ arguments, so this is clean although the same pattern matches:
 
 | Where the script runs | Severity |
 |---|---|
-| Stored, and an administrator or support screen renders it | critical |
+| Stored, and an administrator or support screen renders it | high (say in `why_it_matters` that an admin session is exposed) |
 | Stored, rendered to other logged-in users | high |
 | Reflected or DOM-based, victim must open a crafted link | medium |
 | The same, on a page that can perform sensitive actions with one request (no re-authentication) | high |
 | Self-XSS only, or blocked by a strict Content-Security-Policy that you read | low |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sources
 Request params/body/headers/cookies/URL fragment (`location.hash`/`search`/`pathname`), `window.name`,

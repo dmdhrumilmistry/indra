@@ -21,8 +21,14 @@ So the text carries the method, and commands carry the checks.
    - Sigma rules: `indra detect lint` and `indra detect test`
    When the check prints an error, fix exactly what it names and run it again, at most three times,
    then report what still fails. Never report success while a check fails.
+   If `indra skills check <skill> <file>` prints `skill not found`, run it again with the path of
+   the SKILL.md you are reading in place of the name:
+   `indra skills check /path/to/<skill>/SKILL.md <file>` (add `:<block>` after `SKILL.md` for a
+   named block).
 6. **Evidence is copied, never recalled.** Code, log lines and field values are pasted from the file
    or command output with the path and line. `indra review check` compares quoted code with the file.
+   A line number comes only from `grep -n` output or from `cat -n` of ONE file. Never number
+   several files with one command (the numbering runs on) and never count by eye.
 7. **Say what was not done.** Every output has a "Not checked" or "Not done" part. An honest gap is a
    result; a guess presented as fact is a defect.
 8. **Plain words.** Short sentences. One instruction per sentence. No "as appropriate", "if needed",
@@ -76,5 +82,5 @@ min-words: 120
 | `forbid: <regex>` | no line matches |
 | `min-words: N` | the file has at least N words |
 
-A skill with several output files names each block: ` ```output-check plan ` and
+Lines that start with `#` inside the block are comments. A skill with several output files names each block: ` ```output-check plan ` and
 ` ```output-check results `, checked with `indra skills check <skill>:plan <file>`.

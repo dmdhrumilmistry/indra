@@ -135,6 +135,12 @@ The safe near-twin still concatenates, so a pattern matcher flags it. The allowl
 | Admin-only route, or blind-only access to low-value data | medium |
 | The same, when a lower role can reach the admin function | high |
 
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
+
 ## Sources (untrusted input)
 Request params/body/query/headers/cookies, path segments, uploaded content (CSV/Excel import rows), GraphQL
 arguments, values from other services or queues, and anything from the entry-point inventory. Headers
@@ -175,7 +181,7 @@ profile fields and filenames re-read by cron jobs, exports, reports and admin sc
 - Error-based: `1 AND extractvalue(1,concat(0x7e,version()))` (MySQL).
 - Second-order: store `x'--` via one endpoint, trigger the vulnerable query via another.
 - Non-value positions: `ORDER BY (CASE WHEN 1=1 THEN id ELSE name END)` vs `1=2` (ordering differs = injectable).
-See `references/cheatsheet.md` for per-DB detail and `ORDER BY`/`LIKE`/`IN` injection variants.
+See `<skills_root>/sh-kb-sqli/references/cheatsheet.md` (the `references` folder next to this file) for per-DB detail and `ORDER BY`/`LIKE`/`IN` injection variants.
 
 ## Variant hunting
 - Once one sink is found, grep for the **same helper** and every caller of it; fix gaps are per-helper.

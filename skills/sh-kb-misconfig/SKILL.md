@@ -76,7 +76,7 @@ Take the first row that matches.
 | IAM or role policy with `Action: *` or `Resource: *` attached to a workload that takes untrusted input | `candidate`, confidence 80+ |
 | Container that is privileged, runs as root, mounts the host or the container socket | `candidate`, confidence 50 to 79 (80+ when the workload is reachable from outside) |
 | Session cookie without `Secure` or `HttpOnly`; TLS verification switched off in shipped code; default credentials in a shipped config | `candidate`, confidence 80+ |
-| Missing hardening headers only (CSP, HSTS, frame options), with no direct exploit shown | `candidate`, confidence 80+, severity low |
+| Missing hardening headers only (CSP, HSTS, frame options), no request size or rate limit, a version banner: no attack with a gain can be written | not a finding: write `- hardening: <one sentence> (<file>:<line>)` in the ledger block |
 | The setting is in a `dev/test` file and production overrides it; you can cite the override | `clean`; cite it |
 | `*` origin on a public, read-only endpoint with no credentials; `0.0.0.0/0` on ports 80 or 443 of a public web tier; an intentionally public static bucket | `clean`; note "intended" |
 | A management endpoint bound to localhost or a private network with authentication in front | `clean`; name what protects it |
@@ -139,7 +139,12 @@ The safe near-twin sets the same two headers. An exact-match allowlist makes it 
 | An unauthenticated debugger, admin or management endpoint reachable from outside; a public bucket or database with sensitive data; wildcard IAM on a workload reachable from outside | critical |
 | Credentialed CORS reflection on a cookie API; default credentials on a reachable service; TLS verification off for calls that carry credentials; a privileged container reachable from outside | high |
 | Session cookie without `Secure` or `HttpOnly`; verbose errors or stack traces to clients; unencrypted storage with sensitive data; privileged or root container with no outside path | medium |
-| Missing hardening headers, directory listing of non-sensitive files, version banners | low or info |
+| Directory listing of non-sensitive files | low |
+| Missing hardening headers, version banners, no size or rate limit | not a finding (a `- hardening:` ledger line) |
+
+Each row already says who can reach it. The table follows `<plugin_root>/references/severity-rubric.md`
+section 1, which wins where they differ. This is the hunter's first severity; the verifier sets the
+final one from CVSS.
 
 ## Sources (what controls the setting)
 Config files and environment variables, command-line flags in Dockerfile `CMD` and manifests, IaC variables and
@@ -169,7 +174,7 @@ operators copy verbatim. Sample files (`config.example.*`) matter when the docs 
   `heapdump`, `threaddump`, `loggers`, `shutdown`; Django admin on a public path; Jenkins, Tomcat manager, phpMyAdmin,
   Kibana, Grafana, Prometheus, Redis, Elasticsearch, etcd and Docker API on public interfaces with no auth.
 - **Defaults and sample credentials**: `admin/admin`, `changeme`, `password`, default DB or broker users,
-  seeded admin accounts created in migrations, default API keys or JWT secrets in sample configs (also `secrets`).
+  seeded admin accounts created in migrations, default API keys or JWT secrets in sample configs (owned by `secrets`: write a ledger note, do not file here).
 - **Listing and files**: nginx `autoindex on`, Apache `Options +Indexes`, static roots covering the app dir, `.git`,
   `.env`, backups, source maps served in production.
 - **TLS and transport**: `verify=False`, `rejectUnauthorized: false`, `InsecureSkipVerify: true`, TLS 1.0 or 1.1

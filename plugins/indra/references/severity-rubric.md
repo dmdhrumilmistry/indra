@@ -9,7 +9,18 @@ status: needs-runtime`.
 ## 1. Hunter: first severity (before verification)
 
 Find the row for what the attacker gains, then the column for who can reach it. Use the first row
-that fits. The verifier replaces this value in step 3.
+that fits. This table gives the hunter's FIRST severity. The verifier's FINAL severity is the CVSS
+band of section 3, and the two may differ (a signed-in SQL read is `high` here and `medium` at 6.5):
+that is expected, and the final one is what the report shows. Every knowledge base's "Severity for
+this class" table follows this table; where one seems to disagree, this table wins.
+
+**Open registration.** When anyone can create an account (a public sign-up route), the attacker
+still needs an account: use the "Any signed-in user" column and `PR:L`. Write
+`registration is open (<file:line>)` in the rationale so the reader knows the account is cheap.
+
+**No attack, no finding.** The last-but-one row (hardening gap) is for the verifier only. A hunter
+does not file a hardening gap: it writes a `- hardening:` line in its ledger block (sh-hunter.md
+step 4).
 
 | What the attacker gains | No login needed | Any signed-in user | Admin or internal only |
 |---|---|---|---|
@@ -97,7 +108,7 @@ fewest metrics, use its score, and write "score taken from the nearest listed ve
 | 7.0 to 8.9 | high |
 | 4.0 to 6.9 | medium |
 | 0.1 to 3.9 | low |
-| no attack shown (hygiene only) | info, with `cvss` left out |
+| no attack shown (hygiene only) | info, with `cvss` left out (`indra review check` does not ask for `cvss` when `severity` is `info`) |
 
 For `needs-runtime`, score the attack as if it works, and say in `verification.rationale` which
 metric rests on the unconfirmed step.
@@ -106,6 +117,8 @@ metric rests on the unconfirmed step.
 
 A chain's severity comes from what the whole chain gives the attacker, read from the table in
 section 1 with the reachability of its FIRST step. It is never lower than its strongest member.
+A first step that needs "any account" uses the "Any signed-in user" column, also when registration
+is open.
 
 ## 5. Confidence bands
 

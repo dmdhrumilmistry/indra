@@ -129,10 +129,15 @@ a constant and the user part is an integer:
 | What the request can reach | Severity |
 |---|---|
 | Cloud metadata or instance credentials, or an internal admin or control API with no login of its own | critical |
-| Internal network services, response returned (`full`) | high |
+| Internal network services, response returned (`full`) | high (medium when a login is needed) |
 | Internal network, `partial` or `blind` only (port and host discovery, side effects) | medium |
-| The same from a route with no login | one band higher, at most critical |
 | Only public hosts can be reached (egress filtered), no internal access shown | low |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sources
 Any user-supplied URL/host/IP/port: request params/body, redirect targets, `Location` following,

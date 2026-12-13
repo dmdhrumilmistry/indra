@@ -148,11 +148,17 @@ row 7 applies and the ledger block is:
 | What the missing check exposes | Severity |
 |---|---|
 | Any caller, no login, reaches admin actions or all users' data | critical |
-| Cross-tenant read or write, or a user makes themselves admin (role, is_admin) | critical |
+| A logged-in user reads or writes another tenant's data, or makes themselves admin (role, is_admin) | high |
 | A logged-in user reads or changes another user's private data | high |
 | A logged-in user reaches a function meant for a higher role, limited effect | high |
 | Another user's low-sensitivity data (display name, public profile fields) | medium |
 | Only the caller's own data, or data that is public anyway | low or not a finding |
+
+Reachability (from `<plugin_root>/references/severity-rubric.md` section 1, which wins over this table): the
+severities above are for a route that needs NO login, unless the row says who can reach it. When any
+signed-in user is needed, `critical` becomes `high` and the other values stay. When only an admin or an
+internal caller can reach it, use one band lower than the signed-in value. Open registration still
+counts as signed-in. This is the hunter's first severity; the verifier sets the final one from CVSS.
 
 ## Sources & the key question
 Every request carrying a **resource identifier** the client controls (path/query/body id, filename, key)

@@ -110,6 +110,7 @@ min-words: 60
 
 | Symptom | Do |
 |---|---|
+| `indra skills check` prints `skill not found` | Run it again with the path of this SKILL.md in place of the name: `indra skills check /path/to/sh-attack-surface/SKILL.md <file>` (for a named block: `.../SKILL.md:<block>`) |
 | no run, or no `codebase-map.json` | run `sh-security-review` with `stage:recon`, then start again |
 | the run has no findings and no CVEs | still check the entry points; the report tables say `None.` |
 | a `.jsonl` line does not parse after your write | restore the file from your pre-write copy (make one before step 5: `cp verified.jsonl verified.jsonl.bak`) and write again |

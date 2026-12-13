@@ -30,7 +30,7 @@ reads and writes these exact paths and shapes.
 | `threat-model.json`, `threat-model.md` | sh-threat-modeler (Stage 1b, or `sh-threat-model`) | orchestrator, hunters (through focus briefs), reporter, the console | Actors, assets, data flows, trust boundaries with their controls, STRIDE threats ranked by risk, and the hunt plan. Shapes in threat-modeling.md. Also copied to `<TARGET>/.security-harness/` so the next run (and `since:` runs) start from it. |
 | `focus-<class>.md` | sh-threat-modeler | that class's hunter | A short brief: the class's open threats, the boundaries they cross and their controls, and the entry points and sinks that matter. |
 | `attempts.md` | every hunter (append) | every hunter (read first) | Append-only ledger. See format below. |
-| `hits-<class>.txt` (optional) | that class's hunter | nobody else | The hunter's working list: one line per grep hit (`file:line  code  -> outcome`). Every hit gets exactly one outcome. Named in the ledger block's `scope`. See worked-example.md. |
+| `hits-<class>.txt` (optional) | that class's hunter | nobody else | The hunter's working list: one line per grep hit (`file:line  code  -> outcome`). Every hit gets exactly one outcome: `-> SH-...-NNN`, `-> guarded: ...`, `-> not reachable: ...`, `-> unsure: ...` or `-> other class: <class or id>`. The checker warns on a line with no outcome or a `path:line` outside the file. Named in the ledger block's `scope`. See worked-example.md. |
 | `recall-<class>.md` | orchestrator (after recon, when `indra` is available) | that class's hunter, verifier | Markdown output of `indra mem recall` from the target and global memory vaults. See the `sh-memory` skill. |
 | `findings.jsonl` | hunters (append) | chainer, verifier | One `finding-schema.json` object per line, `status: candidate`. |
 | `chains.md` | sh-chainer | verifier, reporter | Escalation chains referencing finding ids. See format below. |
@@ -67,6 +67,7 @@ run) repeats the same query. Read the whole file first; skip any `(class, area, 
 - scope: <files/symbols covered>
 - result: <found: SH-SQLI-003 | clean | inconclusive: needs X>
 - notes: <bypasses ruled out, follow-ups for other classes>
+- hardening: <one sentence> (<file>:<line>)     (optional, repeatable: an improvement with no attack shown; the reporter lists these)
 ```
 
 ### `chains.md` format (escalation)
@@ -105,7 +106,7 @@ indra review check "<run_dir>" --stage <setup|recon|threat|hunt|chain|verify|rep
 | threat | `threat-model.json` parses and has its top-level keys; focus briefs are not empty |
 | hunt | every `findings.jsonl` line: required fields, id format `SH-<CLASS>-NNN`, unique ids, known `class` and `severity`, `status: candidate`, `confidence` 0 to 100, cited file and line exist, and `evidence` quotes the cited file word for word. `attempts.md`: block format, a block for every class in scope, every finding id in a `result` line |
 | chain | `chains.md` exists and names only ids that exist |
-| verify | `verified.jsonl` holds every candidate id, each with `status` verified, false-positive or needs-runtime and a `verification` verdict and rationale; verified and needs-runtime lines carry `cvss`, `poc`, `mitigation`, `entry_point`, `reachability`; a false-positive rationale names the guard's `file:line` |
+| verify | `verified.jsonl` holds every candidate id, each with `status` verified, false-positive or needs-runtime and a `verification` verdict and rationale; verified and needs-runtime lines carry `cvss` (not required when `severity` is `info`), `poc`, `mitigation`, `entry_point`, `reachability`; a false-positive rationale names the guard's `file:line`, or starts with `duplicate of <ID>:` for a second record of one root cause (unmarked duplicates get a warning) |
 | report | `reports/README.md` names every published id; `findings.json` and `results.sarif` parse; `report.html` exists |
 
 How to use it, in every stage:

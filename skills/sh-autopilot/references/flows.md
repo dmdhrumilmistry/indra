@@ -17,7 +17,7 @@ written by `step_begin` from the data: the skill name, `cmd:<function>`, `gate:<
 
 On failure: `retry` = try once more, and when the second try fails stop the run; `skip` = go on; `stop` = stop the run (the report row still runs).
 Three failed rows in a row stop the run whatever the cell says. A rule row that must exist before its validation row has the
-condition `HAS_RULE:<name>` (a `*.yml` in `detections/<name>/`); `chk_rules` also accepts a README line `No rule change proposed:` with no rule file.
+condition `HAS_RULE:<name>` (a `*.yml` in `detections/<name>/`); `chk_rules` also accepts, with no rule file, a README line `No rule change proposed:` (tuning) or `No rule written: telemetry missing:` (the source lacks the fields).
 
 ## Prelude
 
@@ -417,10 +417,11 @@ _chk_surface(){ [ -s "$RD/attack-surface.md" ] && echo "$RD/attack-surface.md"; 
 _chk_fix(){ local f; f=$(newest fixes '*.md'); [ -n "$f" ] && out_check sh-fix "$f" && [ "$(git -C "$TARGET" branch --show-current)" = "$FIXBR" ] && [ -n "$(git -C "$TARGET" status --porcelain --untracked-files=no | head -1)" ] && echo "$f"; }
 _chk_retest(){ need_open || return 1; [ -f "$RD/retests.jsonl" ] && [ -n "$(find "$RD/retests.jsonl" -newer "$AD/marks/$(cur_n)" 2>/dev/null)" ] && grep -q "\"finding\":\"$1\"" "$RD/retests.jsonl" && echo "$RD/retests.jsonl"; }
 _chk_coverage(){ local f; f=$(newest detections/coverage '*-coverage.md'); [ -n "$f" ] && out_check sh-detection-coverage "$f" && echo "$f"; }
-# a tuning request with no justified change leaves README.md with a line "No rule change proposed: <reason>" and no rule file: that is done, noted "no change proposed"
+# no rule file and a README line "No rule change proposed: <reason>" (tuning) or "No rule written: telemetry missing: <what>" (the source lacks the fields): that is done, noted "no change proposed" or "no rule: telemetry missing"
 _chk_rules(){ local d="detections/$1"
   if [ -z "$(find "$d" \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | head -1)" ]; then
     [ -s "$d/README.md" ] && grep -q '^No rule change proposed:' "$d/README.md" && { echo "no change proposed" > "$AD/auto_note"; echo "$d (no change proposed)"; return 0; }
+    [ -s "$d/README.md" ] && grep -q '^No rule written: telemetry missing:' "$d/README.md" && { echo "no rule: telemetry missing" > "$AD/auto_note"; echo "$d (no rule: telemetry missing)"; return 0; }
     return 1; fi
   [ -s "$d/README.md" ] && indra detect lint "$d" >/dev/null 2>&1 && indra detect test "$d" --strict >/dev/null 2>&1 && out_check sh-detection-rules "$d/README.md" && echo "$d"; }
 _chk_hardening(){ local f; f=$(newest hardening '*-plan.md'); [ -n "$f" ] && out_check sh-hardening "$f" && echo "$f"; }
@@ -761,7 +762,7 @@ write_handover(){ local H="$AD/HANDOVER.md" s f v
     echo "## Triaged alerts"; if [ -s "$AD/verdicts.txt" ]; then while IFS='|' read -r k f v; do echo "- $f: Overall verdict: $v"; done < "$AD/verdicts.txt"; else echo "none"; fi
     echo "## Needs a human now"; needs_human
     echo "## Noisy rules handed to detection engineering"; f=0; for s in $(each_items sources); do if [ -s "$AD/shift/$s/tuning.txt" ]; then cat "$AD/shift/$s/tuning.txt"; f=1
-        if cond "HAS_RULE:tuning-$s"; then echo "(drafts: detections/tuning-$s/)"; else v=$(grep -m1 '^No rule change proposed:' "detections/tuning-$s/README.md" 2>/dev/null); echo "(${v:-drafts: none})"; fi; fi; done; [ "$f" = 1 ] || echo "none"
+        if cond "HAS_RULE:tuning-$s"; then echo "(drafts: detections/tuning-$s/)"; else v=$(grep -m1 -E '^No rule (change proposed|written: telemetry missing):' "detections/tuning-$s/README.md" 2>/dev/null); echo "(${v:-drafts: none})"; fi; fi; done; [ "$f" = 1 ] || echo "none"
     echo "## Not done"; awk -F'|' '{r=$7;gsub(/ /,"",r); if(r=="skipped"||r=="failed"){a=$3;n=$9;gsub(/^ +| +$/,"",a);gsub(/^ +| +$/,"",n);print "- "a" ("r"): "n; c++}} END{if(!c)print "none"}' "$AD/steps.md"
   } > "$H"; wc -l "$H"; }
 

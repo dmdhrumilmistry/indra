@@ -136,12 +136,16 @@ Stage 0 announcement so the user sees exactly what each stage will run on.
    An install that fails is recorded as `false`; nothing here stops the run.
 5. Write `capabilities.json` with the shape in state-files.md, from the probes after installing
    (`graft_deep` is true only when `GRAFT_API_KEY`, `GRAFT_PROVIDER` and `GRAFT_MODEL` are set).
+   Each value means "the command exists": `pandoc: true` says the binary runs, not that it can
+   make a PDF (it needs a LaTeX engine for that). When installing is not allowed in this session,
+   treat every missing tool as a failed install: record `false` and go on.
 6. Resolve the model map (see "Model selection").
 7. Write `scope.json`: `target`, `run_id`, `commit` (`git -C "$TARGET" rev-parse HEAD`, or `""`
-   when that fails), `since` when given, `include`, `exclude` (default
+   when that fails), `since` when given, `include` (default `["**"]`), `exclude` (default
    `**/{test,tests,spec,node_modules,vendor,dist,build,.git}/**`), `classes` (the `classes:`
    argument, else `[]` until Stage 1b fills it), `mode`, `models`.
-8. If the target is a git repository and `.security-harness/` is not ignored, add it to `.gitignore`.
+8. If the target is a git repository and `.security-harness/` is not ignored, add the line
+   `.security-harness/` to `<TARGET>/.gitignore`. Create that file when the target has none.
 9. Tell the user: target, run directory, tools found and installed, depth, the model per stage.
 10. Run the check loop for `setup`.
 
@@ -205,7 +209,12 @@ exists; `<run_dir>/recall-<class>.md` when it exists; the changed-file list when
 Never paste file contents into a prompt: pass paths.
 
 When all hunters returned, run the check loop for `hunt`. Send each error back to the hunter of the
-class named in the finding id. Then tell the user the number of candidates per class.
+class named in the finding id. An error that names no finding id (`no attempts.md block for class
+X`, a bad ledger header) goes to the hunter of the class it names; when you run the stages
+yourself, fix it yourself (write the missing block). A hunt check run before the last class has
+finished prints `no attempts.md block for class X` for the classes not hunted yet: that is
+expected, and only the check after the last class must be clean. Then tell the user the number of
+candidates per class.
 
 ## Stage 3 - Chain
 
@@ -229,12 +238,17 @@ loop for `report`.
 ## Stage 6 - Remember (only when `capabilities.indra` is true and not `memory:off`)
 
 ```bash
+touch "<run_dir>/.remember-start"
 indra mem record-run "<run_dir>"
+TV="<TARGET>/.security-harness/memory"
+find "$TV" -name '*.md' -newer "<run_dir>/.remember-start" | head -1    # check: prints a path
 ```
 
+The marker file is made BEFORE recording, so the check only passes on notes this step wrote. With
+no candidates at all the command records nothing and the check prints nothing: that is fine.
 Then follow the `sh-memory` skill to write up to five learnings from this run (guards that caused
 false positives, framework behaviour that mattered). Never store secrets, tokens or personal data.
-A failure here is reported, never fatal.
+A failure here (a command that errors or is refused) is reported in "Finish", never fatal.
 
 ## Finish
 
@@ -289,8 +303,9 @@ folder that holds the `sh-*` skills (the parent of this skill's folder; `sget sk
    ```
 5. PDF: the only PDF engines are the commands `wkhtmltopdf`, `pandoc`, and headless Chrome (`google-chrome`, `chromium`,
    `chromium-browser` or `chrome`, run with `--headless --print-to-pdf`). Nothing else counts. An engine counts only when
-   its command leaves a non-empty `reports/report.pdf`. When none does, write no `report.pdf`, keep `report.html`, set
-   `pandoc`, `wkhtmltopdf` and `chrome` to `false` in `capabilities.json`, and put this line in `reports/README.md`:
+   its command leaves a non-empty `reports/report.pdf`. When Chrome runs as root add `--no-sandbox`
+   (`[ "$(id -u)" = 0 ]` is true for root). When none does, write no `report.pdf`, keep `report.html`, leave
+   `capabilities.json` as it is (its values say which commands exist), and put this line in `reports/README.md`:
    `PDF skipped: no PDF engine is installed (wkhtmltopdf, pandoc or headless Chrome); to make one run: wkhtmltopdf report.html report.pdf`.
 6. After each stage, run the check loop yourself: `indra review check "<run_dir>" --stage <stage>`, fix exactly what
    each `error` line names, at most three rounds. A stage is not finished while its check prints an error.
