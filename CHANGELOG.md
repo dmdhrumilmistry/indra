@@ -111,8 +111,14 @@ it went wrong.
   identifiers from the advisory count as a search.
 - Access-control matrix: both planted gaps found.
 
-Limits: one small Python app, one run per skill, and the changed instructions have not been run again
-on a small model yet.
+The rewritten dependency audit was run again by Haiku on the same app: the library used through a
+framework was no longer cleared (it came out `unknown`, because one lookup command in the
+instructions was wrong), and nothing was cleared by a plain word. That run showed that names taken
+from the example code inside an advisory (`print`, `len`) were being searched; the instructions now
+skip code examples, search whole names only, and the lookup command is fixed.
+
+Limits: one small Python app, one or two runs per skill. The other changed instructions, and the last
+round of dependency audit changes, have not been run again on a small model yet.
 
 ### Fixes
 

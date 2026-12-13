@@ -32,12 +32,13 @@ four lines at the top of every command block that searches code:
 
 ```bash
 G(){ grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$@"; }
-GF(){ grep -rnF --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$@"; }
+GF(){ grep -rnwF --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$@"; }
 NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go:|(^|/)test_[^/]*\.py:|\.(test|spec)\.[jt]sx?:|conftest\.py:'; }
 CFG(){ grep -rniwF --exclude-dir={.git,node_modules,vendor,dist,build,target,.venv,venv,.security-harness,dependencies,advisories} "$1" "${2:-.}" --include=*.{toml,cfg,ini,json,yml,yaml,sh,conf,env} --include=Dockerfile --include=Procfile --include=Makefile | grep -v -i -E 'lock|requirements[^:]*\.txt:|(package|composer)\.json:|Cargo\.toml:|go\.mod:|Gemfile:|pom\.xml:'; }
 ```
 
-`G` searches with a pattern and `GF` for an exact string (both skip this skill's own output folders,
+`G` searches with a pattern and `GF` for an exact whole name (`print` does not match `Blueprint`;
+search `get_key` and `get_keys` separately) (both skip this skill's own output folders,
 so the audit never matches itself); `NT` drops hits in tests, examples and docs; `CFG <name> <target>`
 looks for a package named in configuration and start scripts, leaving out the manifests and lockfiles.
 "Outside tests" below means `G ... | NT`. A hit counts only when the line is code: a comment line or
@@ -64,21 +65,26 @@ next to it).
    `unknown`, reason "version range could not be compared". Copy `notes` into "Not checked".
 4. **Name the affected part: a code name, never a plain word.** Read `symbols`, `summary` and
    `details` of the item (and advisory text the user pasted; nothing else, and nothing from memory).
-   The affected part is every name in that text that passes table E. Several names: keep all of
-   them. No name passes: write `not named`. A text that ends in `...` was cut: use what is there; if
+   Skip every code example in that text: lines between two ``` lines, lines indented four spaces or
+   more, and lines that start with `>>>`, `$` or `import `. Names inside an example (`print`,
+   `len`, `json.dumps`, a test server's methods) are the example's, not the flaw's.
+   The affected part is every name in the remaining sentences that passes table E. Several names:
+   keep all of them. No name passes: write `not named`. A text that ends in `...` was cut: use what is there; if
    no name passes, it is `not named`.
    Then look for a **condition phrase**: a sentence of the advisory that says the application must do
    something for the flaw to apply, built on one of these: `when using`, `when calling`,
    `applications that`, `only if`, `only when`, `only affects`, `users of`, `if you use`,
    `is enabled`, `is set to`, `is configured`, `opt-in`, `not affected unless`. Copy the sentence.
-   None: write `no condition phrase`.
+   A sentence that holds the word `default` ("enabled by default", "(the default)") is NOT a
+   condition phrase: the application does nothing to turn it on. None: write `no condition phrase`.
 5. **Four questions, each answered by a command.**
    - Q0 loaded without an import: only when Q1 below has 0 hits. Run the three checks of table F.
      Any one says yes: the package is in use (write which check and its parent or `file:line`).
    - Q1 imported: the search of table B for this ecosystem, outside tests. For a transitive package
      (`direct` false, or Q0 found a parent) ask Q1 about the parent.
-   - Q2 affected part used: for EACH name of step 4, `GF "<name without brackets>" "<target>" | NT`.
-     A hit for any name counts. Skip when `not named`.
+   - Q2 affected part used: for EACH name of step 4, `GF "<the search text of table E>" "<target>" | NT`.
+     A hit for any name counts. Skip when `not named`. Many names: one loop is fine,
+     `for n in name1 name2; do echo "$n: $(GF "$n" "<target>" | NT | wc -l)"; done`.
    - Q3 outside input: at each Q2 call site, read the function. Does the value passed come from a
      request, an upload, a message, a webhook or a file a user supplies? Cite the line where it enters.
    Write every command with its hit count, and each hit you rely on as `file:line  code` (line numbers
@@ -119,7 +125,7 @@ treat it as direct, and still run Q0 when Q1 has 0 hits.
 | 3 | In use, the affected part is named, Q2 has 0 hits outside tests, AND step 4 found a condition phrase that names that part | `not affected` | "affected part unused": one import `file:line`, the Q2 commands with 0 hits, the condition phrase in quotes |
 | 4 | In use, Q2 has a hit, and Q3 is yes at one or more call sites | `fix now` | the call site `file:line` and the line where the outside value enters |
 | 5 | In use, Q2 has a hit, and at every call site the value is a constant or set by the server (cite where) | `schedule` | each call site and where its value is set |
-| 6 | In use, the affected part is named, Q2 has 0 hits, `no condition phrase` | `schedule` | the import sites; "not called from this code; the package may call it itself" |
+| 6 | In use, the affected part is named, Q2 has 0 hits, and row 3 does not fit (`no condition phrase`, or the phrase does not name the part) | `schedule` | the import sites; "not called from this code; the package may call it itself" |
 | 7 | In use, affected part `not named`, severity critical or high | `fix now` | the import sites or the Q0 result; "affected part not named: treated as used"; outside input: "not traced (row 7)" |
 | 8 | In use, affected part `not named`, severity medium, low or unknown | `schedule` | the same |
 | 9 | Otherwise (the import name is a guess, the package is unpinned, the parent cannot be found, Q0 could not be run) | `unknown` | what is missing and what would settle it |
@@ -135,18 +141,21 @@ may be searched, and why row 3 needs the advisory's own condition phrase.
 |---|---|---|
 | a name in the item's `symbols` list | yes | the name |
 | a name in backticks | yes, when it also passes one of the next three rows or is in `symbols` | the name |
-| a call with brackets: `load()`, `yaml.load(...)` | yes | the part before the bracket (`load`, `yaml.load`) |
-| a name with `.`, `::`, `_` or `#` between letters: `jwt.decode`, `is_pem_format`, `Foo::bar` | yes | the name |
+| a call with brackets whose name holds `.`, `::` or `_`: `yaml.load(...)`, `full_load()` | yes | the part before the bracket (`yaml.load`, `full_load`) |
+| a call with brackets that is one bare word: `load()`, `decode()` | yes, as the package's own function | `<import name>.<word>` (`yaml.load`, `jwt.decode`), never the bare word; then also `G "from <import name> import .*\b<word>\b" "<target>"` |
+| a name that holds `.`, `::`, `_` or `#` anywhere, a leading `_` included: `jwt.decode`, `is_pem_format`, `_punctuation_re`, `Foo::bar` | yes | the name |
 | a CamelCase name with two or more capitals and no space: `PyJWKClient`, `FullLoader` | yes | the name |
 | a plain word or phrase, capitals or not: PEM, JWK, netrc, redirect, session cookie, public key, proxy, header names such as Proxy-Authorization | NO | nothing: `not named` |
+| a single letter or maths notation (`O(N)`, `H(x)`), a word in capitals only (HMAC, SHA256, HS256, TMPDIR), the package's own name | NO | nothing |
+| a name of the language or its standard library (`print`, `len`, `str.format`, `json.loads`, `re.compile`, `urllib.request.urlopen`, `ValueError`) | NO | nothing |
 | a version, a file name of the package itself, an option shown as `key=value` | NO | nothing |
 
 ### F. Q0: loaded without an import (run all three when Q1 has 0 hits)
 
 | Check | Command | Yes when |
 |---|---|---|
-| a lockfile names a parent | the "Who brings it in" command of table C; if it cannot run: `grep -n -i "<name>" <lockfile>` and read which package lists it | another package requires it, and that parent is in use |
-| a well-known parent is installed | look the package up in the list below; then `grep -n -i "^<parent>" dependencies/.inventory-<date>.txt` | the parent is in the inventory and is in use (Q1 for the parent) |
+| a lockfile names a parent | the "Who brings it in" command of table C; if it cannot run: `grep -n -i "<name>" <lockfile>` and read which package lists it. `pip show` counts only inside the project's own environment (a `.venv` or `venv` folder in the target, activated); there is none: this check says no | another package requires it, and that parent is in use |
+| a well-known parent is installed | look the package up in the list below; then `grep -n -i -w "<parent>" dependencies/.inventory-<date>.txt` | the parent is in the inventory and is in use (Q1 for the parent) |
 | it is started or loaded by name | `CFG "<name>" "<target>"`, and the same with the import name | a hit that starts it (a server or worker command), loads it as a plugin or extension, lists it as an installed app, or names it as a driver in a connection string |
 
 Well-known parents (the package on the right loads the ones on the left without your code importing
@@ -203,7 +212,7 @@ Read a changelog only when the user allows network access; otherwise write "chan
 | Same major and minor (1.4.2 -> 1.4.9) | patch | low | upgrade, run the tests |
 | Same major, higher minor (1.4.2 -> 1.6.0) | minor | low to medium | upgrade, read the changelog entries in between, run the tests |
 | Higher major (1.x -> 2.x), or any minor step while the major is 0 (0.4 -> 0.5) | major | high | read the migration notes first; search each removed or renamed name outside tests and list the hits; needs a decision before it is applied |
-| `fixed` is empty | none | - | no fixed version exists. Write "decision needed" and the one option that fits: Q1 has 0 or 1 call sites: "remove or replace the package"; a condition phrase names an option or feature: "turn it off: <the phrase>"; else: "guard the call sites: validate the input before <file:line>". Do not choose for the user |
+| `fixed` is empty | none | - | no fixed version exists. Write "decision needed" and the first option that fits: the package is imported in one file or none (count the files in the Q1 hits): "remove or replace the package"; a condition phrase names an option or feature: "turn it off: <the phrase>"; else: "guard the call sites: validate the input before <file:line>". Do not choose for the user |
 | The versions cannot be compared | check | - | decision `unknown`; run the audit again after pinning the package |
 
 ## Templates
@@ -219,9 +228,11 @@ Read a changelog only when the user allows network access; otherwise write "chan
    "upgrade": {"to": "", "kind": "patch", "via": "direct | <parent> | override", "command": ""}}]}
 ```
 
-`direct` and `dev`: copy the audit's value; write `null` where the audit has `null`. `affected_part`:
-the names joined with `, `, or `not named`. `condition`: the phrase, or `none`. `upgrade`: `null` for an
-item whose package has no plan row.
+`direct` and `dev`: copy the audit's value; write `null` where the audit has `null` (in the report's
+"Direct" column write `not stated` for `null`). `affected_part`:
+the names joined with `, `, or `not named`. `condition`: the phrase, or `none`. `upgrade`: the values of the
+package's plan row for EVERY item of that package, whatever its decision; `null` for an item whose
+package has no plan row.
 
 `dependencies/<date>-audit.md` (placeholders in double braces; the check fails while one remains):
 
@@ -239,7 +250,7 @@ Result: {{N}} to fix now, {{M}} to schedule, {{K}} not affected, {{U}} unknown
 ## Vulnerabilities
 | ID | Package | Version | Severity | Direct | Decision | Row | Fixed in |
 |---|---|---|---|---|---|---|---|
-| {{id}} | {{package}} | {{version}} | {{severity}} | {{yes or no}} | {{decision}} | {{row}} | {{fixed}} |
+| {{id}} | {{package}} | {{version}} | {{severity}} | {{yes, no, or not stated}} | {{decision}} | {{row}} | {{fixed}} |
 
 ## Fix now
 ### {{package}} {{version}}: {{id}} {{aliases}}
@@ -270,7 +281,7 @@ Proof it is done: after the upgrades `indra deps audit {{target}} --fail-on high
 {{unpinned packages; lockfile kinds with no parser; advisories or changelogs not read; or: Nothing was left out.}}
 
 ## Commands
-{{every command that was run, one per line (a command that spans lines is written on one), with its hit count}}
+{{every command that was run, one per line (a command that spans lines is written on one), with its hit count; a loop over names is one line followed by its "name: count" lines}}
 ```
 
 With `fix:none` the "Upgrade plan" section holds the one line `Not requested (fix:none).` A section
@@ -313,7 +324,7 @@ Q3: the value is an uploaded file, entering at `app/importer.py:14`. Table A row
 The second: `dev` is true and the same search for `acme_imgtool` has 0 hits outside tests. Row 1:
 `not affected`, evidence `requirements-dev.txt:7` and the command.
 The third: Q1 for `jinja2` has 0 hits. Do not stop there: Q0, second check of table F: `jinja2` is
-loaded by `flask`, `grep -n -i "^flask" dependencies/.inventory-<date>.txt` has 1 hit, and Q1 for
+loaded by `flask`, `grep -n -i -w "flask" dependencies/.inventory-<date>.txt` has 1 hit, and Q1 for
 `flask` has 6 hits. So it is in use. "Sandbox" and "format strings" are plain words (table E): the
 affected part is `not named`. High severity: row 7, `fix now`, "loaded by flask (app/__init__.py:3);
 affected part not named: treated as used".
