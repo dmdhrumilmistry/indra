@@ -1140,7 +1140,7 @@ pub fn render_summary(source: &str, s: &Summary) -> String {
 }
 
 /// The query behind a summary: everything in the window, up to 2000 events.
-fn summary_query_of(a: &Value) -> Result<Query, String> {
+pub(crate) fn summary_query_of(a: &Value) -> Result<Query, String> {
     let now = crate::deck::engage::now();
     let from = parse_time(a["since"].as_str().unwrap_or("24h"), now)?;
     let to = match a["until"].as_str() {
@@ -1397,7 +1397,7 @@ pub fn build_timeline(events: &[Event], spec: &TimelineSpec) -> Timeline {
     }
 }
 
-fn timeline_notes(t: &Timeline) -> String {
+pub(crate) fn timeline_notes(t: &Timeline) -> String {
     let mut o = String::new();
     if t.limit_reached {
         o.push_str(&format!(
@@ -1707,7 +1707,12 @@ pub fn compare(cur: &[Event], base: &[Event], w: &Windows, limit: usize) -> Comp
     }
 }
 
-fn limit_notes(cur: &WindowInfo, base: &WindowInfo, limit: usize, silent: bool) -> String {
+pub(crate) fn limit_notes(
+    cur: &WindowInfo,
+    base: &WindowInfo,
+    limit: usize,
+    silent: bool,
+) -> String {
     let mut o = String::new();
     if cur.limit_reached {
         o.push_str(&format!(
@@ -1918,7 +1923,7 @@ async fn fetch_windows(
     Ok((cur, base))
 }
 
-async fn compare_of(src: &Source, a: &Value) -> Result<(Compare, usize), String> {
+pub(crate) async fn compare_of(src: &Source, a: &Value) -> Result<(Compare, usize), String> {
     let w = windows_of(a, crate::deck::engage::now())?;
     let limit =
         (a["limit"].as_u64().unwrap_or(WINDOW_LIMIT as u64) as usize).clamp(1, WINDOW_LIMIT);
@@ -1926,7 +1931,7 @@ async fn compare_of(src: &Source, a: &Value) -> Result<(Compare, usize), String>
     Ok((compare(&cur, &base, &w, limit), limit))
 }
 
-async fn silent_of(src: &Source, a: &Value) -> Result<(Silent, usize), String> {
+pub(crate) async fn silent_of(src: &Source, a: &Value) -> Result<(Silent, usize), String> {
     let w = windows_of(a, crate::deck::engage::now())?;
     let (cur, base) = fetch_windows(src, &w, WINDOW_LIMIT, None).await?;
     Ok((silent(&cur, &base, &w, WINDOW_LIMIT), WINDOW_LIMIT))
@@ -2013,7 +2018,7 @@ fn tools() -> Value {
     ])
 }
 
-fn query_of(a: &Value, alerts: bool) -> Result<Query, String> {
+pub(crate) fn query_of(a: &Value, alerts: bool) -> Result<Query, String> {
     let now = crate::deck::engage::now();
     let from = parse_time(a["since"].as_str().unwrap_or("24h"), now)?;
     let to = match a["until"].as_str() {

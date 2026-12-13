@@ -2175,7 +2175,7 @@ pub fn analyze(bytes: &[u8]) -> EmailReport {
 // ---- text output --------------------------------------------------------------------------
 
 /// A field for a terminal: control sequences removed, links defanged.
-fn safe(s: &str) -> String {
+pub(crate) fn safe(s: &str) -> String {
     static U: OnceLock<Regex> = OnceLock::new();
     let t = crate::deck::siem::one_line(s);
     rx(&U, r"(?i)\bhttps?://\S+")
