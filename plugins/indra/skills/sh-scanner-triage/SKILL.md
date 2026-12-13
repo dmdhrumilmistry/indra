@@ -52,7 +52,7 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
 
    Three things differ from a normal review:
    a. An imported result has no trace. Build it: fill the trace table of
-      `<plugin_root>/agents/sh-hunter.md` step 4b from an entry point to the cited line, and write the
+      `<plugin_root>/agents/sh-hunter.md` (step 4, part b) from an entry point to the cited line, and write the
       hops into `data_flow` as `{"file": "...", "line": N, "note": "..."}`.
    b. Before the verifier's decision table (its step 7), look the result up in table A. A matching row
       says which verifier answer it settles and what the rationale must cite.

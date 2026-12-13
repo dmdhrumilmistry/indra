@@ -50,7 +50,7 @@ NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go
 3. **List them.** Read the JSON. For each item of `vulnerabilities` take `id`, `aliases`, `summary`,
    `severity`, `package`, `ecosystem`, `version`, `fixed`, `manifest`, `direct`, `dev`, `url`, `match`.
    Two items for the same package where the `id` of one is in the `aliases` of the other are ONE
-   vulnerability: keep one item with both ids, the higher severity and the lower fixed version. Order:
+   vulnerability: keep one item with both ids, the higher severity and the fixed versions of both. Order:
    critical, high, medium, low, unknown; direct before transitive. `match` is `uncertain`: decision
    `unknown`, reason "version range could not be compared". Copy `notes` into "Not checked".
 4. **Name the affected part.** It comes from `summary` only (or from advisory text the user pasted): a
