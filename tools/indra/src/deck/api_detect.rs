@@ -963,6 +963,12 @@ mod tests {
         })
         .unwrap();
         s.data_dir = dir.join("data");
+        // The indra harness on this target, whatever the machine has installed.
+        let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/indra");
+        s.harnesses = vec![crate::deck::config::security_harness_profile(
+            &plugin,
+            &[dir.join("target")],
+        )];
         (App::new(s, TOKEN.into(), true), dir)
     }
 
