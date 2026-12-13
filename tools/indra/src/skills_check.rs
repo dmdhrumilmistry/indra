@@ -1157,7 +1157,8 @@ mod tests {
         t.w("s/ascii/SKILL.md", "---\nname: ascii\ndescription: x\n---\nA \u{2014} dash and \u{201c}quote\u{201d}\nplain\nellipsis\u{2026}\n");
         let (n, p) = lint_dir(&t.0.join("s"));
         assert_eq!(n, 8 + 1);
-        let all = p.join("\n");
+        // Windows prints these paths with backslashes.
+        let all = p.join("\n").replace('\\', "/");
         for needle in [
             "nofront/SKILL.md:1: error: unparseable frontmatter: the file must start with",
             "unclosed/SKILL.md:1: error: unparseable frontmatter: the frontmatter is not closed",
