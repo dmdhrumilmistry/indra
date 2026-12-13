@@ -11,8 +11,10 @@ mod mem;
 mod paths;
 mod publish;
 mod review;
+mod review_check;
 mod site;
 mod skills;
+mod skills_check;
 mod update;
 
 use clap::{Parser, Subcommand};

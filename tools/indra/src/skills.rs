@@ -51,6 +51,10 @@ enum SkillsCmd {
         #[arg(long, value_enum, default_value = "user")]
         scope: Scope,
     },
+    /// Apply a skill's output-check rules to a file (`indra skills check --help`)
+    Check(crate::skills_check::CheckArgs),
+    /// Check every SKILL.md: frontmatter, name, output-check rules, ASCII only
+    Lint(crate::skills_check::LintArgs),
 }
 
 /// The indra repository at or above `start`.
@@ -197,6 +201,12 @@ fn same(a: &Path, b: &Path) -> bool {
 }
 
 pub fn run(a: SkillsArgs) -> Result<ExitCode, String> {
+    // `check` and `lint` work anywhere, with or without the indra repository.
+    let a = match a.cmd {
+        SkillsCmd::Check(c) => return crate::skills_check::run_check(c),
+        SkillsCmd::Lint(l) => return crate::skills_check::run_lint(l, a.repo),
+        _ => a,
+    };
     let repo = repo_root(&a.repo)?;
     let source = repo.join("plugins").join("indra").join("skills");
     if !source.is_dir() {
@@ -232,5 +242,6 @@ pub fn run(a: SkillsArgs) -> Result<ExitCode, String> {
             println!("Installed {} skills -> {}", n, dest.display());
             Ok(ExitCode::SUCCESS)
         }
+        SkillsCmd::Check(_) | SkillsCmd::Lint(_) => unreachable!("handled above"),
     }
 }
