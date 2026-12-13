@@ -6,6 +6,12 @@
 <title>indra</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/pages/autopilot.css">
+<link rel="stylesheet" href="/pages/detections.css">
+<link rel="stylesheet" href="/pages/soc.css">
+<link rel="stylesheet" href="/pages/deps.css">
+<link rel="stylesheet" href="/pages/reports.css">
+<link rel="stylesheet" href="/pages/checks.css">
 </head>
 <body>
 <div class="shell">
@@ -24,7 +30,18 @@
           <a href="#/runs" data-route="runs" title="What reviews found: findings and reports">Results</a>
           <a href="#/knowledge" data-route="knowledge" title="What agents remember, and learnings to review">Knowledge <b id="learnings-badge" class="badge warn" hidden></b></a>
         </div>
-        <details id="nav-more">
+        <details id="nav-sec" class="navmenu">
+          <summary>Security</summary>
+          <div class="menu">
+            <a href="#/autopilot" data-route="autopilot" title="Say what you want in plain words; an agent picks the steps and reports">Autopilot</a>
+            <a href="#/detections" data-route="detections" title="Detection rules: lint, test, coverage and noise">Detections</a>
+            <a href="#/soc" data-route="soc" title="Read-only views of your log data: summary, timeline, search, indicators">SOC</a>
+            <a href="#/deps" data-route="deps" title="Dependencies and their known vulnerabilities">Dependencies</a>
+            <a href="#/reports" data-route="reports" title="Every report the skills wrote, with its verdict">Reports</a>
+            <a href="#/checks" data-route="checks" title="Review run checks, scanner imports, CVSS and skill checks">Checks</a>
+          </div>
+        </details>
+        <details id="nav-more" class="navmenu">
           <summary>More</summary>
           <div class="menu">
             <a href="#/nodes" data-route="nodes" title="Computers agents run on; add one with one command">Machines</a>
@@ -51,6 +68,12 @@
   </header>
   <main id="main" tabindex="-1"></main>
 </div>
+<script src="/pages/autopilot.js"></script>
+<script src="/pages/detections.js"></script>
+<script src="/pages/soc.js"></script>
+<script src="/pages/deps.js"></script>
+<script src="/pages/reports.js"></script>
+<script src="/pages/checks.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

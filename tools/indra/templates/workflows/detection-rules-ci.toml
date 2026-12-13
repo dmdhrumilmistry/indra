@@ -1,0 +1,40 @@
+# Every changed rule file is linted and tested; coverage is refreshed.
+[template]
+title = "Check detection rules on change"
+category = "detection"
+summary = "When a Sigma rule file under detections/ is added or changed, lint every rule, run every rule against its fixtures, and refresh the ATT&CK coverage file. No agent runs: this costs nothing."
+needs = ["indra on the PATH", "Sigma rules with fixtures in detections/", "bash (Linux or macOS)"]
+inputs_hint = "Adopt with --target <the folder that holds detections/>. A failed lint or fixture fails the run; look at the run's steps for the rule and the line."
+
+[[workflow]]
+name = "detection-rules-ci"
+description = "Lint and test the rules when a rule file changes, then write the coverage"
+harness = "indra"
+
+[workflow.trigger]
+watch = "detections/**/*.yml"
+max_per_hour = 12
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "The folder that holds detections/."
+
+[[workflow.task]]
+id = "lint"
+target = "{input.target}"
+run = '''indra detect lint detections'''
+
+[[workflow.task]]
+id = "test"
+needs = ["lint"]
+target = "{input.target}"
+run = '''indra detect test detections'''
+
+[[workflow.task]]
+id = "coverage"
+needs = ["test"]
+target = "{input.target}"
+run = '''mkdir -p detections/coverage && indra detect coverage detections --navigator detections/coverage/layer.json > detections/coverage/latest.txt'''

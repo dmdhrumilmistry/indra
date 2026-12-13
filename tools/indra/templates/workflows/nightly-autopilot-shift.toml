@@ -1,0 +1,42 @@
+# Every night autopilot works a SOC shift and leaves a handover.
+[template]
+title = "Nightly autopilot shift"
+category = "automation"
+summary = "Every night, autopilot works a SOC shift on a data source without asking questions: summary, what changed, triage of what stands out, and a handover for the morning. Read-only towards the data source."
+needs = ["the indra plugin", "a data source", "indra on the PATH"]
+inputs_hint = "Set source to your data source and adopt with --target <the work folder>. Runs land in autopilot/ under it. Check the hour, then enable it."
+
+[[workflow]]
+name = "nightly-autopilot-shift"
+description = "Every night at 23:40: sh-autopilot works a shift and writes the handover"
+schedule = "40 23 * * *"
+budget_usd = 8.0
+harness = "indra"
+
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+required = true
+default = "wazuh"
+pattern = '[A-Za-z0-9_-]{1,64}'
+help = "The name of a data source in MCP & tools (indra siem list)."
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where autopilot/ and triage/ are written."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "shift"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-autopilot"
+prompt = "start my shift {target} source:{input.source} flow:shift ask:never"

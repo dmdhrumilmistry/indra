@@ -225,8 +225,8 @@ Record lines: `Closes: SH-SQLI-001` and `Not fixed: none`.
 ## Contract (for sh-autopilot and other callers)
 
 - **Call with:** `run:<run dir or id> finding:<id>[,<id>...] [branch:current]` or `run:<run dir or id> class:<slug>`
-- **Needs:** `test -s <run dir>/verified.jsonl` with `verified` or `needs-runtime` findings; a git repository for a branch (`git rev-parse --is-inside-work-tree`); with `branch:current` the current branch must not be the default branch (`git branch --show-current`).
+- **Needs:** `test -s <run dir>/verified.jsonl` with `verified` or `needs-runtime` findings (a run made by `indra review import` and verified by `sh-scanner-triage` counts like any other); a git repository for a branch (`git rev-parse --is-inside-work-tree`); with `branch:current` the current branch must not be the default branch (`git branch --show-current`).
 - **Writes:** the code and test changes on the branch or in the working tree (never committed unless the user asks) and `fixes/<date>-<slug>.md` in the current folder, which names every finding id it claims to close.
 - **Done when:** `test -n "$(find fixes -name '*.md' -newer .indra-start)"` exits 0 and `git status --porcelain --untracked-files=no` lists changes; each id the change closes appears in that `fixes/` file (`grep -q <id> <file>`). `.indra-start` is a marker file: run `touch .indra-start` in the work folder before the first step, and `rm -f .indra-start` after this test.
 - **Never:** never commits to the default branch, never pushes, never weakens or deletes a test or check, never touches secret values (a leaked secret is rotated by a human), never writes `retests.jsonl` or calls a finding fixed.
-- **Then:** `sh-retest` once per finding id the fix record names (`run:<run dir> finding:<id>`).
+- **Then:** `sh-retest` once per finding id the fix record names (`run:<run dir> finding:<id>`); after a retest says `fixed`, `sh-disclosure advisory <finding id> run:<run dir>` when users of the software must be told.

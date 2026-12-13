@@ -1,0 +1,49 @@
+# A full review every week, then the run is checked.
+[template]
+title = "Weekly full security review"
+category = "appsec"
+summary = "Once a week, run the whole review pipeline on a codebase (recon, threat model, hunt, chain, verify, report) and check the run. Nothing is changed in the code: fixing stays a separate, deliberate step."
+needs = ["the indra plugin", "indra on the PATH", "a git checkout that is kept up to date", "bash (Linux or macOS)"]
+inputs_hint = "Adopt with --target <the checkout>. Check the day and hour of the schedule, set the budget you accept for one review, then enable it. To fix what it finds, use the fix-then-retest template."
+
+[[workflow]]
+name = "weekly-full-review"
+description = "Mondays at 01:30: a full security review, then the run check"
+schedule = "30 1 * * 1"
+budget_usd = 25.0
+harness = "indra"
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "depth"
+label = "Depth"
+kind = "choice"
+default = ""
+options = [
+  { value = "", label = "standard" },
+  { value = "depth:quick", label = "quick" },
+  { value = "depth:deep", label = "deep" },
+]
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "review"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-security-review"
+prompt = "{target} {input.depth}"
+
+[[workflow.task]]
+id = "check"
+needs = ["review"]
+target = "{input.target}"
+run = '''indra review check ".security-harness/$(cat .security-harness/latest)"'''

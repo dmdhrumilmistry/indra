@@ -13,8 +13,13 @@ use std::process::ExitCode;
 /// Which harnesses to load. Shared by every console command.
 #[derive(Args)]
 pub struct DeckOpts {
-    /// Config file (default: ./indra.toml, then ~/.config/indra/indra.toml)
-    #[arg(long, value_name = "FILE")]
+    /// Config file (default: $INDRA_CONFIG, ./indra.toml, then ~/.config/indra/indra.toml)
+    #[arg(
+        long,
+        value_name = "FILE",
+        env = "INDRA_CONFIG",
+        hide_env_values = true
+    )]
     config: Option<PathBuf>,
     /// Codebase whose runs to monitor and where agents run (repeatable; default: .)
     #[arg(long = "target", value_name = "DIR")]
@@ -795,6 +800,31 @@ pub fn run_workflow(a: RunArgs) -> Result<ExitCode, String> {
                 }
             }
         };
+        // The notify POST, when there is one, goes before indra exits.
+        let mut run = run;
+        for _ in 0..400 {
+            if run.settled {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            run = engine.get(id).ok_or("workflow run vanished")?;
+        }
+        if let Some(b) = run.budget_usd {
+            println!(
+                "{} spent ${:.2} of its ${:.2} budget{}",
+                clock(),
+                run.spent_usd,
+                b,
+                if run.budget == Some("stopped") {
+                    ": stopped"
+                } else {
+                    ""
+                }
+            );
+        }
+        if let Some(n) = &run.notify {
+            println!("{} notify: {}", clock(), n);
+        }
         println!("\n{} workflow '{}' {}", clock(), name, run.status);
         for t in &run.tasks {
             let log = t
@@ -1386,6 +1416,190 @@ pub fn run_siem(a: SiemArgs) -> Result<ExitCode, String> {
     }
 }
 
+/// `indra workflow`: the workflow templates shipped with indra.
+#[derive(Args)]
+#[command(
+    after_help = "Templates are reusable workflows built into indra; none runs until you adopt it.\n\
+        Adopting saves a copy (validated like any workflow) to indra.toml or to a repository's\n\
+        .indra/workflows/<name>.toml. A template with a schedule or a trigger is saved with\n\
+        enabled = false unless you pass --enable, so adopting one never starts spending by itself.\n\n\
+        Examples:\n  \
+        indra workflow templates\n  \
+        indra workflow show phishing-inbox\n  \
+        indra workflow add phishing-inbox --target ~/soc --to repo\n  \
+        indra workflow add nightly-security-review --name nightly-api --target ~/code/api --enable"
+)]
+pub struct WorkflowArgs {
+    #[command(subcommand)]
+    cmd: WorkflowCmd,
+}
+
+#[derive(Subcommand)]
+pub enum WorkflowCmd {
+    /// List the templates (id, category, what each does and needs)
+    Templates {
+        /// As JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print a template's TOML
+    Show {
+        /// The template's id (see `indra workflow templates`)
+        id: String,
+    },
+    /// Save a copy of a template as your own workflow (off when it runs by itself, unless --enable)
+    Add {
+        /// The template's id
+        id: String,
+        /// The workflow's name (default: the template's id)
+        #[arg(long)]
+        name: Option<String>,
+        /// Where to save it: config (indra.toml) or repo (<target>/.indra/workflows/<name>.toml)
+        #[arg(long, value_parser = ["config", "repo"], default_value = "config")]
+        to: String,
+        /// The codebase or work folder: the default of the workflow's target inputs, and the repository for --to repo (default: .)
+        #[arg(long, value_name = "DIR")]
+        target: Option<PathBuf>,
+        /// Leave its schedule or trigger on
+        #[arg(long)]
+        enable: bool,
+        /// Config file (default: ./indra.toml, then ~/.config/indra/indra.toml); created when missing
+        #[arg(long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
+}
+
+/// Create an empty config file (and its folders) when `p` does not exist.
+/// Returns the path when it was created here.
+fn create_config_if_missing(p: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    if p.exists() {
+        return Ok(None);
+    }
+    if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {}", parent.display(), e))?;
+    }
+    std::fs::write(p, "").map_err(|e| format!("cannot create {}: {}", p.display(), e))?;
+    Ok(Some(p.to_path_buf()))
+}
+
+pub fn run_workflow_cmd(a: WorkflowArgs) -> Result<ExitCode, String> {
+    use crate::deck::templates;
+    match a.cmd {
+        WorkflowCmd::Templates { json } => {
+            let all = templates::all();
+            if json {
+                let v: Vec<serde_json::Value> =
+                    all.iter().map(|t| templates::view(t, None)).collect();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            for c in templates::CATEGORIES {
+                let here: Vec<&templates::Template> =
+                    all.iter().filter(|t| t.meta.category == c).collect();
+                if here.is_empty() {
+                    continue;
+                }
+                println!("{}", c);
+                for t in here {
+                    let runs = match templates::kind(&t.workflow) {
+                        Some("schedule") => format!(
+                            "schedule: {}",
+                            crate::deck::cron::describe(
+                                t.workflow.schedule.as_deref().unwrap_or("")
+                            )
+                        ),
+                        Some(k) => format!("trigger: {}", k),
+                        None => "on demand".into(),
+                    };
+                    println!("  {:<26} {}  ({})", t.id, t.meta.title, runs);
+                    println!("  {:<26} {}", "", t.meta.summary);
+                    if !t.meta.needs.is_empty() {
+                        println!("  {:<26} needs: {}", "", t.meta.needs.join(", "));
+                    }
+                }
+                println!();
+            }
+            println!("`indra workflow show <id>` prints one; `indra workflow add <id>` adopts it.");
+            Ok(ExitCode::SUCCESS)
+        }
+        WorkflowCmd::Show { id } => {
+            let t = templates::get(&id)
+                .ok_or_else(|| format!("no template '{}' (see `indra workflow templates`)", id))?;
+            print!("{}", t.text);
+            Ok(ExitCode::SUCCESS)
+        }
+        WorkflowCmd::Add {
+            id,
+            name,
+            to,
+            target,
+            enable,
+            config,
+        } => {
+            let t = templates::get(&id)
+                .ok_or_else(|| format!("no template '{}' (see `indra workflow templates`)", id))?;
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let dir = target
+                .clone()
+                .map(|d| cwd.join(d))
+                .unwrap_or_else(|| cwd.clone());
+            if target.is_some() && !dir.is_dir() {
+                return Err(format!("--target {}: not a folder", dir.display()));
+            }
+            let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+            // `--config FILE` names where to save: a missing file (a scratch
+            // one to try a template in) is created, with its folders.
+            let created = match &config {
+                Some(p) => create_config_if_missing(&cwd.join(p))?,
+                None => None,
+            };
+            let opts = config::LoadOptions {
+                config,
+                targets: vec![dir.clone()],
+                bind: None,
+                read_only: false,
+                cwd,
+            };
+            let a = templates::Adopt {
+                name,
+                repo: (to == "repo").then(|| dir.clone()),
+                target: target.map(|_| dir.clone()),
+                enable,
+            };
+            let done = match templates::adopt(&opts, &t, &a) {
+                Ok(d) => d,
+                Err(e) => {
+                    // Nothing was saved: do not leave the empty file behind.
+                    if let Some(f) = created {
+                        let _ = std::fs::remove_file(f);
+                    }
+                    return Err(e);
+                }
+            };
+            println!("saved workflow '{}' to {}", done.name, done.file.display());
+            if done.automated && !done.enabled {
+                println!(
+                    "it is turned off (enabled = false): check its inputs and trigger, then set enabled = true\n\
+                     (or turn it on in the console's Automations); until then it runs only by hand:\n  indra run {}",
+                    done.name
+                );
+            } else if done.automated {
+                println!("it is on: `indra serve` runs it by itself");
+            } else {
+                println!("run it with `indra run {}` or from the console", done.name);
+            }
+            if let Some(h) = &t.meta.inputs_hint {
+                println!("before you rely on it: {}", h);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
 pub fn run_mcp(a: McpArgs) -> Result<ExitCode, String> {
     crate::deck::mcp::serve(load_options(a.opts, None, false)?)
 }
@@ -1649,4 +1863,37 @@ pub fn run_secret(a: SecretArgs) -> Result<ExitCode, String> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod workflow_add_tests {
+    use super::*;
+
+    #[test]
+    fn workflow_add_creates_a_missing_config_file() {
+        let base = std::env::temp_dir().join(format!("indra-wfadd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let file = base.join("try").join("deeper").join("indra.toml");
+        // Missing: created with its folders; present: left alone.
+        assert_eq!(create_config_if_missing(&file).unwrap(), Some(file.clone()));
+        assert!(file.is_file());
+        assert_eq!(create_config_if_missing(&file).unwrap(), None);
+        // Adopting into it works, also a template that follows a built-in.
+        let opts = config::LoadOptions {
+            config: Some(file.clone()),
+            targets: vec![base.clone()],
+            bind: None,
+            read_only: false,
+            cwd: base.clone(),
+        };
+        for id in ["phishing-inbox", "post-incident-hardening"] {
+            let t = crate::deck::templates::get(id).unwrap();
+            let a = crate::deck::templates::Adopt::default();
+            crate::deck::templates::adopt(&opts, &t, &a)
+                .unwrap_or_else(|e| panic!("{}: {}", id, e));
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("post-incident-hardening"), "{}", text);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

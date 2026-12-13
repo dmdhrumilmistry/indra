@@ -14,8 +14,9 @@ is already on the machine. Rules that apply to every install below:
 - **Only install what adds a missing capability group** (don't install three CVE scanners):
   - **Codebase map** → `graft` (see graft-guide.md; installed + wired separately in Stage 0 step 4).
   - **SBOM** → `syft`.
-  - **CVEs** → the first of `grype` / `trivy` / `osv-scanner` you can install (prefer **grype** - it consumes
-    syft's SBOM directly). Stop once one is working.
+  - **CVEs** → `indra deps audit` when `indra deps --help` exits 0 (nothing to install: it asks
+    api.osv.dev, or reads a folder with `--advisories`). Otherwise the first of `grype` / `trivy` /
+    `osv-scanner` you can install (prefer **grype** - it consumes syft's SBOM directly). Stop once one is working.
   - **Long-term memory** → `indra` (skipped with `memory:off`).
   - **PDF/doc reports** → one PDF engine: prefer `wkhtmltopdf`; `pandoc` also enables `.docx`. Headless
     Chrome (often already present) is a third fallback the reporter can use, so a PDF engine is optional.

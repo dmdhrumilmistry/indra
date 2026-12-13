@@ -2,6 +2,13 @@
 //! runs AI agent harnesses (the security harness by default).
 
 pub mod accounts;
+pub mod api_autopilot;
+pub mod api_checks;
+pub mod api_deps;
+pub mod api_detect;
+pub mod api_reports;
+pub mod api_soc;
+pub mod api_util;
 pub mod approve;
 pub mod attach;
 pub mod autostart;
@@ -14,6 +21,7 @@ pub mod correlate;
 pub mod cron;
 pub mod delegate;
 pub mod discover;
+pub mod email;
 pub mod engage;
 pub mod enroll;
 pub mod flow;
@@ -39,10 +47,12 @@ pub mod siem;
 pub mod sigma;
 pub mod steer;
 pub mod surface;
+pub mod templates;
 pub mod term;
 pub mod tools;
 pub mod trackers;
 pub mod traffic;
+pub mod triggers;
 pub mod untrusted;
 pub mod users;
 pub mod web;

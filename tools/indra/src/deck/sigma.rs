@@ -1750,12 +1750,12 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn run_lint(paths: &[PathBuf], strict: bool, fmt: Fmt) -> Result<ExitCode, String> {
-    let as_json = fmt == Fmt::Json;
-    let files = rule_files(paths)?;
+/// The lint problems of some rule files, as `detect lint` finds them:
+/// (file, is an error, message), in file order, correlation problems last.
+fn lint_problems(files: &[PathBuf]) -> Vec<(PathBuf, Problem)> {
     let mut ids = HashMap::new();
     let mut all = Vec::new();
-    for f in &files {
+    for f in files {
         let probs = match std::fs::read_to_string(f) {
             Ok(t) => lint_text(f, &t, &mut ids),
             Err(e) => vec![Problem {
@@ -1767,9 +1767,24 @@ fn run_lint(paths: &[PathBuf], strict: bool, fmt: Fmt) -> Result<ExitCode, Strin
             all.push((f.clone(), p));
         }
     }
-    for (f, error, message) in correlate::Set::load(&files, &FieldMap::new()).lint() {
+    for (f, error, message) in correlate::Set::load(files, &FieldMap::new()).lint() {
         all.push((f, Problem { error, message }));
     }
+    all
+}
+
+/// [`lint_problems`] for the console: (file, is an error, message).
+pub(crate) fn lint_files(files: &[PathBuf]) -> Vec<(PathBuf, bool, String)> {
+    lint_problems(files)
+        .into_iter()
+        .map(|(f, p)| (f, p.error, p.message))
+        .collect()
+}
+
+fn run_lint(paths: &[PathBuf], strict: bool, fmt: Fmt) -> Result<ExitCode, String> {
+    let as_json = fmt == Fmt::Json;
+    let files = rule_files(paths)?;
+    let all = lint_problems(&files);
     let errors = all.iter().filter(|(_, p)| p.error).count();
     let warnings = all.len() - errors;
     if matches!(fmt, Fmt::Github | Fmt::Junit) {
@@ -1885,6 +1900,36 @@ fn run_fixture(rule: &Rule, m: Option<&str>, n: Option<&str>) -> FixtureResult {
     }
 }
 
+/// The fixture results of some rule files, one row each (one per
+/// correlation in a correlation file), as `detect test --json` prints them:
+/// `path`, `title`, `status` (pass, fail, no fixtures, error),
+/// `match_lines`, `nomatch_lines`, `failures` or `error`.
+pub(crate) fn fixture_rows(files: &[PathBuf], map: &FieldMap) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let corr = correlate::Set::load(files, map);
+    for f in files {
+        if corr.has_correlation(f) {
+            rows.extend(corr.fixture_rows(f));
+            continue;
+        }
+        let row = match load_rule(f, map) {
+            Err(e) => {
+                json!({ "path": f.display().to_string(), "status": "error", "error": e })
+            }
+            Ok(rule) => {
+                let (mp, np) = fixture_paths(f);
+                let read = |p: &Path| std::fs::read_to_string(p).ok();
+                let (mt, nt) = (read(&mp), read(&np));
+                let r = run_fixture(&rule, mt.as_deref(), nt.as_deref());
+                json!({ "path": f.display().to_string(), "title": rule.title, "status": r.status,
+                        "match_lines": r.matched, "nomatch_lines": r.nomatch, "failures": r.failures })
+            }
+        };
+        rows.push(row);
+    }
+    rows
+}
+
 fn run_fixtures(
     paths: &[PathBuf],
     map: &FieldMap,
@@ -1893,37 +1938,11 @@ fn run_fixtures(
 ) -> Result<ExitCode, String> {
     let as_json = fmt == Fmt::Json;
     let files = rule_files(paths)?;
-    let mut rows = Vec::new();
-    let mut failed = false;
-    let corr = correlate::Set::load(&files, map);
-    for f in &files {
-        if corr.has_correlation(f) {
-            for row in corr.fixture_rows(f) {
-                let st = row["status"].as_str().unwrap_or("");
-                failed |= st == "fail" || st == "error" || (st == "no fixtures" && strict);
-                rows.push(row);
-            }
-            continue;
-        }
-        let row = match load_rule(f, map) {
-            Err(e) => {
-                failed = true;
-                json!({ "path": f.display().to_string(), "status": "error", "error": e })
-            }
-            Ok(rule) => {
-                let (mp, np) = fixture_paths(f);
-                let read = |p: &Path| std::fs::read_to_string(p).ok();
-                let (mt, nt) = (read(&mp), read(&np));
-                let r = run_fixture(&rule, mt.as_deref(), nt.as_deref());
-                if r.status == "fail" || (r.status == "no fixtures" && strict) {
-                    failed = true;
-                }
-                json!({ "path": f.display().to_string(), "title": rule.title, "status": r.status,
-                        "match_lines": r.matched, "nomatch_lines": r.nomatch, "failures": r.failures })
-            }
-        };
-        rows.push(row);
-    }
+    let rows = fixture_rows(&files, map);
+    let failed = rows.iter().any(|r| {
+        let st = r["status"].as_str().unwrap_or("");
+        st == "fail" || st == "error" || (st == "no fixtures" && strict)
+    });
     if matches!(fmt, Fmt::Github | Fmt::Junit) {
         print_fixtures_ci(fmt, &rows, strict);
         return Ok(if failed {
@@ -1983,7 +2002,7 @@ fn clip(s: &str, n: usize) -> String {
 
 /// Events from a sample: one JSON array, or JSON lines. Returns them and
 /// how many lines were skipped as not JSON objects.
-fn read_events(text: &str) -> Result<(Vec<Value>, usize), String> {
+pub(crate) fn read_events(text: &str) -> Result<(Vec<Value>, usize), String> {
     if text.trim_start().starts_with('[') {
         let v: Value =
             serde_json::from_str(text).map_err(|e| format!("not a JSON array: {}", e))?;
@@ -2004,38 +2023,29 @@ fn read_events(text: &str) -> Result<(Vec<Value>, usize), String> {
     Ok((out, skipped))
 }
 
-fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result<ExitCode, String> {
-    let as_json = fmt == Fmt::Json;
-    let files = rule_files(paths)?;
-    let text = if file == "-" {
-        use std::io::Read;
-        let mut s = String::new();
-        std::io::stdin()
-            .read_to_string(&mut s)
-            .map_err(|e| format!("stdin: {}", e))?;
-        s
-    } else {
-        std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {}", file, e))?
-    };
-    let (events, skipped) = read_events(&text)?;
+/// `detect test --events`: every rule (rows: `path`, `title`, `hits`,
+/// `events`, `share_percent`, `first`, or `error`) and every correlation
+/// (rows as `correlate::Set::events_rows` makes them) over a sample.
+pub(crate) fn events_rows(
+    files: &[PathBuf],
+    map: &FieldMap,
+    events: &[Value],
+) -> (Vec<Value>, Vec<Value>) {
     let mut rows = Vec::new();
-    let mut failed = false;
-    let corr = correlate::Set::load(&files, map);
-    let corr_rows = corr.events_rows(&events);
-    failed |= corr_rows.iter().any(|r| r.get("error").is_some());
-    for f in &files {
+    let corr = correlate::Set::load(files, map);
+    let corr_rows = corr.events_rows(events);
+    for f in files {
         if corr.has_correlation(f) {
             continue;
         }
         match load_rule(f, map) {
             Err(e) => {
-                failed = true;
                 rows.push(json!({ "path": f.display().to_string(), "error": e }));
             }
             Ok(rule) => {
                 let mut hits = 0usize;
                 let mut first: Option<&Value> = None;
-                for ev in &events {
+                for ev in events {
                     if rule.matches(ev) {
                         hits += 1;
                         first.get_or_insert(ev);
@@ -2054,6 +2064,26 @@ fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result
             }
         }
     }
+    (rows, corr_rows)
+}
+
+fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result<ExitCode, String> {
+    let as_json = fmt == Fmt::Json;
+    let files = rule_files(paths)?;
+    let text = if file == "-" {
+        use std::io::Read;
+        let mut s = String::new();
+        std::io::stdin()
+            .read_to_string(&mut s)
+            .map_err(|e| format!("stdin: {}", e))?;
+        s
+    } else {
+        std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {}", file, e))?
+    };
+    let (events, skipped) = read_events(&text)?;
+    let (rows, corr_rows) = events_rows(&files, map, &events);
+    let failed = corr_rows.iter().any(|r| r.get("error").is_some())
+        || rows.iter().any(|r| r.get("error").is_some());
     if matches!(fmt, Fmt::Github | Fmt::Junit) {
         print_events_ci(fmt, &rows, &corr_rows, events.len());
         return Ok(if failed {
@@ -2386,6 +2416,19 @@ pub fn convert(
     Ok(group(parts, "OR"))
 }
 
+/// `detect convert` of one rule file for the console: the query and the
+/// notes on where it differs from the rule, or why there is none.
+pub(crate) fn convert_file(
+    path: &Path,
+    target: Target,
+    map: &FieldMap,
+) -> Result<(String, Vec<String>), String> {
+    let rule = load_rule(path, map)?;
+    let mut notes = BTreeSet::new();
+    let q = convert(&rule, target, &mut notes)?;
+    Ok((q, notes.into_iter().collect()))
+}
+
 fn target_name(t: Target) -> &'static str {
     match t {
         Target::Lucene => "Lucene",
@@ -2427,7 +2470,7 @@ struct BacktestOpts {
 
 /// What one rule matched in the window.
 #[derive(Default)]
-struct Tally {
+pub(crate) struct Tally {
     hits: usize,
     capped: bool,
     per_day: BTreeMap<String, usize>,
@@ -2466,7 +2509,7 @@ impl Tally {
         v
     }
 
-    fn view(&self) -> Value {
+    pub(crate) fn view(&self) -> Value {
         json!({
             "hits": self.hits, "limit_reached": self.capped,
             "per_day": self.per_day,
@@ -2478,8 +2521,86 @@ impl Tally {
     }
 }
 
+/// What a backtest found: on Splunk, the SPL of each rule to run there
+/// (indra sends Splunk only quoted terms); elsewhere, each rule's tally.
+pub(crate) enum Backtest {
+    Splunk {
+        /// (rule, its SPL or why there is none)
+        rules: Vec<(PathBuf, Result<String, String>)>,
+        correlations: bool,
+    },
+    Done {
+        source: String,
+        kind: String,
+        from: u64,
+        to: u64,
+        skipped_lines: usize,
+        /// (rule, title, what it matched or why it could not run)
+        rules: Vec<(PathBuf, String, Result<Tally, String>)>,
+        correlations: Vec<Value>,
+    },
+}
+
+impl Backtest {
+    /// Did a rule or a correlation fail to run?
+    pub(crate) fn failed(&self) -> bool {
+        match self {
+            Backtest::Splunk { .. } => true,
+            Backtest::Done {
+                rules,
+                correlations,
+                ..
+            } => {
+                rules.iter().any(|(_, _, r)| r.is_err())
+                    || correlations.iter().any(|r| r.get("error").is_some())
+            }
+        }
+    }
+
+    /// The result as `detect backtest --json` prints it (Splunk: the SPL per
+    /// rule under `splunk`).
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Backtest::Splunk {
+                rules,
+                correlations,
+            } => json!({
+                "kind": "splunk",
+                "splunk": rules.iter().map(|(f, r)| match r {
+                    Ok(q) => json!({ "path": f.display().to_string(), "query": q }),
+                    Err(e) => json!({ "path": f.display().to_string(), "error": e }),
+                }).collect::<Vec<_>>(),
+                "correlations_not_backtested": correlations,
+            }),
+            Backtest::Done {
+                source,
+                kind,
+                from,
+                to,
+                skipped_lines,
+                rules,
+                correlations,
+            } => {
+                let rows: Vec<Value> = rules
+                    .iter()
+                    .map(|(f, title, r)| {
+                        let mut v = match r {
+                            Ok(t) => t.view(),
+                            Err(e) => json!({ "error": e }),
+                        };
+                        v["path"] = json!(f.display().to_string());
+                        v["title"] = json!(title);
+                        v
+                    })
+                    .collect();
+                json!({ "source": source, "kind": kind, "from": from, "to": to,
+                "skipped_lines": skipped_lines, "rules": rows, "correlations": correlations })
+            }
+        }
+    }
+}
+
 fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
-    use crate::deck::siem;
     let files = rule_files(&o.paths)?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let s = crate::deck::config::load(crate::deck::config::LoadOptions {
@@ -2489,60 +2610,182 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
         read_only: true,
         cwd,
     })?;
-    let cfg = s
-        .siem
+    let now = crate::deck::engage::now();
+    // The source is checked before the times, as it always was.
+    source_cfg(&s, &o.source)?;
+    let from = crate::deck::siem::parse_time(&o.since, now)?;
+    let to = match &o.until {
+        Some(u) => crate::deck::siem::parse_time(u, now)?,
+        None => now,
+    };
+    if to <= from {
+        return Err("--until must be after --since".into());
+    }
+    let bt = backtest(&files, &s, &o.source, from, to, &o.map, o.limit)?;
+    let failed = bt.failed();
+    match &bt {
+        Backtest::Splunk {
+            rules,
+            correlations,
+        } => {
+            eprintln!(
+                "indra detect: backtest does not run on Splunk: indra sends only quoted terms to Splunk, by design (no pipes, no commands). Run these SPL searches in Splunk yourself (untested conversions: check them first):"
+            );
+            for (f, r) in rules {
+                match r {
+                    Ok(q) => println!("# {}\n{}\n", f.display(), q),
+                    Err(e) => println!("# {}: {}\n", f.display(), e),
+                }
+            }
+            if *correlations {
+                eprintln!("indra detect: correlation rules are not backtested on Splunk; build the threshold in Splunk.");
+            }
+            return Ok(ExitCode::FAILURE);
+        }
+        Backtest::Done { .. } if o.json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&bt.to_json()).unwrap_or_default()
+            );
+        }
+        Backtest::Done {
+            source,
+            kind,
+            from,
+            to,
+            skipped_lines,
+            rules: out,
+            correlations: corr_rows,
+        } => {
+            let skipped_lines = *skipped_lines;
+            println!(
+                "{} ({}) from {} to {}",
+                source,
+                kind,
+                crate::mem::time::format_unix(*from),
+                crate::mem::time::format_unix(*to)
+            );
+            for (f, title, r) in out.iter() {
+                println!("\n{}  {}", f.display(), title);
+                match r {
+                    Err(e) => println!("  error: {}", e),
+                    Ok(t) => {
+                        println!(
+                            "  hits: {}{}",
+                            t.hits,
+                            if t.capped {
+                                " or more (the limit was reached; the breakdown is of those)"
+                            } else {
+                                ""
+                            }
+                        );
+                        if t.hits == 0 {
+                            continue;
+                        }
+                        let days: Vec<String> = t
+                            .per_day
+                            .iter()
+                            .map(|(d, n)| format!("{} {}", d, n))
+                            .collect();
+                        println!("  per day (UTC): {}", days.join(", "));
+                        let hosts: Vec<String> = t
+                            .top_hosts()
+                            .iter()
+                            .map(|(h, n)| format!("{} ({})", h, n))
+                            .collect();
+                        if !hosts.is_empty() {
+                            println!("  top hosts: {}", hosts.join(", "));
+                        }
+                        println!("  newest:");
+                        for (ts, h, w) in &t.newest {
+                            println!(
+                                "    {}  {}  {}",
+                                if *ts == 0 {
+                                    "(no time)".to_string()
+                                } else {
+                                    crate::mem::time::format_unix(ts / 1000)
+                                },
+                                if h.is_empty() { "-" } else { h },
+                                w
+                            );
+                        }
+                    }
+                }
+            }
+            correlate::print_rows(corr_rows);
+            if skipped_lines > 0 {
+                println!("\n{} line(s) skipped: not JSON objects", skipped_lines);
+            }
+        }
+    }
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// A configured data source by name, or the error that lists them.
+fn source_cfg(
+    s: &crate::deck::config::Settings,
+    name: &str,
+) -> Result<crate::deck::siem::SiemCfg, String> {
+    s.siem
         .iter()
-        .find(|c| c.name == o.source)
+        .find(|c| c.name == name)
         .cloned()
         .ok_or_else(|| {
             format!(
                 "no data source named '{}' (configured: {}); see `indra siem list`",
-                o.source,
+                name,
                 s.siem
                     .iter()
                     .map(|c| c.name.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
             )
-        })?;
-    let now = crate::deck::engage::now();
-    let from = siem::parse_time(&o.since, now)?;
-    let to = match &o.until {
-        Some(u) => siem::parse_time(u, now)?,
-        None => now,
-    };
-    if to <= from {
-        return Err("--until must be after --since".into());
-    }
-    let mut corr = correlate::Set::load(&files, &o.map);
+        })
+}
+
+/// `detect backtest`: what the rules in `files` would have matched on the
+/// data source `source` from `from` to `to` (Unix seconds), read-only. A
+/// search source runs one query per rule on a runtime of its own, so call
+/// this from a blocking thread.
+pub(crate) fn backtest(
+    files: &[PathBuf],
+    s: &crate::deck::config::Settings,
+    source: &str,
+    from: u64,
+    to: u64,
+    map: &FieldMap,
+    limit: usize,
+) -> Result<Backtest, String> {
+    use crate::deck::siem;
+    let cfg = source_cfg(s, source)?;
+    let mut corr = correlate::Set::load(files, map);
     let mut rules: Vec<(PathBuf, Result<Rule, String>)> = files
         .iter()
         .filter(|f| !corr.has_correlation(f))
-        .map(|f| (f.clone(), load_rule(f, &o.map)))
+        .map(|f| (f.clone(), load_rule(f, map)))
         .collect();
-    rules.extend(correlate::inline_rules(&files, &o.map));
+    rules.extend(correlate::inline_rules(files, map));
     if cfg.kind == "splunk" {
-        eprintln!(
-            "indra detect: backtest does not run on Splunk: indra sends only quoted terms to Splunk, by design (no pipes, no commands). Run these SPL searches in Splunk yourself (untested conversions: check them first):"
-        );
-        for (f, r) in &rules {
-            match r {
-                Ok(rule) => {
+        let rules = rules
+            .into_iter()
+            .map(|(f, r)| {
+                let q = r.and_then(|rule| {
                     let mut notes = BTreeSet::new();
-                    match convert(rule, Target::Splunk, &mut notes) {
-                        Ok(q) => println!("# {}\n{}\n", f.display(), q),
-                        Err(e) => println!("# {}: cannot convert: {}\n", f.display(), e),
-                    }
-                }
-                Err(e) => println!("# {}: {}\n", f.display(), e),
-            }
-        }
-        if !corr.is_empty() {
-            eprintln!("indra detect: correlation rules are not backtested on Splunk; build the threshold in Splunk.");
-        }
-        return Ok(ExitCode::FAILURE);
+                    convert(&rule, Target::Splunk, &mut notes)
+                        .map_err(|e| format!("cannot convert: {}", e))
+                });
+                (f, q)
+            })
+            .collect();
+        return Ok(Backtest::Splunk {
+            rules,
+            correlations: !corr.is_empty(),
+        });
     }
-    let mut failed = false;
     let mut out: Vec<(PathBuf, String, Result<Tally, String>)> = Vec::new();
     let mut skipped_lines = 0usize;
     if cfg.kind == "files" {
@@ -2564,12 +2807,12 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
             }
         }
     } else {
-        let src = siem::source(&s, &o.source)?;
+        let src = siem::source(s, source)?;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let limit = o.limit.clamp(1, 2000);
+        let limit = limit.clamp(1, 2000);
         for (f, r) in rules.drain(..) {
             let rule = match r {
                 Ok(r) => r,
@@ -2606,102 +2849,19 @@ fn run_backtest(o: BacktestOpts) -> Result<ExitCode, String> {
             }
         }
     }
-    for (_, _, r) in &out {
-        if r.is_err() {
-            failed = true;
-        }
-    }
-    let corr_rows = if cfg.kind == "files" {
+    let correlations = if cfg.kind == "files" {
         corr.rows()
     } else {
         correlate::not_backtested_rows(&corr, &cfg.kind)
     };
-    failed |= corr_rows.iter().any(|r| r.get("error").is_some());
-    if o.json {
-        let rows: Vec<Value> = out
-            .iter()
-            .map(|(f, title, r)| {
-                let mut v = match r {
-                    Ok(t) => t.view(),
-                    Err(e) => json!({ "error": e }),
-                };
-                v["path"] = json!(f.display().to_string());
-                v["title"] = json!(title);
-                v
-            })
-            .collect();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(
-                &json!({ "source": cfg.name, "kind": cfg.kind, "from": from, "to": to,
-                "skipped_lines": skipped_lines, "rules": rows, "correlations": corr_rows })
-            )
-            .unwrap_or_default()
-        );
-    } else {
-        println!(
-            "{} ({}) from {} to {}",
-            cfg.name,
-            cfg.kind,
-            crate::mem::time::format_unix(from),
-            crate::mem::time::format_unix(to)
-        );
-        for (f, title, r) in &out {
-            println!("\n{}  {}", f.display(), title);
-            match r {
-                Err(e) => println!("  error: {}", e),
-                Ok(t) => {
-                    println!(
-                        "  hits: {}{}",
-                        t.hits,
-                        if t.capped {
-                            " or more (the limit was reached; the breakdown is of those)"
-                        } else {
-                            ""
-                        }
-                    );
-                    if t.hits == 0 {
-                        continue;
-                    }
-                    let days: Vec<String> = t
-                        .per_day
-                        .iter()
-                        .map(|(d, n)| format!("{} {}", d, n))
-                        .collect();
-                    println!("  per day (UTC): {}", days.join(", "));
-                    let hosts: Vec<String> = t
-                        .top_hosts()
-                        .iter()
-                        .map(|(h, n)| format!("{} ({})", h, n))
-                        .collect();
-                    if !hosts.is_empty() {
-                        println!("  top hosts: {}", hosts.join(", "));
-                    }
-                    println!("  newest:");
-                    for (ts, h, w) in &t.newest {
-                        println!(
-                            "    {}  {}  {}",
-                            if *ts == 0 {
-                                "(no time)".to_string()
-                            } else {
-                                crate::mem::time::format_unix(ts / 1000)
-                            },
-                            if h.is_empty() { "-" } else { h },
-                            w
-                        );
-                    }
-                }
-            }
-        }
-        correlate::print_rows(&corr_rows);
-        if skipped_lines > 0 {
-            println!("\n{} line(s) skipped: not JSON objects", skipped_lines);
-        }
-    }
-    Ok(if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
+    Ok(Backtest::Done {
+        source: cfg.name.clone(),
+        kind: cfg.kind.clone(),
+        from,
+        to,
+        skipped_lines,
+        rules: out,
+        correlations,
     })
 }
 
@@ -2933,6 +3093,67 @@ fn coverage(rules: &[RuleTags], wants: &[String]) -> (Value, Value) {
     (report, layer)
 }
 
+/// Wanted techniques, checked and upper-cased, without repeats, sorted.
+pub(crate) fn wanted(want: &[String]) -> Result<Vec<String>, String> {
+    Ok(want
+        .iter()
+        .filter(|w| !w.trim().is_empty())
+        .map(|w| normalize_want(w))
+        .collect::<Result<BTreeSet<_>, _>>()?
+        .into_iter()
+        .collect())
+}
+
+/// What `detect coverage` makes of some rule files.
+pub(crate) struct Coverage {
+    /// The report `detect coverage --json` prints (without `detections`).
+    pub report: Value,
+    /// The ATT&CK Navigator layer.
+    pub layer: Value,
+    /// Files that are not rules, and why: (file, "not a Sigma rule, skipped" | "skipped: ...").
+    pub skipped: Vec<(PathBuf, String)>,
+    rules: Vec<RuleTags>,
+}
+
+impl Coverage {
+    /// Compare with what engagement detection checks (the JSON objects of
+    /// `engagements/<id>/detections.json`) saw: the `detections` part of the report.
+    pub(crate) fn seen(&self, checks: &[Value]) -> Value {
+        let mut seen = Seen::default();
+        for c in checks.iter().filter(|c| c.is_object()) {
+            add_detections(&mut seen, c);
+        }
+        detections_report(&seen, &self.rules)
+    }
+}
+
+/// ATT&CK coverage of some rule files (`wants` from [`wanted`]).
+pub(crate) fn coverage_files(files: &[PathBuf], wants: &[String]) -> Coverage {
+    let mut rules = Vec::new();
+    let mut skipped = Vec::new();
+    for f in files {
+        let doc = std::fs::read_to_string(f)
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse_yaml(&t))
+            .map(|d| d.into_iter().next());
+        match doc {
+            Ok(Some(d)) if d.is_object() => rules.push(rule_tags(&f.display().to_string(), &d)),
+            Ok(_) => skipped.push((f.clone(), "not a Sigma rule, skipped".to_string())),
+            Err(e) => skipped.push((f.clone(), format!("skipped: {}", e))),
+        }
+    }
+    for (p, d) in correlate::extra_docs(files) {
+        rules.push(rule_tags(&p, &d));
+    }
+    let (report, layer) = coverage(&rules, wants);
+    Coverage {
+        report,
+        layer,
+        skipped,
+        rules,
+    }
+}
+
 fn run_coverage(
     paths: &[PathBuf],
     want: &[String],
@@ -2942,38 +3163,15 @@ fn run_coverage(
 ) -> Result<ExitCode, String> {
     let seen = read_detections(detections)?;
     let files = rule_files(paths)?;
-    let wants: Vec<String> = want
-        .iter()
-        .filter(|w| !w.trim().is_empty())
-        .map(|w| normalize_want(w))
-        .collect::<Result<BTreeSet<_>, _>>()?
-        .into_iter()
-        .collect();
-    let mut rules = Vec::new();
-    let mut unreadable = 0;
-    for f in &files {
-        let doc = std::fs::read_to_string(f)
-            .map_err(|e| e.to_string())
-            .and_then(|t| parse_yaml(&t))
-            .map(|d| d.into_iter().next());
-        match doc {
-            Ok(Some(d)) if d.is_object() => rules.push(rule_tags(&f.display().to_string(), &d)),
-            Ok(_) => {
-                unreadable += 1;
-                eprintln!("{}: not a Sigma rule, skipped", f.display());
-            }
-            Err(e) => {
-                unreadable += 1;
-                eprintln!("{}: skipped: {}", f.display(), e);
-            }
-        }
+    let wants = wanted(want)?;
+    let cov = coverage_files(&files, &wants);
+    for (f, why) in &cov.skipped {
+        eprintln!("{}: {}", f.display(), why);
     }
-    for (p, d) in correlate::extra_docs(&files) {
-        rules.push(rule_tags(&p, &d));
-    }
-    let (mut report, layer) = coverage(&rules, &wants);
+    let unreadable = cov.skipped.len();
+    let (mut report, layer) = (cov.report, cov.layer);
     if let Some(s) = &seen {
-        report["detections"] = detections_report(s, &rules);
+        report["detections"] = detections_report(s, &cov.rules);
     }
     if let Some(p) = navigator {
         std::fs::write(
@@ -3813,13 +4011,9 @@ fn new_rule_text(
     s
 }
 
-fn run_new(
-    dir: &Path,
-    title: &str,
-    logsource: &str,
-    techniques: &[String],
-    level: &str,
-) -> Result<ExitCode, String> {
+/// The file name `detect new` makes from a title (`<slug>.yml`), or why
+/// there is none.
+pub(crate) fn new_rule_file(title: &str) -> Result<String, String> {
     let title = title.trim();
     if title.is_empty() {
         return Err("--title is empty".into());
@@ -3828,6 +4022,21 @@ fn run_new(
     if slug.is_empty() {
         return Err("the title has no letters or digits to make a file name from".into());
     }
+    Ok(format!("{}.yml", slug))
+}
+
+/// `detect new`: write `<dir>/<slug>.yml` and its two fixture files, never
+/// over an existing file (nor through a symlink: the files are created
+/// new). Returns the three paths, the rule first.
+pub(crate) fn new_rule(
+    dir: &Path,
+    title: &str,
+    logsource: &str,
+    techniques: &[String],
+    level: &str,
+) -> Result<Vec<PathBuf>, String> {
+    let title = title.trim();
+    let rule = dir.join(new_rule_file(title)?);
     if !LEVELS.contains(&level) {
         return Err(format!(
             "--level {:?} is not one of {}",
@@ -3841,7 +4050,6 @@ fn run_new(
         techs.insert(normalize_want(t).map_err(|e| e.replace("--want", "--technique"))?);
     }
     let techs: Vec<String> = techs.into_iter().collect();
-    let rule = dir.join(format!("{}.yml", slug));
     let (mp, np) = fixture_paths(&rule);
     for p in [&rule, &mp, &np] {
         if p.exists() {
@@ -3874,7 +4082,93 @@ fn run_new(
             .and_then(|mut f| f.write_all(body.as_bytes()))
             .map_err(|e| format!("cannot write {}: {}", p.display(), e))?;
     }
-    for (p, _) in &files {
+    Ok(vec![rule.clone(), mp.clone(), np.clone()])
+}
+
+/// The levels a rule may have, lowest first.
+pub(crate) const RULE_LEVELS: [&str; 5] = LEVELS;
+
+/// The built-in field maps: (name, what it is for, number of fields).
+pub(crate) fn builtin_maps() -> Vec<(&'static str, &'static str, usize)> {
+    BUILTIN_MAPS.iter().map(|m| (m.0, m.1, m.2.len())).collect()
+}
+
+/// A built-in field map by name (`ecs`, `wazuh`); None for another name.
+pub(crate) fn builtin_field_map(name: &str) -> Option<FieldMap> {
+    builtin_map(name)
+}
+
+/// What the console's rule table shows of a rule file: `kind` (rule,
+/// correlation or not a rule), `title`, `level`, `status`, `description`,
+/// `techniques`, `tactics`, `logsource` (product/category/service). A file
+/// with a correlation rule is described by its correlation document.
+pub(crate) fn rule_summary(path: &str, text: &str) -> Value {
+    let docs = match parse_yaml(text) {
+        Ok(d) => d,
+        Err(e) => {
+            return json!({ "kind": "not a rule", "title": "", "error": format!("YAML does not parse: {}", e),
+                "level": "", "status": "", "description": "", "techniques": [], "tactics": [], "logsource": "" })
+        }
+    };
+    let corr = docs.iter().find(|d| d.get("correlation").is_some());
+    let doc = corr.or(docs.first()).filter(|d| d.is_object());
+    let Some(doc) = doc else {
+        return json!({ "kind": "not a rule", "title": "", "level": "", "status": "", "description": "",
+            "techniques": [], "tactics": [], "logsource": "" });
+    };
+    let mut t = rule_tags(path, doc);
+    // A correlation file: the techniques and tactics of all its documents.
+    if corr.is_some() {
+        for d in docs.iter().filter(|d| d.is_object()) {
+            let x = rule_tags(path, d);
+            t.techniques.extend(x.techniques);
+            t.tactics.extend(x.tactics);
+        }
+        t.techniques.sort();
+        t.techniques.dedup();
+        t.tactics.sort();
+        t.tactics.dedup();
+    }
+    let ls = doc
+        .get("logsource")
+        .or_else(|| docs.iter().find_map(|d| d.get("logsource")));
+    let logsource: Vec<String> = ["product", "category", "service"]
+        .iter()
+        .filter_map(|k| {
+            ls.and_then(|l| l.get(*k))
+                .and_then(Value::as_str)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+        .collect();
+    let kind = if corr.is_some() {
+        "correlation"
+    } else if doc.get("detection").is_some() {
+        "rule"
+    } else {
+        "not a rule"
+    };
+    json!({
+        "kind": kind,
+        "title": t.title,
+        "level": t.level,
+        "status": t.status,
+        "description": doc.get("description").and_then(Value::as_str).unwrap_or("").trim(),
+        "techniques": t.techniques,
+        "tactics": t.tactics,
+        "logsource": logsource.join("/"),
+        "documents": docs.len(),
+    })
+}
+
+fn run_new(
+    dir: &Path,
+    title: &str,
+    logsource: &str,
+    techniques: &[String],
+    level: &str,
+) -> Result<ExitCode, String> {
+    for p in new_rule(dir, title, logsource, techniques, level)? {
         println!("wrote {}", p.display());
     }
     println!(

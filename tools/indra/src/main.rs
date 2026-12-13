@@ -7,12 +7,14 @@
 mod completions;
 mod cvss;
 mod deck;
+mod deps;
 mod findings;
 mod mem;
 mod paths;
 mod publish;
 mod review;
 mod review_check;
+mod review_import;
 mod site;
 mod skills;
 mod skills_check;
@@ -70,6 +72,8 @@ enum Cmd {
     Join(deck::cli::JoinArgs),
     /// Run a workflow from indra.toml and follow it here (omit the name to list them)
     Run(deck::cli::RunArgs),
+    /// Workflow templates: list, show, and add one as your own workflow
+    Workflow(deck::cli::WorkflowArgs),
     /// This machine as a node: connect, status, leave (and what the hub runs over SSH)
     Node(deck::cli::NodeArgs),
     /// Secrets for agents' profiles: set (value from stdin), list, rm
@@ -112,6 +116,8 @@ enum Cmd {
     },
     /// Indicators of compromise: extract them from any text, or sweep a data source for them (read-only)
     Ioc(deck::ioc::IocArgs),
+    /// Dependencies of a folder (lock files, requirements, go.mod...) and their known vulnerabilities (OSV)
+    Deps(deps::DepsArgs),
     /// Accounts agents run with: what each used today and this month, and its limits
     Accounts(deck::cli::AccountsArgs),
     /// Console users and roles: add, list, passwd, role, rm
@@ -191,6 +197,7 @@ fn main() -> ExitCode {
             | Cmd::Detect(_)
             | Cmd::Siem(_)
             | Cmd::Ioc(_)
+            | Cmd::Deps(_)
             | Cmd::Dev { .. }
     ) {
         update::on_start();
@@ -203,6 +210,7 @@ fn main() -> ExitCode {
         Cmd::Init(a) => deck::cli::init(a),
         Cmd::Nodes(a) => deck::cli::run_nodes(a),
         Cmd::Run(a) => deck::cli::run_workflow(a),
+        Cmd::Workflow(a) => deck::cli::run_workflow_cmd(a),
         Cmd::Node(a) => deck::cli::run_node(a),
         Cmd::Join(a) => deck::cli::run_join(a),
         Cmd::Secret(a) => deck::cli::run_secret(a),
@@ -216,6 +224,7 @@ fn main() -> ExitCode {
         Cmd::Siem(a) => deck::cli::run_siem(a),
         Cmd::Detect(a) => deck::sigma::run(a),
         Cmd::Ioc(a) => deck::ioc::run(a),
+        Cmd::Deps(a) => deps::run(a),
         Cmd::User(a) => deck::users::run(a),
         Cmd::Publish(a) => publish::run(a),
         Cmd::Review(a) => review::run(a),

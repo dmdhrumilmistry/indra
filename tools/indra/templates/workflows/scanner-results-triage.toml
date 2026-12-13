@@ -1,0 +1,42 @@
+# A SARIF file dropped into scans/ is imported and every result gets a verdict.
+[template]
+title = "Triage scanner results"
+category = "appsec"
+summary = "Watch a folder for SARIF files from any scanner (Semgrep, CodeQL, Trivy, Gitleaks, Bandit): each new file is imported as a review run, and every result gets a verdict with evidence: verified, false-positive or needs-runtime."
+needs = ["the indra plugin", "indra on the PATH", "a scanner that writes SARIF into scans/", "bash (Linux or macOS)"]
+inputs_hint = "Adopt with --target <the codebase the scanner ran on>. Make your scanner write its SARIF into scans/ under it (semgrep --sarif -o scans/semgrep.sarif). The results' file paths must be relative to that codebase."
+
+[[workflow]]
+name = "scanner-results-triage"
+description = "Import each new scans/*.sarif and give every result a verdict"
+budget_usd = 10.0
+harness = "indra"
+
+[workflow.trigger]
+watch = "scans/*.sarif"
+max_per_hour = 4
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+# The import is deterministic: it writes the run folder and points .security-harness/latest at it.
+[[workflow.task]]
+id = "import"
+target = "{input.target}"
+run = '''indra review import "$INDRA_TRIGGER_FILE" --target .'''
+
+[[workflow.task]]
+id = "triage"
+needs = ["import"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-scanner-triage"
+prompt = "run:.security-harness/latest"

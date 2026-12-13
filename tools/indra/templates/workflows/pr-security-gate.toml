@@ -1,0 +1,59 @@
+# CI calls a signed webhook; the changes since a base ref are reviewed and the run is checked.
+[template]
+title = "Security gate for a branch"
+category = "appsec"
+summary = "Your CI calls a signed webhook when a branch changes: only what changed since a base ref is reviewed, then the review run is checked. The workflow fails when the check finds errors, so CI can read its status."
+needs = ["the indra plugin", "indra on the PATH", "a git checkout that CI keeps up to date", "a secret named hook-pr-gate (24+ characters)", "bash (Linux or macOS)"]
+inputs_hint = "Store the secret (indra secret --help), adopt with --target <the checkout>, enable it, then POST /hooks/pr-security-gate with header X-Indra-Token and an optional JSON body with inputs.base. The console answers on loopback only: put a reverse proxy in front for a remote CI."
+
+[[workflow]]
+name = "pr-security-gate"
+description = "Review what changed since a base ref when CI calls the webhook"
+budget_usd = 8.0
+harness = "indra"
+
+[workflow.trigger]
+webhook = "secret:hook-pr-gate"
+max_per_hour = 6
+
+[[workflow.input]]
+name = "target"
+label = "Checkout"
+kind = "target"
+required = true
+help = "A clone that is on the branch to review."
+
+[[workflow.input]]
+name = "base"
+label = "Base ref"
+kind = "text"
+required = true
+default = "origin/main"
+pattern = '[A-Za-z0-9._/~^@-]{1,100}'
+help = "Only what changed since this git ref is reviewed."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+# Fails early, with a clear message, when the ref does not resolve.
+[[workflow.task]]
+id = "ref"
+target = "{input.target}"
+run = '''git rev-parse --verify --quiet "$INDRA_INPUT_BASE^{commit}" || { echo "git ref $INDRA_INPUT_BASE not found in $INDRA_TARGET"; exit 1; }'''
+
+[[workflow.task]]
+id = "review"
+needs = ["ref"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-security-review"
+prompt = "{target} since:{input.base}"
+
+# The gate: exit 1 when the run has an error (a stage's files are wrong or missing).
+[[workflow.task]]
+id = "check"
+needs = ["review"]
+target = "{input.target}"
+run = '''indra review check ".security-harness/$(cat .security-harness/latest)"'''

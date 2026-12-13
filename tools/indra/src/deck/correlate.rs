@@ -1151,14 +1151,59 @@ pub(crate) fn convert(
         sib.sort();
         files.extend(sib);
     }
-    let set = Set::load(&files, map);
+    let base = base_queries(path, &files, target, map)?;
+    for b in &base {
+        match b {
+            BaseQuery::Query { rule, file, query } => {
+                println!("# base rule {} ({})\n{}\n", rule, file.display(), query)
+            }
+            BaseQuery::CannotConvert { rule, error } => {
+                println!("# base rule {}: cannot convert: {}\n", rule, error)
+            }
+            BaseQuery::CannotLoad { rule, error } => println!("# base rule {}: {}\n", rule, error),
+        }
+    }
+    Some(Err(format!("{}: {}", path.display(), NOT_CONVERTED)))
+}
+
+/// Why a correlation rule has no query of its own.
+pub(crate) const NOT_CONVERTED: &str = "a correlation rule is not converted to a query: build the threshold (counting, grouping and timespan) in your SIEM's own rule type, using the base rule queries above";
+
+/// One base rule of a correlation rule, as a query (for `detect convert`).
+pub(crate) enum BaseQuery {
+    Query {
+        rule: String,
+        file: PathBuf,
+        query: String,
+    },
+    CannotConvert {
+        rule: String,
+        error: String,
+    },
+    CannotLoad {
+        rule: String,
+        error: String,
+    },
+}
+
+/// The queries of the base rules a correlation rule in `path` refers to,
+/// found among `files` (which hold `path` itself). None when `path` holds
+/// no correlation rule.
+pub(crate) fn base_queries(
+    path: &Path,
+    files: &[PathBuf],
+    target: sigma::Target,
+    map: &FieldMap,
+) -> Option<Vec<BaseQuery>> {
+    let set = Set::load(files, map);
     if !set.has_correlation(path) {
         return None;
     }
     let refs = set.refs_of(path);
-    // Re-read the base rules to print their queries.
+    let mut out = Vec::new();
+    // Re-read the base rules to make their queries.
     for r in &refs {
-        for f in &files {
+        for f in files {
             let Ok(text) = std::fs::read_to_string(f) else {
                 continue;
             };
@@ -1180,19 +1225,26 @@ pub(crate) fn convert(
                     Ok(rule) => {
                         let mut notes = BTreeSet::new();
                         match sigma::convert(&rule, target, &mut notes) {
-                            Ok(q) => println!("# base rule {} ({})\n{}\n", r, f.display(), q),
-                            Err(e) => println!("# base rule {}: cannot convert: {}\n", r, e),
+                            Ok(q) => out.push(BaseQuery::Query {
+                                rule: r.clone(),
+                                file: f.clone(),
+                                query: q,
+                            }),
+                            Err(e) => out.push(BaseQuery::CannotConvert {
+                                rule: r.clone(),
+                                error: e,
+                            }),
                         }
                     }
-                    Err(e) => println!("# base rule {}: {}\n", r, e),
+                    Err(e) => out.push(BaseQuery::CannotLoad {
+                        rule: r.clone(),
+                        error: e,
+                    }),
                 }
             }
         }
     }
-    Some(Err(format!(
-        "{}: a correlation rule is not converted to a query: build the threshold (counting, grouping and timespan) in your SIEM's own rule type, using the base rule queries above",
-        path.display()
-    )))
+    Some(out)
 }
 
 /// Text output of correlation rows from `--events` and `backtest` (rows from

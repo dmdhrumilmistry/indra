@@ -205,7 +205,7 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
 - [x] `indra ioc extract --format stix`
 - [x] Skills `sh-fix`, `sh-threat-hunt`, `sh-purple-team` and `sh-autopilot`; Contract blocks in every
       skill; four new vulnerability classes (19 `sh-kb-*` knowledge bases)
-- [ ] A console page for detections and coverage
+- [x] A console page for detections and coverage (0.23.0: Security > Detections)
 - [ ] `indra detect backtest` on Splunk (it prints the SPL to run there today)
 - [x] Correlation results in the `github` and `junit` output of `indra detect test --events` (0.22.1)
 - [ ] Correlation backtests on search sources (Elastic, OpenSearch, Wazuh)
@@ -239,3 +239,25 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
 - [x] CVSS scores computed by `indra review cvss` and checked by `indra review check` (0.22.1)
 - [ ] The review check does not validate the threat model against the code (it checks the shape of
       `threat-model.json`, not whether the boundaries and controls are right)
+
+## Everyday security work, console pages, automations (0.23.0)
+
+- [x] Skills `sh-scanner-triage`, `sh-dependency-audit`, `sh-cve-response`, `sh-phishing-triage`,
+      `sh-disclosure` and `sh-authz-matrix`, routed from `/indra` and run by six autopilot flows
+- [x] `indra deps list|audit` (OSV online, or offline from advisory files), `indra review import`
+      (SARIF), `indra ioc email`
+- [x] The console's Security menu: Autopilot, Detections, SOC, Dependencies, Reports, Checks, and a
+      Checks panel on the run page
+- [x] Workflow triggers (`watch`, `alerts`, `webhook`, `after`), `enabled`, `budget_usd`, notify
+- [x] 22 workflow templates and `indra workflow templates|show|add`; eight more built-in workflows
+- [x] The templates gallery and the Automations view in the console
+- [x] Docs: [Everyday security work](guides/everyday-security-work.md),
+      [The console's security pages](guides/console-security-pages.md),
+      [Workflows and automations](guides/workflows-and-automations.md)
+- [ ] Run the six new skills on a small model again after the instruction fixes
+- [x] `indra workflow add post-incident-hardening`: an `after` trigger may name a built-in workflow
+      (and `workflow add --config FILE` creates a missing file)
+- [ ] Webhooks for callers on other machines without a reverse proxy
+- [x] Mask the line after a secret in the evidence of an imported `secrets` finding
+- [ ] Five advisories in indra's own dependencies that need changes upstream (`bincode`,
+      `crypto-bigint`, `curve25519-dalek`, `pin-utils`, `unsafe-libyaml`)

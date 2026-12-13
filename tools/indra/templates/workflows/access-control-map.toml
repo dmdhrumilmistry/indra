@@ -1,0 +1,49 @@
+# A monthly map of every route and its checks; a review only when gaps show.
+[template]
+title = "Access-control map"
+category = "appsec"
+summary = "Once a month, list every route of a codebase with its authentication, role and ownership checks. Only when the matrix shows gaps, run the access-control part of the security review to confirm them."
+needs = ["the indra plugin", "a codebase with HTTP routes", "bash (Linux or macOS)"]
+inputs_hint = "Adopt with --target <the codebase>. The matrix goes to authz/ under it. Check the schedule, then enable it."
+
+[[workflow]]
+name = "access-control-map"
+description = "First day of the month: the access-control matrix, then a review of its gaps"
+schedule = "40 3 1 * *"
+budget_usd = 12.0
+harness = "indra"
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "matrix"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-authz-matrix"
+prompt = "{target}"
+
+# Succeeds only when the newest matrix reports one or more gaps.
+[[workflow.task]]
+id = "gaps"
+needs = ["matrix"]
+target = "{input.target}"
+run = '''f=$(ls -t authz/*-matrix.md 2>/dev/null | head -1); test -n "$f" && grep -E "^Gaps: [1-9]" "$f"'''
+allow_failure = true
+
+[[workflow.task]]
+id = "review"
+needs = ["gaps"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-security-review"
+prompt = "{target} classes:access-control"
+when = "gaps.succeeded"

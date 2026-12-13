@@ -1,0 +1,51 @@
+# One hypothesis-driven hunt a week.
+[template]
+title = "Weekly threat hunt"
+category = "soc"
+summary = "Once a week, run one hypothesis-driven hunt in a data source: the hypothesis, the searches, what was found, and a detection idea for what the hunt proved can happen. Read-only towards the data source."
+needs = ["the indra plugin", "a data source"]
+inputs_hint = "Set source to your data source and adopt with --target <the folder for hunts/>. Leave hypothesis as it is to let the skill pick from its backlog, or set a technique id."
+
+[[workflow]]
+name = "weekly-threat-hunt"
+description = "Wednesdays at 09:20: one threat hunt"
+schedule = "20 9 * * 3"
+budget_usd = 6.0
+harness = "indra"
+
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+required = true
+default = "wazuh"
+pattern = '[A-Za-z0-9_-]{1,64}'
+help = "The name of a data source in MCP & tools (indra siem list)."
+
+[[workflow.input]]
+name = "hypothesis"
+label = "Hypothesis"
+kind = "text"
+required = true
+default = "what should we hunt"
+pattern = '[A-Za-z0-9 .,:/_-]{1,200}'
+help = "A technique id, a vulnerability class, or: what should we hunt."
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where hunts/ is written."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "hunt"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-threat-hunt"
+prompt = "{input.hypothesis} source:{input.source}"

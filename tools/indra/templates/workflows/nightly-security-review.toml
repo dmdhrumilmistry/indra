@@ -1,0 +1,48 @@
+# A nightly security review of what changed in a codebase.
+[template]
+title = "Nightly security review"
+category = "appsec"
+summary = "Every night, review only what changed in a codebase since a git ref (the earlier map and threat model are reused), so the cost stays small."
+needs = ["the indra plugin", "a git checkout that is kept up to date"]
+inputs_hint = "Adopt with --target <the checkout>. Set since to the ref to compare with (origin/main for a branch, a tag you move after each review). Check the hour of the schedule, then enable it."
+
+[[workflow]]
+name = "nightly-security-review"
+description = "Review what changed since a git ref, every night at 02:15"
+schedule = "15 2 * * *"
+harness = "indra"
+budget_usd = 10.0
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "since"
+label = "Changes since"
+kind = "text"
+required = true
+default = "origin/main"
+pattern = '[A-Za-z0-9._/~^@-]{1,100}'
+help = "A git ref: only what changed since it is reviewed."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+# Fails early, with a clear message, when the ref does not resolve.
+[[workflow.task]]
+id = "ref"
+target = "{input.target}"
+run = "git rev-parse --verify --quiet \"$INDRA_INPUT_SINCE^{commit}\" || { echo \"git ref '$INDRA_INPUT_SINCE' not found in $INDRA_TARGET\"; exit 1; }"
+
+[[workflow.task]]
+id = "review"
+needs = ["ref"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-security-review"
+prompt = "{target} since:{input.since}"

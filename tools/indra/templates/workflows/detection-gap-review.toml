@@ -1,0 +1,60 @@
+# Weekly: which techniques have no rule, then rules for the gaps.
+[template]
+title = "Weekly detection gap review"
+category = "detection"
+summary = "Once a week, compare the detection rules with what should be covered (the threat model, review findings, engagements) and write the gap report; then draft tested Sigma rules for the top gaps. Nothing is deployed."
+needs = ["the indra plugin", "indra on the PATH", "Sigma rules in detections/"]
+inputs_hint = "Adopt with --target <the folder that holds detections/>. Set from to what the wanted techniques come from. Rules are drafts with fixtures: a person reviews and deploys them."
+
+[[workflow]]
+name = "detection-gap-review"
+description = "Mondays at 06:20: detection coverage, then draft rules for the gaps"
+schedule = "20 6 * * 1"
+budget_usd = 10.0
+harness = "indra"
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "The folder that holds detections/."
+
+[[workflow.input]]
+name = "from"
+label = "Wanted techniques from"
+kind = "choice"
+default = "from:threat-model"
+options = [
+  { value = "from:threat-model", label = "the threat model" },
+  { value = "from:findings", label = "review findings" },
+  { value = "from:engagement", label = "engagements" },
+]
+
+[[workflow.input]]
+name = "siem"
+label = "Data source"
+kind = "text"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+placeholder = "optional: source:wazuh"
+help = "A data source from MCP & tools, written source:<name>."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "coverage"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-detection-coverage"
+prompt = "detections {input.from} {input.siem}"
+
+[[workflow.task]]
+id = "rules"
+needs = ["coverage"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-detection-rules"
+prompt = "the three highest-priority missing techniques in the newest report under detections/coverage/ (read the report: take the technique ids from its gap list, nothing else) {input.siem}"

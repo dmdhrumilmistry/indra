@@ -9,8 +9,10 @@ one small binary that runs and watches them.
   finding with a proof of concept, and reports to Markdown, JSON, SARIF and HTML.
 - **Defend.** Skills for Sigma detection rules as code, log triage, threat hunting, incident response,
   detection coverage, hardening plans and fixes.
-- **Run it all.** The `indra` binary: a web console for agents, workflows, read-only SIEM access and
-  graph memory.
+- **Everyday work.** Triage scanner results, audit dependencies, respond to a CVE, triage a reported
+  e-mail or a researcher's report, map who can call what.
+- **Run it all.** The `indra` binary: a web console for agents and security work, workflows that start
+  by themselves, read-only SIEM access and graph memory.
 
 [Website](https://dmdhrumilmistry.github.io/indra/) &middot; [Docs](https://dmdhrumilmistry.github.io/indra/docs/) &middot; [Changelog](CHANGELOG.md)
 
@@ -68,7 +70,7 @@ A review writes its results to `<target>/.security-harness/<run-id>/reports/`. M
 | Copied skills | delete `indra` and `sh-*` from `~/.agents/skills` (there is no uninstall command) |
 | The binary | `indra node leave` (if it joined a hub), `indra completions --uninstall`, then delete `~/.local/bin/indra` (Windows: `%LOCALAPPDATA%\Programs\indra`) |
 | Its data | `~/.local/share/indra`, `~/.config/indra`, `~/.cache/indra` (other systems: see the link below) |
-| In your repositories | `.security-harness/` and `autopilot/` in each target |
+| In your repositories | `.security-harness/`, `autopilot/` and the report folders the skills you used wrote (see the link below) |
 
 Every path and step: [docs/uninstall.md](docs/uninstall.md).
 
@@ -82,6 +84,9 @@ Every path and step: [docs/uninstall.md](docs/uninstall.md).
 | The pipeline, what is inside, adding a class | [docs/how-it-works.md](docs/how-it-works.md) |
 | Pull request review | [docs/pr-review.md](docs/pr-review.md) |
 | Blue team: detections, triage, hunting, incidents | [docs/guides/blue-team.md](docs/guides/blue-team.md) |
+| Scanner triage, dependencies, CVEs, phishing, disclosure, access control | [docs/guides/everyday-security-work.md](docs/guides/everyday-security-work.md) |
+| The console's Security pages | [docs/guides/console-security-pages.md](docs/guides/console-security-pages.md) |
+| Workflows: triggers, webhooks, templates | [docs/guides/workflows-and-automations.md](docs/guides/workflows-and-automations.md) |
 | The `indra` CLI and console | [docs/cli-overview.md](docs/cli-overview.md), [tools/indra/README.md](tools/indra/README.md) |
 | Writing and testing skills, repeating the benchmark | [docs/guides/writing-skills.md](docs/guides/writing-skills.md) |
 | Knowledge bases and their updates | [docs/guides/knowledge-base.md](docs/guides/knowledge-base.md), [docs/knowledge-base-updates.md](docs/knowledge-base-updates.md) |

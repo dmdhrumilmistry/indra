@@ -1,0 +1,122 @@
+/* The Reports page (pages/reports.js). Everything here is scoped under
+   .pg-reports (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+
+.pg-reports .rp-bar { gap: 10px 14px; margin-bottom: 4px; }
+.pg-reports .rp-runs { margin: 4px 0 14px; }
+.pg-reports .rp-runs code { font-size: 11.5px; }
+.pg-reports .rp-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.pg-reports .rp-body > .note { margin: 0; }
+
+/* the strip of counts per kind */
+.pg-reports .rp-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.pg-reports .rp-kind { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 12.5px;
+  background: var(--panel); color: var(--muted); }
+.pg-reports .rp-kind b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.pg-reports .rp-kind.on { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+.pg-reports .rp-kind.on b { color: var(--accent); }
+
+/* filters */
+.pg-reports .rp-filters { gap: 8px 14px; align-items: center; }
+.pg-reports .rp-f { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.pg-reports .rp-f select { max-width: min(260px, 70vw); }
+.pg-reports .rp-fails { align-items: center; }
+.pg-reports .rp-fails input { margin-top: 0; }
+.pg-reports .rp-shown { white-space: nowrap; }
+
+/* the table */
+.pg-reports .rp-tablecard { padding: 12px 14px; }
+.pg-reports .ui-table { grid-template-columns: minmax(0, 1fr); }
+.pg-reports .ui-table td { vertical-align: top; }
+.pg-reports td.rp-size { white-space: nowrap; }
+.pg-reports .rp-meta { display: none; font-size: 11.5px; }
+.pg-reports .rp-checksmall { display: none; }
+.pg-reports .rp-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pg-reports td.rp-kindcell { white-space: nowrap; color: var(--muted); font-size: 13px; }
+.pg-reports .rp-titlecell { display: grid; gap: 2px; min-width: 16ch; }
+.pg-reports .rp-title { font-weight: 600; overflow-wrap: anywhere; }
+.pg-reports .rp-path { font-size: 11.5px; overflow-wrap: anywhere; word-break: normal; }
+.pg-reports .rp-sides { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.pg-reports .rp-side { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
+.pg-reports .rp-vcell { display: grid; gap: 3px; justify-items: start; max-width: 34ch; }
+.pg-reports .rp-result { font-size: 11.5px; overflow-wrap: anywhere; line-height: 1.35; }
+.pg-reports .pill.rp-dim { color: var(--muted); }
+.pg-reports .pill.rp-verdict { font-weight: 600; }
+.pg-reports tr.rp-row td:first-child { box-shadow: inset 3px 0 0 transparent; }
+.pg-reports tr.rp-row.bad td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+.pg-reports tr.rp-row.warn td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.pg-reports tr.rp-row.ok td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+
+/* the empty state */
+.pg-reports .rp-empty { max-width: 860px; }
+.pg-reports .rp-empty h3 { margin: 0 0 6px; }
+.pg-reports .rp-empty p { margin: 8px 0; max-width: 75ch; }
+.pg-reports .rp-writers { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 6px; }
+.pg-reports .rp-writers li { display: grid; grid-template-columns: 23ch minmax(0, 1fr); gap: 4px 12px; font-size: 13px; align-items: baseline; }
+.pg-reports .rp-skill { font-weight: 600; }
+.pg-reports .rp-writes code { font-size: 11.5px; }
+
+/* one report */
+.pg-reports .rp-crumb { margin: 0 0 8px; font-size: 13px; }
+.pg-reports .rp-back::before { content: "< "; }
+.pg-reports .rp-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.pg-reports .rp-open > .head { margin-bottom: 0; }
+.pg-reports .rp-open > .head h1 { overflow-wrap: anywhere; }
+.pg-reports .rp-open > .note { margin: 0; }
+.pg-reports .rp-openpath { margin: -8px 0 0; }
+.pg-reports .rp-summary { display: grid; gap: 10px; }
+.pg-reports .rp-sumrow { display: grid; grid-template-columns: minmax(150px, max-content) minmax(170px, max-content) minmax(0, 1fr); gap: 12px 28px; align-items: start; }
+.pg-reports .rp-big { display: grid; gap: 2px; padding-left: 10px; border-left: 3px solid var(--line); }
+.pg-reports .rp-big.bad { border-left-color: var(--bad); } .pg-reports .rp-big.bad .rp-word { color: var(--bad); }
+.pg-reports .rp-big.warn { border-left-color: var(--warn); } .pg-reports .rp-big.warn .rp-word { color: var(--warn); }
+.pg-reports .rp-big.ok { border-left-color: var(--ok); } .pg-reports .rp-big.ok .rp-word { color: var(--ok); }
+.pg-reports .rp-lbl { font-size: 11.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.pg-reports .rp-word { font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
+.pg-reports .rp-resultlines { display: grid; gap: 2px; }
+.pg-reports .rp-resultlines code { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.pg-reports .rp-failcard { border-left: 3px solid var(--bad); }
+.pg-reports .rp-failcard > summary { cursor: pointer; }
+.pg-reports .rp-failcard p { margin: 8px 0 10px; }
+.pg-reports .rp-faillist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pg-reports .rp-faillist li { display: grid; gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--sunk); min-width: 0; }
+.pg-reports .rp-rule { font-size: 12px; overflow-wrap: anywhere; }
+.pg-reports .rp-msg { font-size: 13px; overflow-wrap: anywhere; }
+
+/* the report and its side files */
+.pg-reports .rp-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: -4px; }
+.pg-reports .rp-tab { padding: 5px 12px; font-size: 13px; font-family: var(--mono); background: none; }
+.pg-reports .rp-tab:first-child { font-family: inherit; }
+.pg-reports .rp-tab.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.pg-reports .rp-pane { min-width: 0; overflow-wrap: anywhere; }
+.pg-reports .rp-md .body.md { max-width: 100ch; }
+.pg-reports .rp-link { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
+.pg-reports .rp-href { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.pg-reports .rp-sideview { display: grid; gap: 8px; min-width: 0; }
+.pg-reports .rp-sidebar { gap: 8px; }
+.pg-reports .rp-sidebar .mono { word-break: normal; overflow-wrap: anywhere; }
+.pg-reports .rp-pane .code-wrap { max-width: 100%; overflow-x: auto; }
+
+@media (max-width: 760px) {
+  .pg-reports .rp-sumrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pg-reports .rp-sumrow .rp-kv { grid-column: 1 / -1; }
+  .pg-reports .rp-writers li { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  /* Date, kind and size move into the report cell: three columns fit. */
+  .pg-reports .rp-tablecard th:nth-child(1), .pg-reports .rp-tablecard td:nth-child(1),
+  .pg-reports .rp-tablecard th:nth-child(2), .pg-reports .rp-tablecard td:nth-child(2),
+  .pg-reports .rp-tablecard th:nth-child(6), .pg-reports .rp-tablecard td:nth-child(6) { display: none; }
+  .pg-reports .rp-meta { display: block; }
+  .pg-reports .rp-tablecard { padding: 10px; }
+  .pg-reports .rp-titlecell { min-width: 0; }
+  .pg-reports .rp-vcell { max-width: 22ch; }
+}
+@media (max-width: 520px) {
+  .pg-reports .rp-tablecard th:nth-child(5), .pg-reports .rp-tablecard td:nth-child(5) { display: none; }
+  .pg-reports .rp-checksmall { display: inline-flex; }
+  .pg-reports .rp-result { display: none; }
+  .pg-reports .rp-sumrow { grid-template-columns: minmax(0, 1fr); }
+  .pg-reports .rp-shown { flex-basis: 100%; }
+  .pg-reports .rp-f { flex: 1 1 100%; }
+  .pg-reports .rp-f select { flex: 1 1 auto; max-width: none; }
+}

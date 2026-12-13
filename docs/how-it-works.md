@@ -73,6 +73,12 @@ indra/                           # this repository: a plugin marketplace + the i
 │   │   ├── sh-attack-surface    # what an attacker can reach; which CVEs and findings actually impact
 │   │   ├── sh-fix               # verified findings to root-cause fixes with regression tests, on a branch
 │   │   ├── sh-retest            # is a finding still there: reproducible, fixed or cannot confirm
+│   │   ├── sh-scanner-triage    # scanner results (SARIF): a verdict with evidence for each one
+│   │   ├── sh-dependency-audit  # known vulnerabilities: affected or not, and an upgrade plan
+│   │   ├── sh-cve-response      # one CVE: affected, reachable, exploited here, what to do
+│   │   ├── sh-phishing-triage   # one reported e-mail: verdict, indicators, reply draft
+│   │   ├── sh-disclosure        # incoming vulnerability reports and outgoing advisories
+│   │   ├── sh-authz-matrix      # every route with its auth, role and ownership checks
 │   │   ├── sh-memory            # long-term graph memory across runs
 │   │   ├── sh-publish           # findings to Jira, Confluence, GitHub issues, Notion
 │   │   └── sh-kb-*  (19)        # per-vulnerability-class knowledge bases

@@ -42,6 +42,11 @@ Read, in this order, each file that exists in `run_dir`:
 1. Run every grep target the KB lists (with `graft grep`, or Grep) over the files in scope.
 2. Add every sink of your class from `codebase-map.json`, and every entry point (for the
    missing-check pass in step 5).
+   Class `access-control` only: when the target has an access-control matrix
+   (`ls <target>/authz/*-matrix.json 2>/dev/null | sort | tail -1` prints a file), add its gap rows:
+   `jq -r '.routes[] | select(.gap | startswith("GAP:")) | "\(.file):\(.line)  \(.method) \(.path) \(.gap)"' <that file>`
+   (no `jq`: read the file and copy every route whose `gap` starts with `GAP:`). A matrix row is a
+   candidate like any other hit: it gets an outcome from your decision table, never a free pass.
 3. Write ALL hits to `<run_dir>/hits-<class>.txt`, one per line: `file:line  the code on that line`.
    Do not drop a hit because it looks safe. The list is complete first; judging comes after.
    A line that holds a password, key or token value is written with the value masked

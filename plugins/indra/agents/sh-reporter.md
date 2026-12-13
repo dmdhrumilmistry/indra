@@ -34,9 +34,9 @@ import json, sys, os, html
 rd = sys.argv[1]; out = os.path.join(rd, "reports")
 p = os.path.join(rd, "verified.jsonl")
 F = [json.loads(l) for l in open(p, encoding="utf-8") if l.strip()] if os.path.exists(p) else []
-json.dump(F, open(os.path.join(out, "findings.json"), "w", encoding="utf-8"), indent=2)
 order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 live = [f for f in F if f.get("status") in ("verified", "needs-runtime")]
+json.dump(live, open(os.path.join(out, "findings.json"), "w", encoding="utf-8"), indent=2)
 pub = sorted([f for f in live if f.get("severity") != "info"],
              key=lambda f: (order.get(f.get("severity"), 5), -int(f.get("confidence", 0))))
 level = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
@@ -69,7 +69,7 @@ c = {}
 for f in F: c[f.get("status")] = c.get(f.get("status"), 0) + 1
 dup = [f["id"] for f in F if f.get("status") == "false-positive"
        and str((f.get("verification") or {}).get("rationale", "")).startswith("duplicate of")]
-print("findings.json:", len(F), "| published:", len(pub), "| by status:", c)
+print("findings.json:", len(live), "of", len(F), "records | published:", len(pub), "| by status:", c)
 print("order:", " ".join(f["id"] for f in pub))
 print("info (hardening notes):", " ".join(f["id"] for f in live if f.get("severity") == "info") or "none")
 print("refuted:", c.get("false-positive", 0), "| of which duplicates:", len(dup))
@@ -77,6 +77,8 @@ PY
 ```
 
 Keep the four printed lines: the counts and the order are what `README.md` must show.
+`findings.json` holds the verified and needs-runtime records only. Refuted records (duplicates
+included) stay in `verified.jsonl` and appear in the README appendix, nowhere else.
 
 Then collect the hardening notes the hunters logged:
 
@@ -137,7 +139,7 @@ Top risks:
 
 ## Attack chains
 
-<each block of chains.md, or "None.">
+<each block of chains.md, or "None." When the run has no chains.md: "Not run: this run has no chain stage.">
 
 ## Threat model
 
@@ -156,10 +158,11 @@ that no finding lists in its `threats` field, each with its "check" question. El
 "<id>: <title> (<file>:<line>)". These are improvements with no attack shown. Or "None.">
 
 ### Dependencies and known CVEs
-<the CVE table of recon.md, or "None found.">
+<the CVE table of recon.md, or "None found." When the run has no recon.md: "Not checked: this run has no recon stage. Run the sh-dependency-audit skill.">
 
 ### Method and limits
 Static review of source code; no live testing. <each degraded mode from recon.md and capabilities.json>.
+<when scope.json has "mode": "import": "The candidates came from scanner files (import.json lists them); no hunt ran, so issues the scanners did not report are not in this report.">
 <any "Check failures" a stage reported>.
 ```
 
@@ -181,7 +184,9 @@ One `### <id>: <title>` section per published finding, in the printed order. Mas
    ```
 2. `report.pdf`: try in order `wkhtmltopdf reports/report.html reports/report.pdf`;
    `pandoc reports/README.md -o reports/report.pdf`; headless Chrome
-   (`<chrome> --headless $([ "$(id -u)" = 0 ] && echo --no-sandbox) --print-to-pdf=reports/report.pdf reports/report.html`;
+   (`CH=$(command -v google-chrome chromium chromium-browser chrome 2>/dev/null | head -1)`, then, when
+   `$CH` is not empty, in the same Bash call:
+   `"$CH" --headless $([ "$(id -u)" = 0 ] && echo --no-sandbox) --print-to-pdf=reports/report.pdf reports/report.html 2>/dev/null`;
    the test adds `--no-sandbox` only when you run as root, which Chrome requires). An engine counts
    only if it leaves a non-empty `report.pdf`. If none does, add this line at the end of
    `README.md`: `PDF skipped: no PDF engine is installed (wkhtmltopdf, pandoc or headless Chrome); to make one run: wkhtmltopdf report.html report.pdf`.

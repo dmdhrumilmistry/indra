@@ -1,0 +1,84 @@
+/* The Autopilot page (pages/autopilot.js). Everything here is scoped under
+   .pg-autopilot (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+.pg-autopilot .ap-top { margin-bottom: 12px; }
+.pg-autopilot .ap-form { margin-bottom: 22px; display: grid; gap: 12px; }
+.pg-autopilot .ap-form h3 { margin: 0; }
+.pg-autopilot .ap-fields { max-width: none; }
+.pg-autopilot .ap-req { width: 100%; box-sizing: border-box; min-height: 56px; resize: vertical; font: inherit; font-size: 15px; }
+.pg-autopilot .ap-examples { align-items: center; gap: 6px; }
+.pg-autopilot .ap-src { display: grid; gap: 4px; align-content: start; }
+.pg-autopilot .ap-src .ui-picker label { display: grid; gap: 5px; font-weight: 600; font-size: 13px; width: 100%; }
+.pg-autopilot .ap-src .ui-picker select { width: 100%; max-width: 100%; padding: 7px 10px; font-weight: 400; }
+.pg-autopilot .ap-src .note { margin: 0; font-size: 13px; }
+.pg-autopilot .ap-req-note { color: var(--warn); font-weight: 600; }
+.pg-autopilot .ap-guess { margin: 0; }
+.pg-autopilot .ap-flow { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--sunk); }
+.pg-autopilot .ap-flow summary { cursor: pointer; line-height: 1.5; }
+.pg-autopilot .ap-flow[open] summary { margin-bottom: 8px; }
+.pg-autopilot .ap-flow table { background: var(--panel); }
+.pg-autopilot .ap-needs { margin-bottom: 8px; }
+.pg-autopilot .ap-preview { display: grid; gap: 4px; }
+.pg-autopilot .ap-cmd { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 13px; }
+.pg-autopilot .ap-preview .note { margin: 4px 0 0; }
+.pg-autopilot .ap-go { justify-content: flex-start; }
+
+.pg-autopilot .ap-runs-head { margin-bottom: 8px; }
+.pg-autopilot .ap-runs-head h2 { margin: 0; }
+.pg-autopilot .ap-runs-head button { margin-left: auto; }
+.pg-autopilot .ap-empty p { margin: 0 0 10px; }
+.pg-autopilot .ap-empty .chips { justify-content: center; }
+.pg-autopilot .ap-reqcell { display: grid; gap: 2px; min-width: 180px; }
+.pg-autopilot .ap-reqcell small { font-size: 11px; }
+.pg-autopilot .ap-prog { display: grid; gap: 4px; min-width: 150px; }
+.pg-autopilot .ap-result { display: grid; gap: 3px; justify-items: start; min-width: 140px; max-width: 320px; }
+.pg-autopilot .ap-n-failed { color: var(--bad); }
+.pg-autopilot .ap-n-done { color: var(--ok); }
+
+.pg-autopilot .ap-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--sunk); border: 1px solid var(--line); min-width: 80px; }
+.pg-autopilot .ap-bar i { display: block; height: 100%; }
+.pg-autopilot .ap-bar .ap-done { background: var(--ok); }
+.pg-autopilot .ap-bar .ap-skipped { background: var(--muted); opacity: .55; }
+.pg-autopilot .ap-bar .ap-failed { background: var(--bad); }
+
+.pg-autopilot .ap-back { margin: 0 0 6px; }
+.pg-autopilot .ap-facts { margin: -8px 0 12px; color: var(--fg); }
+.pg-autopilot .ap-facts code { font-size: 12px; }
+.pg-autopilot .ap-progress { display: grid; gap: 8px; margin-bottom: 16px; }
+.pg-autopilot .ap-progress p { margin: 0; }
+.pg-autopilot .ap-progress .ap-bar { height: 10px; }
+.pg-autopilot .ap-progress .note { margin: 0; }
+.pg-autopilot .ap-resume { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }
+.pg-autopilot .ap-resume p { margin: 0; }
+
+.pg-autopilot .ap-ev { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.pg-autopilot .ap-ev a, .pg-autopilot .ap-ev span, .pg-autopilot .ap-files a { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.pg-autopilot .ap-plain { color: var(--muted); }
+.pg-autopilot td.ap-note { max-width: 360px; }
+.pg-autopilot tr.ap-failed td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+.pg-autopilot tr.ap-skipped td { color: var(--muted); }
+.pg-autopilot .ap-left { margin-top: 14px; }
+.pg-autopilot .ap-left h4, .pg-autopilot h4 { margin: 16px 0 6px; }
+.pg-autopilot .ap-verdicts, .pg-autopilot .ap-files { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.pg-autopilot .ap-texthead { margin-bottom: 8px; }
+.pg-autopilot .ap-md { max-height: none; }
+.pg-autopilot .ap-state .card h4 { margin-top: 0; }
+.pg-autopilot .ap-state .ui-v { word-break: break-word; }
+.pg-autopilot .ap-raw { margin-top: 14px; }
+.pg-autopilot .ap-raw summary { cursor: pointer; }
+
+@media (max-width: 640px) {
+  .pg-autopilot .ap-runs-head button { margin-left: 0; }
+  .pg-autopilot .ap-reqcell { min-width: 140px; }
+  .pg-autopilot .ap-facts { margin-top: 0; }
+}
+
+/* Grid and flex items size to their content by default; let the tables
+   scroll inside their own box instead of widening the page. */
+.pg-autopilot .ap-form > *, .pg-autopilot .ap-progress > *, .pg-autopilot .ui-table > *,
+.pg-autopilot .ui-tabs, .pg-autopilot .ui-tabbody, .pg-autopilot .ap-runs, .pg-autopilot .ap-flow { min-width: 0; max-width: 100%; }
+.pg-autopilot .ui-table-bar input[type=search] { min-width: 0; }
+.pg-autopilot .ap-nw { white-space: nowrap; }
+/* PLAN.md: keep the step id and the skill or command on one line each. */
+.pg-autopilot .ap-plan td:nth-child(-n+2) { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.pg-autopilot .ap-where code { overflow-wrap: anywhere; }

@@ -42,6 +42,7 @@ enum ReviewCmd {
     Retest(crate::deck::retest::RetestArgs),
     /// Check a review run directory's files and say exactly what is missing or wrong
     Check(crate::review_check::CheckArgs),
+    Import(crate::review_import::ImportArgs),
     /// The CVSS 3.1 (or 3.0) base score of a base vector, with its severity band
     Cvss(CvssArgs),
 }
@@ -74,6 +75,7 @@ pub fn run(a: ReviewArgs) -> Result<ExitCode, String> {
         ReviewCmd::Post(p) => post(p),
         ReviewCmd::Retest(r) => crate::deck::retest::cli(r),
         ReviewCmd::Check(c) => crate::review_check::run(c),
+        ReviewCmd::Import(i) => crate::review_import::run(i),
         ReviewCmd::Cvss(c) => cvss(c),
     }
 }

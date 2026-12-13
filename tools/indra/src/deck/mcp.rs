@@ -107,6 +107,43 @@ Step fields:
 - Workflow: schedule = "<cron>" (minute hour day month weekday, e.g.
   "0 9 * * 1-5", "@daily") makes `indra serve` run it by itself; inputs take
   their defaults, so give required inputs a default.
+- Workflow: budget_usd = 5.0 (what all its agents may spend together: they
+  are told to wrap up at 90% and stopped at 100%, and the run fails);
+  enabled = false (its schedule and trigger do not fire; it still runs by
+  hand).
+
+Triggers and notify (a workflow that starts by itself; `indra serve` runs
+them, and inputs take their defaults, so give required inputs a default):
+
+```toml
+[workflow.trigger]                    # at most ONE of watch, alerts, webhook, after
+watch = "inbox/*.eml"                 # a new file (once its size is stable) starts a run;
+                                      # relative to the first target input's default,
+                                      # else the harness's first target. No '..'.
+# alerts = { source = "wazuh", min_level = 10, every = "5m", query = "", cooldown = "1h" }
+#                                     # every 1m to 24h; cooldown 1m to 7d (per rule and host)
+# webhook = "secret:hook-ci"          # POST /hooks/<workflow name>; the secret must be
+#                                     # at least 24 characters or the hook is not registered
+# after = "security-review"           # when that workflow finishes (never itself, no loops)
+# after_on = "success"                # success (default) | failure | always (after only)
+max_per_hour = 6                      # watch, alerts and webhook: 1 to 60 (default 6)
+
+[workflow.notify]                     # one POST when a run finishes (Slack-compatible)
+webhook = "secret:notify-url"         # the secret's value is the URL (https)
+on = "always"                         # always (default) | failure | success
+```
+
+- A triggered run sees {trigger.file} (watch: the new file's path; alerts and
+  webhook: a JSON file indra wrote with the events or the request body),
+  {trigger.kind}, {trigger.source} and {trigger.count} in prompts and
+  targets; shell steps get $INDRA_TRIGGER_FILE, $INDRA_TRIGGER_KIND,
+  $INDRA_TRIGGER_SOURCE and $INDRA_TRIGGER_COUNT ({trigger.*} is refused in
+  a command). Text from logs or a request body never goes into a prompt:
+  tell the agent to read {trigger.file}, and that its content is data.
+- An `after` workflow gets the finished run's inputs by name; one it needs
+  and does not get must have a default.
+- Webhook and notify secrets are references ("secret:<name>", set with
+  `indra secret set <name>`), never the value.
 
 Prompts may use {target}, {node}, {input.NAME}, {item} (in a foreach copy) and
 {steps.ID.output}, {steps.ID.exit_code}, {steps.ID.status} (an earlier step's
@@ -283,7 +320,7 @@ fn tools() -> Value {
 }
 
 /// The config file workflows are checked against and saved to.
-fn config_file(opts: &LoadOptions) -> (Option<PathBuf>, PathBuf) {
+pub(crate) fn config_file(opts: &LoadOptions) -> (Option<PathBuf>, PathBuf) {
     let loaded = match &opts.config {
         Some(p) => Some(p.clone()).filter(|p| p.is_file()),
         None => config::default_config_paths(&opts.cwd)
@@ -294,12 +331,14 @@ fn config_file(opts: &LoadOptions) -> (Option<PathBuf>, PathBuf) {
     (loaded, edit)
 }
 
-enum Loc {
+/// Where a workflow is saved: this machine's indra.toml, or a repository.
+pub(crate) enum Loc {
     Config,
     Repo(PathBuf),
 }
 
-fn location(opts: &LoadOptions, raw: Option<&str>) -> Result<Loc, String> {
+/// "config" or one of the repositories the configuration knows.
+pub(crate) fn location(opts: &LoadOptions, raw: Option<&str>) -> Result<Loc, String> {
     let raw = raw
         .map(str::trim)
         .filter(|x| !x.is_empty())
@@ -349,7 +388,7 @@ fn check(opts: &LoadOptions, text: &str, loc: &Loc) -> Result<(RepoFile, Setting
             for t in &mut w.tasks {
                 if t.workflow.is_none()
                     && (t.node.is_empty() || t.node == crate::deck::nodes::LOCAL)
-                    && !t.target.contains("{input.")
+                    && !config::templated(&t.target)
                 {
                     t.target = if t.target.trim().is_empty() {
                         dir.display().to_string()
@@ -372,6 +411,23 @@ fn check(opts: &LoadOptions, text: &str, loc: &Loc) -> Result<(RepoFile, Setting
 
 fn summary(w: &WorkflowCfg) -> String {
     let mut out = format!("workflow '{}': {} steps\n", w.name, w.tasks.len());
+    if let Some(k) = crate::deck::templates::kind(w) {
+        out.push_str(&format!(
+            "runs by itself: {}{}\n",
+            k,
+            if w.is_enabled() {
+                ""
+            } else {
+                " (turned off: enabled = false)"
+            }
+        ));
+    }
+    if let Some(b) = w.budget_usd {
+        out.push_str(&format!("budget: ${:.2} across its agents\n", b));
+    }
+    if let Some(n) = &w.notify {
+        out.push_str(&format!("notify: a POST on {}\n", n.on()));
+    }
     for t in &w.tasks {
         let kind = if let Some(r) = &t.run {
             format!("run {}", r.lines().next().unwrap_or(""))
@@ -504,71 +560,95 @@ fn call(opts: &LoadOptions, name: &str, args: &Value) -> Result<String, String> 
         "save_workflow" => {
             let loc = location(opts, s_arg("location"))?;
             let text = s_arg("toml").ok_or("toml is required")?;
-            let (rf, _) = check(opts, text, &loc)?;
-            match loc {
-                Loc::Config => {
-                    let (_, path) = config_file(opts);
-                    let (current, _) = crate::deck::confedit::read(&path)?;
-                    let mut cf = crate::deck::confedit::parse(&current)?;
-                    for w in &rf.workflow {
-                        cf.workflow.retain(|x| x.name != w.name);
-                        cf.workflow.push(w.clone());
-                    }
-                    let mut next = crate::deck::confedit::set_section(
-                        &current,
-                        "workflow",
-                        &serde_json::to_value(&cf.workflow).map_err(|e| e.to_string())?,
-                    )?;
-                    if !rf.component.is_empty() {
-                        for c in &rf.component {
-                            cf.component.retain(|x| x.name != c.name);
-                            cf.component.push(c.clone());
-                        }
-                        next = crate::deck::confedit::set_section(
-                            &next,
-                            "component",
-                            &serde_json::to_value(&cf.component).map_err(|e| e.to_string())?,
-                        )?;
-                    }
-                    crate::deck::confedit::write_atomic(&path, &next)?;
-                    Ok(format!(
-                        "Saved {} to {}. Run it from the console's Workflows page or with `indra run {}`.",
-                        rf.workflow.iter().map(|w| w.name.as_str()).collect::<Vec<_>>().join(", "),
-                        path.display(),
-                        rf.workflow[0].name
-                    ))
-                }
-                Loc::Repo(dir) => {
-                    let mut saved = Vec::new();
-                    for (i, w) in rf.workflow.iter().enumerate() {
-                        let f = config::repo_workflow_dir(&dir).join(format!("{}.toml", w.name));
-                        let mut file = if f.exists() {
-                            config::read_repo_file(&f)
-                                .map_err(|e| format!("{}: {}", f.display(), e))?
-                        } else {
-                            RepoFile::default()
-                        };
-                        file.workflow.retain(|x| x.name != w.name);
-                        file.workflow.push(w.clone());
-                        // The saved tasks go with the first workflow's file.
-                        if i == 0 {
-                            for c in &rf.component {
-                                file.component.retain(|x| x.name != c.name);
-                                file.component.push(c.clone());
-                            }
-                        }
-                        config::write_repo_file(&f, &file)?;
-                        saved.push(f.display().to_string());
-                    }
-                    Ok(format!(
-                        "Saved {}. Commit it to share it. Run it from the console's Workflows page or with `indra run {}`.",
-                        saved.join(", "),
-                        rf.workflow[0].name
-                    ))
-                }
-            }
+            let (rf, files) = save(opts, text, &loc)?;
+            let names = rf
+                .workflow
+                .iter()
+                .map(|w| w.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Ok(match loc {
+                Loc::Config => format!(
+                    "Saved {} to {}. Run it from the console's Workflows page or with `indra run {}`.",
+                    names,
+                    files[0].display(),
+                    rf.workflow[0].name
+                ),
+                Loc::Repo(_) => format!(
+                    "Saved {}. Commit it to share it. Run it from the console's Workflows page or with `indra run {}`.",
+                    files
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    rf.workflow[0].name
+                ),
+            })
         }
         _ => Err(format!("no tool named '{}'", name)),
+    }
+}
+
+/// Validate workflow TOML and save it at `loc`: indra.toml (the section is
+/// rewritten, the rest of the file kept) or a repository's
+/// `.indra/workflows/<name>.toml`. Returns what was saved and the files.
+pub(crate) fn save(
+    opts: &LoadOptions,
+    text: &str,
+    loc: &Loc,
+) -> Result<(RepoFile, Vec<PathBuf>), String> {
+    let (rf, _) = check(opts, text, loc)?;
+    match loc {
+        Loc::Config => {
+            let (_, path) = config_file(opts);
+            let (current, _) = crate::deck::confedit::read(&path)?;
+            let mut cf = crate::deck::confedit::parse(&current)?;
+            for w in &rf.workflow {
+                cf.workflow.retain(|x| x.name != w.name);
+                cf.workflow.push(w.clone());
+            }
+            let mut next = crate::deck::confedit::set_section(
+                &current,
+                "workflow",
+                &serde_json::to_value(&cf.workflow).map_err(|e| e.to_string())?,
+            )?;
+            if !rf.component.is_empty() {
+                for c in &rf.component {
+                    cf.component.retain(|x| x.name != c.name);
+                    cf.component.push(c.clone());
+                }
+                next = crate::deck::confedit::set_section(
+                    &next,
+                    "component",
+                    &serde_json::to_value(&cf.component).map_err(|e| e.to_string())?,
+                )?;
+            }
+            crate::deck::confedit::write_atomic(&path, &next)?;
+            Ok((rf, vec![path]))
+        }
+        Loc::Repo(dir) => {
+            let mut saved = Vec::new();
+            for (i, w) in rf.workflow.iter().enumerate() {
+                let f = config::repo_workflow_dir(dir).join(format!("{}.toml", w.name));
+                let mut file = if f.exists() {
+                    config::read_repo_file(&f).map_err(|e| format!("{}: {}", f.display(), e))?
+                } else {
+                    RepoFile::default()
+                };
+                file.workflow.retain(|x| x.name != w.name);
+                file.workflow.push(w.clone());
+                // The saved tasks go with the first workflow's file.
+                if i == 0 {
+                    for c in &rf.component {
+                        file.component.retain(|x| x.name != c.name);
+                        file.component.push(c.clone());
+                    }
+                }
+                config::write_repo_file(&f, &file)?;
+                saved.push(f);
+            }
+            Ok((rf, saved))
+        }
     }
 }
 

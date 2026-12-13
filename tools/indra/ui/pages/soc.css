@@ -1,0 +1,113 @@
+/* The SOC page (pages/soc.js). Everything here is scoped under
+   .pg-soc (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+
+/* The pickers above the tabs. */
+.pg-soc .soc-pickers { gap: 10px 22px; margin: -6px 0 14px; }
+.pg-soc .soc-pickers .note { margin: 0; }
+
+/* Controls: label above its field, in a wrapping row. */
+.pg-soc .soc-controls { align-items: flex-end; gap: 10px 12px; margin: 4px 0 10px; }
+.pg-soc .soc-field { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.pg-soc .soc-field > small { font-size: 11.5px; }
+.pg-soc .soc-field input[type=search], .pg-soc .soc-field input[type=text] { min-width: 180px; }
+.pg-soc .soc-grow { flex: 1 1 260px; }
+.pg-soc .soc-grow input { width: 100%; }
+.pg-soc .soc-num { width: 84px; }
+.pg-soc .soc-around { align-items: flex-end; gap: 10px 12px; }
+.pg-soc .soc-form { margin: 0; }
+.pg-soc label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg); white-space: nowrap; }
+.pg-soc .soc-checks { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+
+/* Untrusted text: long values wrap instead of stretching the page. */
+.pg-soc .soc-wrap { overflow-wrap: anywhere; word-break: break-word; }
+.pg-soc td { overflow-wrap: break-word; }
+.pg-soc td.num, .pg-soc th.num { white-space: nowrap; }
+/* In a cell: at least 8em wide, so a narrow window scrolls the table
+   instead of squeezing a name to a letter per line. */
+.pg-soc td .soc-wrap { display: inline-block; min-width: 8em; max-width: 100%; }
+.pg-soc td a.soc-wrap { min-width: 0; }
+.pg-soc .nowrap { white-space: nowrap; }
+.pg-soc .mono { font-family: var(--mono); }
+.pg-soc .small { font-size: 12px; }
+
+.pg-soc .soc-span { margin: 4px 0 8px; }
+.pg-soc .soc-stats { margin: 6px 0 14px; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.pg-soc .soc-stats .stat.warn b { color: var(--warn); }
+.pg-soc .soc-sec { min-width: 0; margin-bottom: 14px; }
+.pg-soc .soc-sec > h3 { margin: 6px 0 8px; }
+.pg-soc .soc-count { font-weight: 500; letter-spacing: 0; text-transform: none; }
+.pg-soc .soc-cols { display: grid; gap: 4px 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); align-items: start; }
+.pg-soc .soc-cols > * { min-width: 0; }
+.pg-soc .ui-table > *, .pg-soc .soc-sec > * { min-width: 0; max-width: 100%; }
+.pg-soc .soc-barcard { padding: 12px 14px; }
+.pg-soc .soc-barcard .bar span { overflow-wrap: anywhere; }
+.pg-soc .soc-resulthead { margin: 8px 0 10px; gap: 8px 10px; }
+.pg-soc .soc-resulthead button.small, .pg-soc button.small { padding: 4px 10px; font-size: 12.5px; }
+
+/* The per-hour chart: ui.spark stretched to the card's width. */
+.pg-soc .soc-chart { margin-bottom: 16px; }
+.pg-soc .soc-chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pg-soc .soc-chart-head h3 { margin: 0 0 8px; }
+.pg-soc .soc-chart-plot { display: flex; gap: 8px; align-items: stretch; }
+.pg-soc .soc-yaxis { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted); text-align: right; min-width: 2.5em; font-variant-numeric: tabular-nums; }
+.pg-soc .soc-chart .ui-spark { display: flex; flex: 1 1 auto; height: 110px; gap: 2px; min-width: 0; border-bottom: 1px solid var(--line); }
+.pg-soc .soc-chart .ui-spark i { flex: 1 1 0; width: auto; min-width: 1px; }
+.pg-soc .soc-axis { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0 0 calc(2.5em + 8px); }
+.pg-soc .soc-numbers { margin-top: 8px; }
+.pg-soc .soc-numbers summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.pg-soc .soc-numbers .ui-table { margin-top: 8px; max-height: 320px; overflow: auto; }
+
+/* What changed: the two windows. */
+.pg-soc .soc-windows { display: grid; gap: 4px; padding: 10px 14px; margin-bottom: 10px; }
+.pg-soc .soc-win { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.pg-soc .soc-win b { min-width: 72px; }
+
+/* Timeline: a gap of over an hour between two events. */
+.pg-soc .soc-timeline tr.soc-gap td { text-align: center; color: var(--warn); background: var(--sunk); font-size: 12.5px; font-style: italic; padding: 5px 12px; border-top: 1px dashed var(--warn); border-bottom: 1px dashed var(--warn); }
+.pg-soc .soc-timeline td.num { text-align: right; }
+
+/* Search: the raw record under each event. */
+.pg-soc details.soc-raw > summary { cursor: pointer; list-style-position: outside; }
+.pg-soc details.soc-raw > summary .soc-msg { display: block; }
+.pg-soc details.soc-raw > pre { margin-top: 6px; max-height: 340px; }
+
+/* Indicators. */
+.pg-soc .soc-iocform { display: grid; gap: 8px; }
+.pg-soc textarea.soc-paste { width: 100%; resize: vertical; min-height: 120px; font-family: var(--mono); font-size: 12.5px; }
+.pg-soc .soc-sweep { margin-top: 16px; }
+.pg-soc .soc-sweep h3, .pg-soc .soc-teach h3, .pg-soc .soc-pick h3 { margin: 0 0 6px; }
+.pg-soc .soc-hosts { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; }
+.pg-soc .soc-nohits { margin-top: 10px; }
+.pg-soc .soc-nohits summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+
+/* E-mail. */
+.pg-soc .soc-pick { margin-bottom: 14px; }
+.pg-soc .soc-pick p { margin: 8px 0 0; }
+.pg-soc .soc-signals { display: grid; gap: 8px; }
+.pg-soc .soc-signal { border-left: 3px solid var(--warn); padding: 10px 14px; }
+.pg-soc .soc-sigid { color: var(--warn); font-weight: 600; }
+.pg-soc .soc-evidence { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.pg-soc .soc-body-part { margin-bottom: 8px; }
+.pg-soc .soc-body-part summary { cursor: pointer; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.pg-soc .soc-body-part pre { margin-top: 6px; max-height: 360px; }
+
+/* Handing work to an agent. */
+.pg-soc .soc-agent { margin-top: 22px; border-left: 3px solid var(--accent); }
+.pg-soc .soc-agent-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pg-soc .soc-agent-head h3 { margin: 0; }
+.pg-soc .soc-agent-head code { color: var(--muted); }
+.pg-soc .soc-agent p { margin: 6px 0 10px; max-width: 80ch; }
+.pg-soc .soc-agent-row { align-items: flex-end; gap: 10px 14px; }
+.pg-soc .soc-agent p:last-child { margin-bottom: 0; margin-top: 10px; }
+.pg-soc .soc-teach pre { margin: 8px 0; max-width: 520px; }
+.pg-soc .soc-teach p { margin: 0 0 6px; }
+
+@media (max-width: 560px) {
+  .pg-soc .soc-field input[type=search], .pg-soc .soc-field input[type=text] { min-width: 0; width: 100%; }
+  .pg-soc .soc-controls > .soc-field, .pg-soc .soc-controls > .soc-around { flex: 1 1 100%; }
+  .pg-soc .soc-controls select { width: 100%; }
+  .pg-soc .soc-chart .ui-spark { gap: 0; height: 90px; }
+  .pg-soc .soc-win b { min-width: 0; }
+  .pg-soc .soc-axis { flex-direction: column; gap: 0; }
+}

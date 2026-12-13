@@ -5,7 +5,8 @@
 //! user exists, people sign in with a name and password, and each request is
 //! allowed by role:
 //!
-//! - **viewer**: reads everything except settings, secrets and the terminal;
+//! - **viewer**: reads everything except settings, secrets, the terminal
+//!   and log data (the SOC page);
 //! - **operator**: also starts, steers and stops agents and workflows, runs
 //!   the board, triages, records, publishes and posts reviews;
 //! - **admin**: also settings, secrets, users, the terminal, prompt edits,
@@ -355,6 +356,23 @@ pub fn needed(method: &str, path: &str) -> Role {
     {
         return Role::Admin;
     }
+    // The SOC page reads log data: operators, even to look.
+    if under("/api/soc") {
+        return Role::Operator;
+    }
+    // Adopting a workflow template and switching an automation on or off
+    // change what runs by itself.
+    if !read && (under("/api/workflow-templates") || under("/api/automations")) {
+        return Role::Admin;
+    }
+    // Pure functions on the text sent (nothing read, written or started):
+    // anyone signed in, as for reading.
+    if method == "POST" && matches!(path, "/api/checks/cvss" | "/api/checks/ioc") {
+        return Role::Viewer;
+    }
+    // The other page APIs (/api/detect, /api/deps, /api/reports,
+    // /api/autopilot, /api/checks) follow the rule below: viewers read,
+    // operators change or start anything.
     // Reading files where an agent works: not for viewers (a folder can
     // hold secrets the agent's output never showed).
     if under("/api/procs") && (path.ends_with("/files") || path.ends_with("/file")) {
@@ -454,6 +472,51 @@ mod tests {
         assert_eq!(needed("GET", "/api/configx"), Role::Viewer);
         assert_eq!(needed("PUT", "/api/session/password"), Role::Viewer);
         assert!(Role::Admin > Role::Operator && Role::Operator > Role::Viewer);
+    }
+
+    #[test]
+    fn roles_for_page_apis() {
+        // SOC: log data, operators even to read.
+        for m in ["GET", "POST"] {
+            assert_eq!(needed(m, "/api/soc/ping"), Role::Operator, "{}", m);
+            assert_eq!(needed(m, "/api/soc/search"), Role::Operator, "{}", m);
+        }
+        assert_eq!(needed("GET", "/api/soc"), Role::Operator);
+        // The others: viewers read, operators change or start.
+        for p in [
+            "/api/detect",
+            "/api/deps",
+            "/api/reports",
+            "/api/autopilot",
+            "/api/checks",
+        ] {
+            let sub = format!("{}/x", p);
+            assert_eq!(needed("GET", &sub), Role::Viewer, "{}", sub);
+            for m in ["POST", "PUT", "DELETE"] {
+                assert_eq!(needed(m, &sub), Role::Operator, "{} {}", m, sub);
+            }
+        }
+        // Pure functions on the text sent: viewers too, POST included.
+        assert_eq!(needed("POST", "/api/checks/cvss"), Role::Viewer);
+        assert_eq!(needed("POST", "/api/checks/ioc"), Role::Viewer);
+        assert_eq!(needed("POST", "/api/checks/cvss/x"), Role::Operator);
+        assert_eq!(needed("POST", "/api/checks/run"), Role::Operator);
+        assert_eq!(needed("PUT", "/api/checks/cvss"), Role::Operator);
+        // What runs by itself: admins change it, anyone reads it.
+        assert_eq!(needed("GET", "/api/workflow-templates"), Role::Viewer);
+        assert_eq!(
+            needed("GET", "/api/workflow-templates/triage"),
+            Role::Viewer
+        );
+        assert_eq!(
+            needed("POST", "/api/workflow-templates/triage/adopt"),
+            Role::Admin
+        );
+        assert_eq!(needed("GET", "/api/automations"), Role::Viewer);
+        assert_eq!(needed("POST", "/api/automations/nightly"), Role::Admin);
+        // Whole segments only.
+        assert_eq!(needed("GET", "/api/socks"), Role::Viewer);
+        assert_eq!(needed("GET", "/api/targets"), Role::Viewer);
     }
 
     #[test]

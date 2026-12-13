@@ -38,6 +38,23 @@ It picks a flow, runs the other skills in order with a check after each step, an
 It never pushes, deploys a rule or takes a response action. See the [autopilot guide](guides/autopilot.md).
 Other skills write a report to a file and check it with `indra skills check <skill> <file>`.
 
+### Everyday security work
+
+Six skills for the recurring jobs, each with a fixed result line:
+
+```
+/sh-scanner-triage scans/ ./api              # which scanner results (SARIF) are real
+/sh-dependency-audit ./api                   # which dependency alerts matter, and the upgrade plan
+/sh-cve-response CVE-2026-32597 ./api        # are we affected, is it exploited here, what now
+/sh-phishing-triage inbox/invoice.eml        # phishing, suspicious or benign, with the evidence
+/sh-disclosure triage inbox/report.txt       # is a researcher's report valid; a reply draft
+/sh-authz-matrix ./api                       # every route with its auth, role and ownership checks
+```
+
+A worked run of each is in [Everyday security work](guides/everyday-security-work.md). The console has
+the same work under its **Security** menu ([guide](guides/console-security-pages.md)), and
+[workflow templates](guides/workflows-and-automations.md) run it on a schedule, a new file or a webhook.
+
 ### Threat model and trust boundaries
 
 Before hunting, `sh-threat-modeler` models the system from recon: actors, assets, components and data
