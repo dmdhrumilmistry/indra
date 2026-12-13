@@ -1,0 +1,5 @@
+/* The Checks page (pages/checks.js). Everything here is scoped under
+   .pg-checks (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+.pg-checks .stub { max-width: 680px; }
+.pg-checks .stub p { margin: 0 0 10px; }

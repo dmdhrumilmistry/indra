@@ -497,6 +497,11 @@ The console can start programs and rewrite prompts, so it is built like a remote
   `logs/terminal.log` in the data directory.
 - **Confined files.** Prompts are read and written only if discovery found them; run files
   resolve only inside their run directory (`..`, absolute paths and escaping symlinks refused).
+- **Confined page files.** The page APIs (`src/deck/api_*.rs`) read and write only inside a
+  harness target on this machine and inside the top folders each page names (`detections/`,
+  `triage/`, ...), through `api_util::confined`: `..`, absolute paths, drive letters and symlinks
+  that leave either are refused, and reads are size-capped. The SOC page's API (`/api/soc`) shows
+  log data, so it needs an operator even to read.
 - **No injected markup.** The UI renders every string with `textContent`, under a strict
   `Content-Security-Policy` with nothing third-party. The terminal page alone allows inline
   styles, which xterm.js (vendored, MIT, served by indra) needs; scripts stay `'self'`.
@@ -1477,5 +1482,35 @@ JavaScript, embedded at build time), `src/review.rs`, `src/publish.rs` and
 tools. The tests start stand-in agents written in Python, so `cargo test` needs `python3` on
 Unix; nothing that ships does. Dependencies: `axum`, `tokio`, `clap`, `serde`,
 `serde_json`, `toml`, `getrandom` (and `libc` on Unix).
+
+### Console pages
+
+Newer console pages live in their own files, so each can be built without touching the rest:
+`ui/pages/<name>.js` and `ui/pages/<name>.css` for the browser, `src/deck/api_<name>.rs` for
+the server. index.html loads the page files before `app.js`; `web.rs` serves them from its
+`PAGE_FILES` list and merges each module's `routes()` behind the same guard (token or session,
+loopback Host, same-origin writes, roles from `users::needed`).
+
+A page script only registers itself with the registry in `app.js`, which documents every member
+of `ui` in a comment at its top:
+
+```js
+(window.INDRA_EXT = window.INDRA_EXT || []).push(function (ui) {
+  ui.page("deps", function (m, arg) {
+    m.appendChild(ui.header("Dependencies", "What a target pins"));
+    m.appendChild(ui.targetPicker(function (i) { /* ui.api("/api/deps/list" + ui.hq({ target: i })) */ }));
+  }, { nav: "deps" });
+});
+```
+
+`ui` holds the helpers the built-in pages use (`h`, `api`, `header`, `empty`, `toast`, `mdOrSource`,
+`codeView`, ...) and shared pieces: hash-addressed tabs (`#/page/tab`), a sortable and filterable
+table, target and data source pickers, `startAgent` (starts an agent with exactly the given
+prompt, after showing it, and refuses for viewers and when read-only), pills, key-value lists, a
+small bar chart, a loading state and a confirmation dialog. On the server, `api_util.rs` resolves
+a target by index, confines paths (`confined`, `confined_file`, `confined_new`), reads with size
+caps, walks folders without following symlinks, runs work with `blocking` and refuses changes when
+read-only (`writable`). Strings from the server go in as text, never as HTML; styles go in the
+page's own CSS file under `.pg-<name>`, using the colour variables of `style.css`.
 
 MIT licensed, like the rest of this repository.

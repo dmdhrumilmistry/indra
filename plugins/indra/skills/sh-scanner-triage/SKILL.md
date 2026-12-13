@@ -44,7 +44,7 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
    `$R/triage-helper.py` (once), then: `python3 "$R/triage-helper.py" next`
    It prints how many results have a verdict, how many are left, the file name for this batch
    (`verdicts-<nn>.jsonl`) and at most 20 ids, worst severity first. `0 done, 0 to do`: nothing was
-   imported; go to step 8.
+   imported (table B row 2 says why); go to step 7.
 4. **Verify the batch: one result at a time, every result.**
    - With subagents: spawn ONE `sh-verifier` with the prompt under "Verifier prompt".
    - Without: read `<plugin_root>/agents/sh-verifier.md` in full once, then do its steps 1 to 8
@@ -62,9 +62,10 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
    Check: `python3 "$R/triage-helper.py" next` counts the batch as done.
 5. **Repeat steps 3 and 4** until the helper prints `0 to do`. Never give a result a verdict you did
    not check. Out of time: table B.
-6. **Duplicates.** Do the verifier's step 9 over all records: same `file`, lines within 3, same sink.
-   Keep one; append the others again with `status: "false-positive"` and a rationale that starts
-   `duplicate of <kept id>:`. Two tools reporting one line is the usual case.
+6. **Duplicates.** Do the verifier's step 9 over the records that are `verified` or `needs-runtime`:
+   same `file`, lines within 3, same sink (two tools reporting one line is the usual case). Keep one;
+   append the others again with `status: "false-positive"` and a rationale that starts
+   `duplicate of <kept id>:`. The kept record is never a `false-positive` itself.
 7. **Assemble and check.**
 
    ```bash
@@ -76,8 +77,9 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
    again. At most three rounds; then list what still fails.
 8. **Report.** Spawn ONE `sh-reporter` with `run_dir` (without subagents: follow
    `<plugin_root>/agents/sh-reporter.md`), then `indra review check "$R" --stage report`. Then:
-   `python3 "$R/triage-helper.py" summary <the SARIF files>` writes `$R/reports/scanner-triage.md`.
-   Open it and replace the two `{{...}}` placeholders (under Summary and Not checked). Do not retype numbers.
+   `python3 "$R/triage-helper.py" summary` writes `$R/reports/scanner-triage.md`: tool and rule come
+   from each candidate's `scanner` field, the inputs and skipped results from `import.json`. Open it and
+   replace the two `{{...}}` placeholders (under Summary and Not checked). Do not retype numbers.
 9. **Check:** `indra skills check sh-scanner-triage "$R/reports/scanner-triage.md"`. Fix what it names,
    at most three rounds.
 10. **Tell the user:** the `Result:` line, each verified id with its severity, the rules listed under
@@ -119,7 +121,7 @@ For every row:
 
 | Symptom | Do |
 |---|---|
-| No SARIF file, or `indra review import` says the file is not SARIF | Show its message (it says how each scanner writes SARIF, for example `semgrep --sarif`, `trivy --format sarif`) and stop |
+| No SARIF file, or `indra review import` says the file is not SARIF | Show its message (it says how each scanner writes SARIF, for example `semgrep scan --sarif --output out.sarif`) and stop |
 | The import skipped everything | The target is the wrong folder: the result paths do not exist under it. Ask for the folder the scan ran in |
 | `evidence does not quote the file` | Open the cited file, copy the line exactly, append the corrected record |
 | `cvss.score ... does not match the vector` | Use the score the error names (`indra review cvss '<vector>'`) |
@@ -151,34 +153,13 @@ elif cmd == "assemble":
         for f in cand: out.write(json.dumps(last[f["id"]]) + "\n")
     print("verified.jsonl: %d records" % len(cand))
 elif cmd == "summary":
-    def strings(v):
-        if isinstance(v, dict): v = list(v.values())
-        if isinstance(v, list):
-            for x in v: yield from strings(x)
-        elif isinstance(v, str): yield v
-    sar = sys.argv[2:]
-    if not sar and os.path.exists(os.path.join(R, "import.json")):
-        sar = [s for s in strings(json.load(open(os.path.join(R, "import.json"), encoding="utf-8"))) if os.path.isfile(s)]
-    where = []
-    for p in sar:
-        try: doc = json.load(open(p, encoding="utf-8"))
-        except Exception: continue
-        for run in doc.get("runs", []):
-            drv = run.get("tool", {}).get("driver", {}); rules = drv.get("rules", [])
-            for res in run.get("results", []):
-                rid = res.get("ruleId") or (res.get("rule") or {}).get("id")
-                i = res.get("ruleIndex", (res.get("rule") or {}).get("index"))
-                if not rid and isinstance(i, int) and 0 <= i < len(rules): rid = rules[i].get("id")
-                for loc in res.get("locations", [])[:1]:
-                    pl = loc.get("physicalLocation", {})
-                    uri = pl.get("artifactLocation", {}).get("uri", "").replace("file://", "").lstrip("./")
-                    where.append((uri, pl.get("region", {}).get("startLine"), drv.get("name", "unknown tool"), rid or "unknown rule"))
-    def origin(f):
-        if f.get("tool") and f.get("rule"): return f["tool"], f["rule"]
-        fp = str(f.get("file", "")).lstrip("./")
-        for uri, line, tool, rid in where:
-            if line == f.get("line") and (uri.endswith(fp) or fp.endswith(uri)): return tool, rid
-        return "unknown tool", str(f.get("title", "unknown rule"))[:60]
+    ip = os.path.join(R, "import.json"); imp = json.load(open(ip, encoding="utf-8")) if os.path.exists(ip) else {}
+    src = {f["id"]: f.get("scanner") or {} for f in cand}
+    def origin(r):
+        s = src.get(r["id"]) or r.get("scanner") or {}
+        return s.get("tool") or "unknown tool", s.get("rule_id") or str(r.get("title", "unknown rule"))[:60]
+    ins = ", ".join("%s (%s, %s results)" % (i.get("file"), i.get("tool"), i.get("results")) for i in imp.get("inputs", []))
+    skip = "; ".join("%s (%s): %s" % (i.get("file"), i.get("tool"), ", ".join("%s %s" % (n, k) for k, n in i["skipped"].items())) for i in imp.get("inputs", []) if i.get("skipped"))
     def kind(r):
         why = str((r.get("verification") or {}).get("rationale", ""))
         return {"verified": "real", "needs-runtime": "undecided"}.get(r.get("status"), "duplicate" if why.lower().startswith("duplicate of") else "false")
@@ -192,7 +173,7 @@ elif cmd == "summary":
     line = lambda name, c: "| %s | %d | %d | %d | %d | %d |" % (name, sum(c.values()), c["real"], c["false"], c["undecided"], c["duplicate"])
     off = ["- %s `%s`: false in all %d results" % (t, rid, c["false"]) for (t, rid), c in sorted(rules_.items()) if c["false"] >= 3 and c["real"] + c["undecided"] == 0]
     out = ["# Scanner triage: " + os.path.basename(os.path.dirname(os.path.dirname(R))), "",
-        "Run: %s. Inputs: %s." % (R, ", ".join(sar) or "not recorded"), "",
+        "Run: %s. Inputs: %s." % (R, ins or "not recorded"), "",
         "Result: %d real, %d false, %d undecided of %d imported (duplicates: %d)" % (tot["real"], tot["false"], tot["undecided"], len(ver), tot["duplicate"]), "",
         "## Summary", "", "{{two or three lines: what was imported and skipped, the worst real finding or that none was real}}", "",
         "## By tool", "", head % "Tool"] + [line(cell(t), c) for t, c in sorted(tools.items())] + ["",
@@ -201,7 +182,7 @@ elif cmd == "summary":
         "## Real findings", ""] + (["| ID | Severity | Rule | Location | Title |", "|---|---|---|---|---|"] + rows["real"] if rows["real"] else ["None."]) + ["",
         "## False positives", ""] + (["| ID | Severity | Rule | Location | Guard or reason |", "|---|---|---|---|---|"] + rows["false"] + rows["duplicate"] if rows["false"] + rows["duplicate"] else ["None."]) + ["",
         "## Undecided", ""] + (["| ID | Severity | Rule | Location | What is missing |", "|---|---|---|---|---|"] + rows["undecided"] if rows["undecided"] else ["None."]) + ["",
-        "## Not checked", "", "{{results skipped at import and why; anything else left out; or: Nothing was left out.}}", ""]
+        "## Not checked", "", "Skipped at import: %s." % (skip or "nothing"), "{{anything else left out, or: Nothing else was left out.}}", ""]
     os.makedirs(os.path.join(R, "reports"), exist_ok=True)
     open(os.path.join(R, "reports", "scanner-triage.md"), "w", encoding="utf-8").write("\n".join(out))
     print(out[4])

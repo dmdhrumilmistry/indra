@@ -47,10 +47,12 @@ NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go
    With `advisories:<path>`, or when the user allows no network: add `--advisories <path>`.
    Check: `python3 -m json.tool dependencies/.audit-<date>.json > /dev/null` passes. A network error and
    no `advisories:` path: write the report with "Known vulnerabilities: not checked" and stop.
-3. **List them.** Read the JSON. For each vulnerability take `id`, `aliases`, `summary`, `severity`,
-   `package`, `ecosystem`, `version`, `fixed`, `manifest`, `direct`, `dev`, `url`, `match`. Order:
+3. **List them.** Read the JSON. For each item of `vulnerabilities` take `id`, `aliases`, `summary`,
+   `severity`, `package`, `ecosystem`, `version`, `fixed`, `manifest`, `direct`, `dev`, `url`, `match`.
+   Two items for the same package where the `id` of one is in the `aliases` of the other are ONE
+   vulnerability: keep one item with both ids, the higher severity and the lower fixed version. Order:
    critical, high, medium, low, unknown; direct before transitive. `match` is `uncertain`: decision
-   `unknown`, reason "version range could not be compared".
+   `unknown`, reason "version range could not be compared". Copy `notes` into "Not checked".
 4. **Name the affected part.** It comes from `summary` only (or from advisory text the user pasted): a
    function, class, option, file format or feature the summary names. The summary names none: write
    `not named`. Do not add what you remember about the vulnerability.
@@ -85,6 +87,8 @@ NT(){ grep -vE '(^|/)(tests?|spec|__tests__|examples?|docs?|fixtures)/|_test\.go
 ### A. Is this code affected (first row that fits)
 
 "Imported" means Q1 found a hit outside tests, for the package or, when transitive, for its parent.
+`direct` is `null` (the file does not say, as in `requirements.txt`): a `# via <parent>` comment on or
+under its line means transitive with that parent; with no such comment treat it as direct.
 
 | # | What the commands show | Decision | Evidence to write |
 |---|---|---|---|
@@ -210,8 +214,8 @@ Proof it is done: after the upgrades `indra deps audit {{target}} --fail-on high
 {{every command that was run, one per line, with its hit count}}
 ```
 
-With `fix:none` the "Upgrade plan" section holds the one line `Not requested (fix:none).` With no
-vulnerabilities every section below Summary holds `None.`
+With `fix:none` the "Upgrade plan" section holds the one line `Not requested (fix:none).` A section
+with no items holds the one line `None.`
 
 ```output-check
 line: ^Result: [0-9]+ to fix now, [0-9]+ to schedule, [0-9]+ not affected, [0-9]+ unknown$

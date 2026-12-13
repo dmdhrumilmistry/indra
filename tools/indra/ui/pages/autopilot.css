@@ -1,0 +1,5 @@
+/* The Autopilot page (pages/autopilot.js). Everything here is scoped under
+   .pg-autopilot (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+.pg-autopilot .stub { max-width: 680px; }
+.pg-autopilot .stub p { margin: 0 0 10px; }

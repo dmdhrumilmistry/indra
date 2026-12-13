@@ -1,0 +1,5 @@
+/* The Detections page (pages/detections.js). Everything here is scoped under
+   .pg-detections (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+.pg-detections .stub { max-width: 680px; }
+.pg-detections .stub p { margin: 0 0 10px; }

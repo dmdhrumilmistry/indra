@@ -1,0 +1,5 @@
+/* The Dependencies page (pages/deps.js). Everything here is scoped under
+   .pg-deps (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+.pg-deps .stub { max-width: 680px; }
+.pg-deps .stub p { margin: 0 0 10px; }

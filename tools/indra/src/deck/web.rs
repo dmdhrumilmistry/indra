@@ -10,8 +10,10 @@
 //!   which defeats DNS rebinding;
 //! - state-changing calls must be same-origin (Origin / Sec-Fetch-Site), and
 //!   take JSON bodies only;
-//! - files are read or written only when discovery found them (prompts) or
-//!   when they resolve inside a run directory; runners come from config only;
+//! - files are read or written only when discovery found them (prompts),
+//!   when they resolve inside a run directory, or (the page APIs in
+//!   `api_*.rs`) inside a harness target's allowed top folders through
+//!   `api_util::confined`; runners come from config only;
 //! - a strict Content-Security-Policy: no inline script, no third parties.
 
 use crate::deck::confedit;
@@ -152,6 +154,33 @@ const INDEX: &str = include_str!("../../ui/index.html");
 const APP_JS: &str = include_str!("../../ui/app.js");
 const STYLE: &str = include_str!("../../ui/style.css");
 const FAVICON: &str = include_str!("../../ui/favicon.svg");
+/// The console's pages that live in their own files (`ui/pages/`), served
+/// at `/pages/<file>` and loaded by index.html before app.js. Each page
+/// registers itself with app.js's `ui` registry; its API is in
+/// `src/deck/api_<name>.rs`.
+const PAGE_FILES: &[(&str, &str)] = &[
+    ("autopilot.js", include_str!("../../ui/pages/autopilot.js")),
+    (
+        "autopilot.css",
+        include_str!("../../ui/pages/autopilot.css"),
+    ),
+    (
+        "detections.js",
+        include_str!("../../ui/pages/detections.js"),
+    ),
+    (
+        "detections.css",
+        include_str!("../../ui/pages/detections.css"),
+    ),
+    ("soc.js", include_str!("../../ui/pages/soc.js")),
+    ("soc.css", include_str!("../../ui/pages/soc.css")),
+    ("deps.js", include_str!("../../ui/pages/deps.js")),
+    ("deps.css", include_str!("../../ui/pages/deps.css")),
+    ("reports.js", include_str!("../../ui/pages/reports.js")),
+    ("reports.css", include_str!("../../ui/pages/reports.css")),
+    ("checks.js", include_str!("../../ui/pages/checks.js")),
+    ("checks.css", include_str!("../../ui/pages/checks.css")),
+];
 const TERM_HTML: &str = include_str!("../../ui/term.html");
 const TERM_JS: &str = include_str!("../../ui/term.js");
 const XTERM_JS: &str = include_str!("../../ui/vendor/xterm.js");
@@ -171,6 +200,7 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-
 
 // ---- errors ------------------------------------------------------------------
 
+#[derive(Debug)]
 pub struct ApiError(pub StatusCode, pub String);
 
 impl ApiError {
@@ -570,6 +600,15 @@ async fn index(State(app): State<Arc<App>>, Query(q): Query<TokenQ>) -> Response
 
 fn asset(ct: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, ct)], body).into_response()
+}
+
+/// `GET /pages/<file>`: a page's script or stylesheet (see `PAGE_FILES`).
+async fn page_asset(UrlPath(file): UrlPath<String>) -> Response {
+    match PAGE_FILES.iter().find(|(n, _)| *n == file) {
+        Some((n, body)) if n.ends_with(".js") => asset("text/javascript; charset=utf-8", body),
+        Some((_, body)) => asset("text/css; charset=utf-8", body),
+        None => not_found("no such page file").into_response(),
+    }
 }
 
 // ---- helpers -------------------------------------------------------------------
@@ -993,7 +1032,7 @@ pub(crate) fn resolve_agent(
 
 /// The directories agents may run in on a node: the harness targets for
 /// this machine, a node's configured `targets` for a remote one.
-fn node_targets(app: &App, h: &Harness, node: &str) -> ApiResult<Vec<String>> {
+pub(crate) fn node_targets(app: &App, h: &Harness, node: &str) -> ApiResult<Vec<String>> {
     if node == LOCAL {
         // Folders set in the console (Machines) replace the harness targets.
         if let Some(list) = local_folders(app) {
@@ -4754,6 +4793,7 @@ pub fn router(app: Arc<App>) -> Router {
             "/favicon.svg",
             get(|| async { asset("image/svg+xml", FAVICON) }),
         )
+        .route("/pages/{file}", get(page_asset))
         .route("/term", get(term_page))
         .route(
             "/term.js",
@@ -5007,6 +5047,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/procs/{id}/diff", get(proc_diff))
         .route("/api/procs/{id}/files", get(proc_files))
         .route("/api/procs/{id}/file", get(proc_file))
+        // The pages in ui/pages/: one module each, behind the same guard.
+        .merge(crate::deck::api_util::routes())
+        .merge(crate::deck::api_autopilot::routes())
+        .merge(crate::deck::api_detect::routes())
+        .merge(crate::deck::api_soc::routes())
+        .merge(crate::deck::api_deps::routes())
+        .merge(crate::deck::api_reports::routes())
+        .merge(crate::deck::api_checks::routes())
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
@@ -8903,5 +8951,195 @@ while True:
         );
         assert!(!log.contains("pass-1234"), "no passwords in the log");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every file index.html loads is served, with its type and the strict
+    /// CSP unchanged (the page scripts and styles included).
+    #[tokio::test]
+    async fn every_index_asset_is_served_under_the_csp() {
+        let (app, dir) = fixture("assets", false);
+        let (s, h, _) = call(&app, "GET", "/", &[], None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h["content-security-policy"], CSP);
+        assert!(CSP.contains("script-src 'self';") && CSP.contains("style-src 'self';"));
+        assert!(!CSP.contains("unsafe-inline") && !CSP.contains("unsafe-eval"));
+        // No inline script or style in the page itself.
+        assert!(!INDEX.contains("style=") && !INDEX.contains("<style"));
+        let mut refs = Vec::new();
+        for attr in ["src=\"", "href=\""] {
+            for (i, _) in INDEX.match_indices(attr) {
+                let rest = &INDEX[i + attr.len()..];
+                let v = &rest[..rest.find('"').unwrap()];
+                if v.starts_with('/') {
+                    refs.push(v.to_string());
+                }
+            }
+        }
+        // Every script tag has a src (no inline script).
+        assert_eq!(
+            INDEX.matches("<script").count(),
+            INDEX.matches("<script src=\"/").count()
+        );
+        for p in [
+            "autopilot",
+            "detections",
+            "soc",
+            "deps",
+            "reports",
+            "checks",
+        ] {
+            for ext in ["js", "css"] {
+                let f = format!("/pages/{}.{}", p, ext);
+                assert!(refs.contains(&f), "index.html does not load {}", f);
+            }
+        }
+        // Page scripts come before app.js, which runs their registrations.
+        let app_at = INDEX.find("src=\"/app.js\"").unwrap();
+        assert!(INDEX
+            .match_indices("src=\"/pages/")
+            .all(|(i, _)| i < app_at));
+        refs.sort();
+        refs.dedup();
+        // The page files, app.js, style.css and the icon.
+        assert_eq!(refs.len(), PAGE_FILES.len() + 3, "{:?}", refs);
+        for r in &refs {
+            let (s, h, body) = call(&app, "GET", r, &[], None).await;
+            assert_eq!(s, StatusCode::OK, "{}", r);
+            assert!(!body.is_empty(), "{}", r);
+            let ct = h["content-type"].to_str().unwrap();
+            let want = if r.ends_with(".js") {
+                "text/javascript"
+            } else if r.ends_with(".css") {
+                "text/css"
+            } else {
+                "image/svg+xml"
+            };
+            assert!(ct.starts_with(want), "{}: {}", r, ct);
+            assert_eq!(h["content-security-policy"], CSP, "{}", r);
+            assert_eq!(h["x-content-type-options"], "nosniff", "{}", r);
+        }
+        // Only the listed page files.
+        for bad_path in ["/pages/nope.js", "/pages/..%2Fapp.js", "/pages/app.js"] {
+            assert_eq!(
+                call(&app, "GET", bad_path, &[], None).await.0,
+                StatusCode::NOT_FOUND,
+                "{}",
+                bad_path
+            );
+        }
+        // Page scripts register through window.INDRA_EXT only.
+        for (n, body) in PAGE_FILES {
+            if n.ends_with(".js") {
+                assert!(body.contains("window.INDRA_EXT"), "{}", n);
+                assert!(!body.contains("innerHTML"), "{}", n);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Each page module's ping answers behind the guard, and the roles apply.
+    #[tokio::test]
+    async fn page_apis_answer_with_a_token_only() {
+        let (app, dir) = fixture("page-apis", false);
+        let names = ["autopilot", "detect", "soc", "deps", "reports", "checks"];
+        for n in names {
+            let uri = format!("/api/{}/ping", n);
+            let (s, _, body) = call(&app, "GET", &uri, &[AUTH], None).await;
+            assert_eq!(s, StatusCode::OK, "{}: {}", uri, body);
+            let v: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(
+                (v["ok"].as_bool(), v["page"].as_str()),
+                (Some(true), Some(n))
+            );
+            assert_eq!(v["role"], "admin");
+            assert_eq!(
+                call(&app, "GET", &uri, &[], None).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{}",
+                uri
+            );
+            assert_eq!(
+                call(
+                    &app,
+                    "GET",
+                    &uri,
+                    &[("authorization", "Bearer wrong")],
+                    None
+                )
+                .await
+                .0,
+                StatusCode::UNAUTHORIZED,
+                "{}",
+                uri
+            );
+            // The loopback Host check applies as everywhere.
+            assert_eq!(
+                call(&app, "GET", &uri, &[AUTH, ("host", "evil.example")], None)
+                    .await
+                    .0,
+                StatusCode::FORBIDDEN,
+                "{}",
+                uri
+            );
+        }
+        // The target picker's list: the harness's targets on this machine.
+        let (s, _, body) = call(&app, "GET", "/api/targets?h=t", &[AUTH], None).await;
+        assert_eq!(s, StatusCode::OK, "{}", body);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v[0]["index"], 0);
+        assert_eq!(v[0]["name"], "target");
+        assert_eq!(v[0]["exists"], true);
+        assert_eq!(
+            call(&app, "GET", "/api/targets", &[], None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let t = crate::deck::api_util::target_dir(&app, Some("t"), 0).unwrap();
+        assert!(t.ends_with("target") && t.is_dir());
+        assert_eq!(
+            crate::deck::api_util::target_dir(&app, Some("t"), 5)
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+
+        // A viewer reads the page APIs, except the SOC one (log data).
+        use crate::deck::users::Role;
+        app.users.add("ada", Role::Admin, "ada-pass-12345").unwrap();
+        app.users
+            .add("vic", Role::Viewer, "vic-pass-12345")
+            .unwrap();
+        let (st, h, b) = call(
+            &app,
+            "POST",
+            "/api/login",
+            &[],
+            Some(json!({ "name": "vic", "password": "vic-pass-12345" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", b);
+        let vic = h[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        for n in names {
+            let uri = format!("/api/{}/ping", n);
+            let (s, _, body) = call(&app, "GET", &uri, &[("cookie", vic.as_str())], None).await;
+            let want = if n == "soc" {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(s, want, "{}: {}", uri, body);
+            if s == StatusCode::OK {
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap()["role"],
+                    "viewer"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

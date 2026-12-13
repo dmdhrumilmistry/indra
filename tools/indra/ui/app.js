@@ -1521,7 +1521,12 @@
 
   function pageRun(m, key) {
     var top = h("div"), body = h("div"), viewer = h("div");
-    m.appendChild(top); m.appendChild(runActions(key)); m.appendChild(runSurface(key)); m.appendChild(runCoverage(key)); m.appendChild(runThreats(key)); m.appendChild(runFindings(key)); m.appendChild(body);
+    m.appendChild(top); m.appendChild(runActions(key)); m.appendChild(runSurface(key)); m.appendChild(runCoverage(key)); m.appendChild(runThreats(key)); m.appendChild(runFindings(key));
+    // Panels pages add with ui.runPanel.
+    RUN_PANELS.forEach(function (fn) {
+      try { var el = fn(key); if (el) m.appendChild(el); } catch (e) { console.error("run panel failed", e); }
+    });
+    m.appendChild(body);
     var openRel = null, lastMod = 0;
     function showFile(rel) {
       openRel = rel;
@@ -5545,6 +5550,326 @@
     load().catch(function (e) { body.textContent = ""; body.appendChild(empty(e.status === 404 ? "This console was started without access to a config file." : e.message)); });
   }
 
+  // ---- pages in their own files (ui/pages/*.js) -------------------------------------
+  // index.html loads each page script BEFORE this file; a page script only
+  // registers itself, and gets `ui` once, before the first route():
+  //
+  //   (window.INDRA_EXT = window.INDRA_EXT || []).push(function (ui) {
+  //     ui.page("detections", function (m, arg) { ... }, { nav: "detections" });
+  //   });
+  //
+  // A page's server side is src/deck/api_<name>.rs (shared helpers in
+  // api_util.rs). Rules: every server string through h(tag, {text: ...}) or
+  // a text child, never innerHTML; no style attributes or inline script (the
+  // CSP refuses them): classes in the page's own css, scoped under
+  // `.pg-<name>` (set on <main> while the page shows), colours from the
+  // variables in style.css so both themes work.
+  //
+  // Registry
+  //   ui.page(name, render(m, arg), {nav, role, title})  a page at #/name[/arg]; nav: the menu entry to mark
+  //                                     (default name); role: "operator" or "admin" hides its menu entry and
+  //                                     shows a note instead for lesser roles; title: for that note
+  //   ui.runPanel(fn(key) -> Element|null)  an extra panel on the run page (#/run/<key>), after the findings
+  // Helpers from app.js, as the built-in pages use them
+  //   ui.h(tag, props, ...kids)         an element; props.text sets textContent, on<event> adds a listener,
+  //                                     class, hidden, value; strings in kids become text nodes
+  //   ui.$(id)                          document.getElementById
+  //   ui.api(path, {method, body})      fetch JSON (same-origin cookie); rejects with Error(message), .status
+  //   ui.q(params) -> "?a=1&b=2"        a query string (null and undefined left out)
+  //   ui.hq(params) -> "?h=<harness>&..."  the same with the chosen harness
+  //   ui.header(title, sub, actions)    the page heading block
+  //   ui.empty(msg)                     an empty state box (say what to do next)
+  //   ui.toast(msg, bad)                a short note; bad: an error that stays until closed
+  //   ui.toastAction(msg, label, fn)    a note with one button (Undo)
+  //   ui.ask(title, fields, label, submit(values) -> promise)  a small form dialog
+  //   ui.every(ms, fn)                  an interval cleared when the user leaves the page
+  //   ui.ago(ts), ui.clock(ts), ui.bytes(n)  "5m ago", "14:02:11", "1.2 MB" (ts in Unix seconds)
+  //   ui.store(key, value?)             localStorage get (no value) or set; never throws
+  //   ui.saveFile(name, text, type), ui.jsonFile(name, data)  downloads
+  //   ui.pickFiles({accept, multiple, folder, keep(name)}) -> promise [{path, name, text}]  (5 MB each at most)
+  //   ui.bars({label: count})           horizontal bars
+  //   ui.codeView(text, {lang, diff, compact})  code with line numbers
+  //   ui.mdOrSource(text)               Markdown rendered safely, with a switch to its source
+  //   ui.safeUrl(u) -> u|null           http(s) links only
+  //   ui.S                              console state: S.ov (GET /api/overview: role, read_only, is_admin,
+  //                                     runners, harnesses ...), S.h (the chosen harness's name)
+  //   ui.harness()                      the chosen harness from S.ov
+  // Shared pieces
+  //   ui.blocked(need) -> ""|reason     why this user may not do what needs "viewer", "operator" (default)
+  //                                     or "admin" (role, or indra running read-only); "" when allowed
+  //   ui.tabs(defs, {page, current, label}) -> Element  tabs at #/<page>/<id>[/rest]; defs: [{id, label,
+  //                                     render(box, rest), badge}]; current: the page's arg; switching goes
+  //                                     through the router (the page renders again with the new arg)
+  //   ui.table(columns, rows, opts) -> Element (with .update(rows))  columns: [{key, label, value(row),
+  //                                     render(row) -> string|Element, num, sort: false, class}]; opts:
+  //                                     {filter: true|placeholder, empty, sort: key, desc, onRow(row), label}
+  //   ui.targetPicker(onChange(index, target|null), {page, label}) -> Element  the harness's targets on this
+  //                                     machine ({index, path, name, exists}); remembered per page; the
+  //                                     index is what endpoints and ui.startAgent take
+  //   ui.sourcePicker(onChange(name, source|null), {page, label}) -> Element  read-only data sources
+  //   ui.startAgent({prompt, target, title, runner, confirm}) -> promise proc|null  starts an agent on this
+  //                                     machine with exactly that prompt (after a confirmation showing it,
+  //                                     unless confirm: false) and opens its session; refuses with a note
+  //                                     for viewers and when read-only
+  //   ui.agentButton(label, getOpts() -> opts|null, cls) -> Element  a button that calls ui.startAgent, shown
+  //                                     disabled with the reason when this user may not start agents
+  //   ui.pills(items) -> Element        items: "text" or {text, cls ("ok", "warn", "bad", "run"), title}
+  //   ui.kv(pairs) -> Element           [[label, value], ...] or {label: value}; value: string or Element
+  //   ui.spark(values, {labels, label}) -> Element  a small bar chart drawn with elements
+  //   ui.busy(el, promise, render(value)) -> promise  "Loading..." in el until it settles; an error shows
+  //                                     as a note in el and resolves undefined; render runs on success
+  //   ui.confirm(title, text, label, {danger}) -> promise boolean  a yes/no dialog
+  var EXT = {}, RUN_PANELS = [];
+  var ROLE_RANK = { viewer: 0, operator: 1, admin: 2 };
+  function curPage() { return (location.hash.replace(/^#\/?/, "") || "overview").split("/")[0]; }
+  function roleBelow(need) { var r = (S.ov && S.ov.role) || "admin"; return (ROLE_RANK[r] || 0) < (ROLE_RANK[need] || 0); }
+  function blocked(need) {
+    need = need || "operator";
+    if (roleBelow(need)) return need === "admin" ? "Only an admin can do this." : "You can look here, but starting or changing things needs an operator or admin.";
+    if (need !== "viewer" && S.ov && S.ov.read_only) return "indra is running read-only, so starting and changing things is off.";
+    return "";
+  }
+  // Menu entries of pages a role may not open.
+  function extNav() {
+    Object.keys(EXT).forEach(function (n) {
+      if (!EXT[n].role) return;
+      Array.prototype.forEach.call(document.querySelectorAll('#nav a[data-route="' + n + '"]'), function (a) { a.hidden = roleBelow(EXT[n].role); });
+    });
+  }
+  function extRender(x, m, arg) {
+    if (x.role && roleBelow(x.role)) {
+      m.appendChild(header(x.title || x.name, null));
+      m.appendChild(empty("This page needs the " + x.role + " role; you are signed in as a " + S.ov.role + ". Ask an admin."));
+      return;
+    }
+    try { x.render(m, arg); } catch (e) {
+      console.error("page " + x.name + " failed", e);
+      m.appendChild(h("div", { class: "note bad", role: "alert", text: "This page failed to draw: " + e.message }));
+    }
+  }
+
+  function tabs(defs, o) {
+    o = o || {};
+    var page = o.page || curPage(), parts = String(o.current || "").split("/");
+    var sel = defs.filter(function (d) { return d.id === parts[0]; })[0] || defs[0];
+    var box = h("div", { class: "ui-tabbody" });
+    var out = h("div", { class: "ui-tabs" }, h("nav", { class: "tabs", "aria-label": o.label || "Sections" }, defs.map(function (d) {
+      return h("a", { href: "#/" + page + "/" + encodeURIComponent(d.id), class: d === sel ? "on" : "", "aria-current": d === sel ? "page" : null },
+        d.label, d.badge ? h("b", { class: "badge", text: String(d.badge) }) : null);
+    })), box);
+    if (sel) sel.render(box, sel.id === parts[0] ? parts.slice(1).join("/") : "");
+    return out;
+  }
+
+  function table(cols, rows, o) {
+    o = o || {};
+    var st = { key: o.sort || null, desc: !!o.desc, f: "" };
+    var holder = h("div"), count = h("span", { class: "muted small" });
+    var filt = o.filter ? h("input", { type: "search", placeholder: typeof o.filter === "string" ? o.filter : "Filter", "aria-label": "Filter the rows", oninput: function () { st.f = filt.value.trim(); draw(); } }) : null;
+    var wrap = h("div", { class: "ui-table" }, filt ? h("div", { class: "row ui-table-bar" }, filt, count) : null, holder);
+    function val(c, r) { var v = c.value ? c.value(r) : r[c.key]; return v === null || v === undefined ? "" : v; }
+    function cmp(a, b) {
+      if (typeof a === "number" && typeof b === "number") return a - b;
+      return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+    }
+    function draw() {
+      holder.textContent = "";
+      count.textContent = "";
+      if (!rows.length) { holder.appendChild(empty(o.empty || "Nothing here yet.")); return; }
+      var f = st.f.toLowerCase();
+      var list = rows.filter(function (r) { return !f || cols.some(function (c) { return String(val(c, r)).toLowerCase().indexOf(f) >= 0; }); });
+      var sc = cols.filter(function (c) { return c.key === st.key; })[0];
+      if (sc) list.sort(function (a, b) { var x = cmp(val(sc, a), val(sc, b)); return st.desc ? -x : x; });
+      if (f) count.textContent = list.length + " of " + rows.length;
+      if (!list.length) { holder.appendChild(empty("Nothing matches \"" + st.f + "\".")); return; }
+      var head = h("tr", null, cols.map(function (c) {
+        var on = c === sc, label = c.label || c.key || "";
+        if (c.sort === false) return h("th", { class: c.num ? "num" : null, text: label });
+        return h("th", { class: c.num ? "num" : null, "aria-sort": on ? (st.desc ? "descending" : "ascending") : null },
+          h("button", { type: "button", class: "ui-sort" + (on ? " on" : ""), onclick: function () {
+            if (on) st.desc = !st.desc; else { st.key = c.key; st.desc = !!c.num; }
+            draw();
+          } }, label, h("span", { class: "ui-arrow", "aria-hidden": "true", text: on ? (st.desc ? " v" : " ^") : "" })));
+      }));
+      var body = h("tbody", null, list.map(function (r) {
+        var tr = h("tr", { class: (o.onRow ? "click " : "") + (o.rowClass ? o.rowClass(r) || "" : ""), tabindex: o.onRow ? "0" : null }, cols.map(function (c) {
+          var v = c.render ? c.render(r) : String(val(c, r));
+          return h("td", { class: [c.num ? "num" : "", c.class || ""].join(" ").trim() || null }, v);
+        }));
+        if (o.onRow) {
+          tr.addEventListener("click", function (e) { if (!e.target.closest("a, button, input, select, textarea")) o.onRow(r, tr); });
+          tr.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target === tr) o.onRow(r, tr); });
+        }
+        return tr;
+      }));
+      holder.appendChild(h("div", { class: "tablewrap" }, h("table", { "aria-label": o.label || null }, h("thead", null, head), body)));
+    }
+    wrap.update = function (next) { rows = next || []; draw(); };
+    draw();
+    return wrap;
+  }
+
+  // A remembered choice of this page (per harness for targets).
+  function pickerKey(kind, o) { return "indra." + kind + "." + ((o && o.page) || curPage()) + (kind === "target" ? "." + S.h : ""); }
+  function targetPicker(onChange, o) {
+    o = o || {};
+    var key = pickerKey("target", o), sel = h("select", { "aria-label": o.label || "Target", disabled: true }), path = h("small", { class: "muted mono ui-path" });
+    var box = h("div", { class: "row ui-picker" }, h("label", null, h("span", { text: o.label || "Target" }), sel), path);
+    var list = [];
+    function pick() {
+      var t = list[Number(sel.value)] || null;
+      path.textContent = t ? t.path + (t.exists ? "" : " (missing on this machine)") : "";
+      if (t) store(key, String(t.index));
+      onChange(t ? t.index : null, t);
+    }
+    sel.addEventListener("change", pick);
+    api("/api/targets" + hq()).then(function (l) {
+      list = l || [];
+      if (!list.length) {
+        box.textContent = "";
+        box.appendChild(h("div", { class: "note warn", text: "This setup has no target folder on this machine. Add one in Machines (this machine's folders) or in Settings > Harnesses." }));
+        onChange(null, null);
+        return;
+      }
+      list.forEach(function (t) { sel.appendChild(h("option", { value: String(t.index), text: t.name + (t.exists ? "" : " (missing)"), title: t.path })); });
+      var saved = Number(store(key));
+      sel.value = String(list[saved] ? saved : 0);
+      sel.disabled = false;
+      pick();
+    }).catch(function (e) { box.textContent = ""; box.appendChild(h("div", { class: "note bad", role: "alert", text: "Could not list the targets: " + e.message })); onChange(null, null); });
+    return box;
+  }
+  function sourcePicker(onChange, o) {
+    o = o || {};
+    var key = pickerKey("source", o), sel = h("select", { "aria-label": o.label || "Data source", disabled: true });
+    var box = h("div", { class: "row ui-picker" }, h("label", null, h("span", { text: o.label || "Data source" }), sel));
+    var list = [];
+    function pick() {
+      var s = list.filter(function (x) { return x.name === sel.value; })[0] || null;
+      if (s) store(key, s.name);
+      onChange(s ? s.name : null, s);
+    }
+    sel.addEventListener("change", pick);
+    api("/api/integrations").then(function (l) {
+      list = (l || []).filter(function (t) { return t.transport === "source" && !t.disabled; });
+      if (!list.length) {
+        box.textContent = "";
+        box.appendChild(h("div", { class: "note warn", text: "No data source is set up. An admin adds one (Elasticsearch, Splunk, Wazuh, log files, ...) in Settings > MCP & tools, or in indra.toml." }));
+        onChange(null, null);
+        return;
+      }
+      list.forEach(function (t) { sel.appendChild(h("option", { value: t.name, text: t.name + (t.kind ? " (" + t.kind + ")" : ""), title: t.description || "" })); });
+      var saved = store(key);
+      sel.value = list.some(function (x) { return x.name === saved; }) ? saved : list[0].name;
+      sel.disabled = false;
+      pick();
+    }).catch(function (e) { box.textContent = ""; box.appendChild(h("div", { class: "note bad", role: "alert", text: "Could not list the data sources: " + e.message })); onChange(null, null); });
+    return box;
+  }
+
+  function confirmDlg(title, text, label, o) {
+    o = o || {};
+    return new Promise(function (resolve) {
+      var done = false, dlg;
+      function end(v) { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(v); }
+      var yes = h("button", { type: "button", class: o.danger ? "danger" : "primary", onclick: function () { end(true); } }, label || "OK");
+      dlg = h("dialog", { class: "ask" + (o.wide ? " wide" : ""), "aria-label": title },
+        h("h3", { text: title }), typeof text === "string" ? h("p", { text: text }) : text,
+        h("div", { class: "row" }, yes, h("button", { type: "button", onclick: function () { end(false); } }, "Cancel")));
+      dlg.addEventListener("cancel", function (e) { e.preventDefault(); end(false); });
+      document.body.appendChild(dlg); dlg.showModal(); yes.focus();
+    });
+  }
+
+  function startAgent(o) {
+    o = o || {};
+    var why = blocked("operator");
+    if (why) { toast(why, true); return Promise.resolve(null); }
+    var prompt = typeof o.prompt === "string" ? o.prompt : "";
+    if (!prompt.trim()) { toast("There is nothing to ask the agent yet.", true); return Promise.resolve(null); }
+    var avail = (S.ov.runners || []).filter(function (r) { return r.available; });
+    var runner = avail.filter(function (r) { return r.name === (o.runner || "claude"); })[0] || (o.runner ? null : avail[0]);
+    if (!runner) { toast(o.runner ? "The runner " + o.runner + " is not installed on this machine." : "No agent runner is installed on this machine (Settings > Runners).", true); return Promise.resolve(null); }
+    var target = Number(o.target) || 0;
+    var body = { h: S.h, node: "local", runner: runner.name, prompt: prompt, target: target };
+    function go() {
+      return api("/api/procs", { method: "POST", body: body })
+        .then(function (p) { location.hash = "#/sessions/" + p.id; return p; })
+        .catch(function (e) { toast(e.message, true); return null; });
+    }
+    if (o.confirm === false) return go();
+    return api("/api/targets" + hq()).catch(function () { return []; }).then(function (list) {
+      var t = (list || [])[target];
+      var info = h("div", { class: "ui-start" },
+        h("p", null, "Starts ", h("b", { text: runner.name }), " on this machine in ", h("code", { text: t ? t.path : "target " + target }), " with this prompt:"),
+        h("pre", { class: "view small", text: prompt }));
+      return confirmDlg(o.title || "Start an agent", info, "Start the agent", { wide: true });
+    }).then(function (ok) { return ok ? go() : null; });
+  }
+  function agentButton(label, get, cls) {
+    var why = blocked("operator");
+    var b = h("button", { type: "button", class: cls || "primary", disabled: !!why, title: why || null, onclick: function () {
+      var o = get(); if (!o) return;
+      b.disabled = true;
+      startAgent(o).then(function () { b.disabled = false; });
+    } }, label);
+    return why ? h("span", { class: "row ui-why" }, b, h("small", { class: "muted", text: why })) : b;
+  }
+
+  function pills(items) {
+    return h("span", { class: "chips" }, (items || []).map(function (x) {
+      if (x === null || x === undefined) return null;
+      if (typeof x !== "object") return h("span", { class: "pill", text: String(x) });
+      return h("span", { class: "pill" + (x.cls ? " " + x.cls : ""), title: x.title || null, text: String(x.text) });
+    }));
+  }
+  function kv(pairs) {
+    var list = Array.isArray(pairs) ? pairs : Object.keys(pairs || {}).map(function (k) { return [k, pairs[k]]; });
+    return h("div", { class: "ui-kv" }, list.filter(function (p) { return p && p[1] !== null && p[1] !== undefined && p[1] !== ""; }).map(function (p) {
+      return [h("span", { class: "ui-k", text: String(p[0]) }), h("span", { class: "ui-v" }, typeof p[1] === "object" ? p[1] : String(p[1]))];
+    }));
+  }
+  function spark(values, o) {
+    o = o || {};
+    values = (values || []).map(function (v) { return Number(v) || 0; });
+    var max = Math.max.apply(null, values.concat([0]));
+    var total = values.reduce(function (a, b) { return a + b; }, 0);
+    return h("div", { class: "ui-spark", role: "img", "aria-label": o.label || (values.length + " values, " + total + " in all, at most " + max) }, values.map(function (v, i) {
+      var bar = h("i", { class: v ? null : "zero", title: (o.labels && o.labels[i] !== undefined ? o.labels[i] + ": " : "") + v });
+      if (v) bar.style.height = Math.max(4, Math.round(100 * v / max)) + "%";
+      return bar;
+    }));
+  }
+  function busy(el, p, render) {
+    el.classList.add("ui-busy"); el.setAttribute("aria-busy", "true");
+    var note = h("div", { class: "muted small ui-loading", role: "status", text: "Loading..." });
+    el.appendChild(note);
+    function done() { note.remove(); el.classList.remove("ui-busy"); el.removeAttribute("aria-busy"); }
+    function fail(e) { el.appendChild(h("div", { class: "note bad", role: "alert", text: (e && e.message) || String(e) })); }
+    return Promise.resolve(p).then(function (v) {
+      done();
+      if (render) { try { render(v); } catch (e) { console.error(e); fail(e); } }
+      return v;
+    }, function (e) { done(); fail(e); return undefined; });
+  }
+
+  var ui = {
+    page: function (name, render, o) {
+      if (!/^[a-z][a-z0-9-]*$/.test(name) || typeof render !== "function") throw new Error("ui.page: a lower-case name and a render function");
+      o = o || {};
+      EXT[name] = { name: name, render: render, nav: o.nav || name, role: o.role || null, title: o.title || null };
+    },
+    runPanel: function (fn) { RUN_PANELS.push(fn); },
+    h: h, $: $, api: api, q: q, hq: hq, header: header, empty: empty, toast: toast, toastAction: toastAction, ask: ask, every: every,
+    ago: ago, clock: clock, bytes: bytes, store: store, saveFile: saveFile, jsonFile: jsonFile, pickFiles: pickFiles, bars: bars,
+    codeView: codeView, mdOrSource: mdOrSource, safeUrl: safeUrl, S: S, harness: harness,
+    blocked: blocked, tabs: tabs, table: table, targetPicker: targetPicker, sourcePicker: sourcePicker, startAgent: startAgent,
+    agentButton: agentButton, pills: pills, kv: kv, spark: spark, busy: busy, confirm: confirmDlg
+  };
+  (window.INDRA_EXT || []).forEach(function (reg) {
+    try { reg(ui); } catch (e) { console.error("a page failed to register", e); }
+  });
+
   // ---- router --------------------------------------------------------------------
   function setHarness(name) {
     S.h = name; store("indra.h", name);
@@ -5592,15 +5917,17 @@
     S.cleanup = [];
     var parts = (location.hash.replace(/^#\/?/, "") || "overview").split("/");
     var page = parts[0], arg = parts.length > 1 ? decodeURIComponent(parts.slice(1).join("/")) : undefined;
-    var navKey = { def: "agents", run: "runs", proc: "sessions", procs: "sessions", workflow: "workflows", wfedit: "workflows", memory: "knowledge", delegate: "launch", plan: "sessions" }[page] || page;
+    var ext = EXT[page];
+    var navKey = (ext && ext.nav) || { def: "agents", run: "runs", proc: "sessions", procs: "sessions", workflow: "workflows", wfedit: "workflows", memory: "knowledge", delegate: "launch", plan: "sessions" }[page] || page;
     Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) {
       var on = a.dataset.route === navKey; a.classList.toggle("on", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
-    // The page is under More: show it open.
-    var more = $("nav-more"), inMore = more && more.querySelector('a[data-route="' + navKey + '"]');
-    if (more) { more.open = false; more.classList.toggle("on", !!inMore); }
-    var m = $("main"); m.textContent = ""; window.scrollTo(0, 0);
+    // The page is under a menu (More, Security): mark that menu.
+    Array.prototype.forEach.call(document.querySelectorAll("#nav details.navmenu"), function (d) {
+      d.open = false; d.classList.toggle("on", !!d.querySelector('a[data-route="' + navKey + '"]'));
+    });
+    var m = $("main"); m.textContent = ""; m.className = ext ? "pg-" + page : ""; window.scrollTo(0, 0);
     // A newer navigation wins: a slower, earlier one must not render too.
     var gen = S.gen = (S.gen || 0) + 1;
     refreshOverview().then(function () {
@@ -5639,7 +5966,8 @@
         tools: function () { pageTools(m); },
         plan: function () { pagePlan(m, arg); }
       };
-      (pages[page] || pages.overview)();
+      extNav();
+      (pages[page] || (ext && function () { extRender(ext, m, arg); }) || pages.overview)();
     }).catch(function (e) { if (e.message !== "unauthorized") { m.appendChild(empty(e.message)); } });
   }
 
@@ -5672,9 +6000,14 @@
     S.dirty = false; S.hash = location.hash;
     route();
   });
-  // The More menu closes on a click elsewhere or Escape.
-  document.addEventListener("click", function (e) { var more = $("nav-more"); if (more && more.open && !more.contains(e.target)) more.open = false; });
-  document.addEventListener("keydown", function (e) { var more = $("nav-more"); if (e.key === "Escape" && more && more.open) { more.open = false; more.querySelector("summary").focus(); } });
+  // The menus (More, Security) close on a click elsewhere, on one of their
+  // links (also the page already shown), or Escape.
+  function navMenus() { return Array.prototype.slice.call(document.querySelectorAll("#nav details.navmenu")); }
+  document.addEventListener("click", function (e) { navMenus().forEach(function (d) { if (d.open && (!d.contains(e.target) || e.target.closest(".menu a"))) d.open = false; }); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    navMenus().forEach(function (d) { if (d.open) { d.open = false; d.querySelector("summary").focus(); } });
+  });
   route();
   alertsStart();
 })();

@@ -1,0 +1,5 @@
+/* The Reports page (pages/reports.js). Everything here is scoped under
+   .pg-reports (set on <main> while the page shows) and uses the colour
+   variables from style.css, so the light and dark themes both work. */
+.pg-reports .stub { max-width: 680px; }
+.pg-reports .stub p { margin: 0 0 10px; }

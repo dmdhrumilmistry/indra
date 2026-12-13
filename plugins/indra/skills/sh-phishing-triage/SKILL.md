@@ -25,7 +25,7 @@ is this safe? /tmp/mail/hr-update.eml
 
 Out come two files: `phishing/<date>-<slug>.md` (headers, authentication, signals, scope, verdict,
 actions, a reply draft; last line `Overall verdict: phishing|suspicious|benign`) and
-`phishing/<date>-<slug>.iocs.txt` (the indicators, defanged).
+`phishing/<date>-<slug>.iocs.txt` (the sender's indicators, defanged).
 
 ## Steps
 
@@ -45,29 +45,44 @@ Do them in order. Keep every command you run: the report lists them.
    ```bash
    indra ioc email "<eml>" > phishing/.email-<date>-<slug>.txt
    indra ioc email "<eml>" --json > phishing/.email-<date>-<slug>.json
+   jq '.[0].headers.from | length' phishing/.email-<date>-<slug>.json
    ```
 
-   Check: `test -s phishing/.email-<date>-<slug>.txt`. Read that file with the Read tool. It holds
-   the headers, the authentication results, the Received chain, the links, the attachments, the
-   indicators and a `signals` list. The authentication results are what a mail server wrote into
-   the headers: they are only as trustworthy as that server.
-3. **List the signals.** Copy every signal id and its evidence from the `signals` part. Cross-check
-   the ids with:
+   Check: the last command prints 1 or more. `0` or an error: see "If something fails". Read the
+   `.txt` file with the Read tool: headers, authentication, the Received chain, the first lines of
+   each body part, links, attachments, indicators, signals with their evidence. It is defanged
+   (`hxxp`, `[.]`): copy from it. The `.json` file holds the real values: never copy a URL from it
+   into the report. The authentication results are what a mail server wrote into the headers: they
+   are only as trustworthy as that server.
+3. **Print the facts.** Copy this command whole; change only the file name at its end.
 
    ```bash
-   grep -oE 'reply-to-differs|return-path-differs|display-name-spoof|spf-fail|spf-none|dkim-fail|dkim-none|dmarc-fail|dmarc-none|auth-missing|link-text-mismatch|ip-url|punycode-domain|non-https-link|executable-attachment|double-extension|macro-attachment|html-attachment|archive-attachment|urgent-subject|many-recipients-hidden' phishing/.email-<date>-<slug>.txt | sort -u
+   jq -r '.[0] | def n: sub("^www\\."; "");
+     ((.headers.from[0].domain // "") | n) as $f
+     | "from-domain: \($f)",
+       "auth: spf=\(.authentication.spf // "not recorded") dkim=\(.authentication.dkim // "not recorded") dmarc=\(.authentication.dmarc // "not recorded")",
+       "signals: \([.signals[].id] | join(" "))",
+       "form-links: \([.links[] | select(.kind == "form")] | length)",
+       "other-link-hosts: \([.links[].host | select(. != "") | n | select(. != $f and (endswith("." + $f) | not) and (. as $h | $f | endswith("." + $h) | not))] | unique | join(" "))",
+       "ask-fields: \([.headers.subject, .bodies[].text, .attachments[].filename] | map(select(test("wire transfer|bank details|banking details|bank account|gift card|payment|invoice|password|verify your account|confirm your account|confidential"; "i"))) | length)",
+       "body-parts: \(.bodies | length)", "attachments: \(.attachments | length)", "notes: \(.notes | length)"
+     ' phishing/.email-<date>-<slug>.json
    ```
 
-   If the two lists differ, the `signals` part wins. Put each signal in its group (table A).
-4. **Write the indicators file.** With the Write tool create `phishing/.own-<date>-<slug>.txt`: one
-   line per domain of the To and Cc addresses (the part after `@`). Then:
+   Check: nine lines, the first starts `from-domain:`. Copy them into your notes. Your signal list
+   is the ids after `signals:`; when `form-links:` is above 0 add the item `form-link` (the message
+   body holds a form). Put each signal in its group (table A).
+4. **Write the indicators file.**
 
    ```bash
-   indra ioc extract phishing/.email-<date>-<slug>.txt --public-only --defang | grep -v -i -F -f phishing/.own-<date>-<slug>.txt > phishing/<date>-<slug>.iocs.txt
+   jq -r '.[0] | (.headers.from[], .headers.reply_to[] | .address), .headers.return_path, .links[].url, (.attachments[] | .sha256, .md5)' phishing/.email-<date>-<slug>.json | indra ioc extract --public-only --defang > phishing/<date>-<slug>.iocs.txt
    ```
 
    Check: `test -s phishing/<date>-<slug>.iocs.txt`. If its only line is `No indicators found.`,
-   the report says `Indicators: none`.
+   the report says `Indicators: none`. The file holds the sender's side only: the From, Reply-To
+   and Return-Path addresses, the link targets, the attachment hashes. The recipients, the mail
+   servers and the text a link shows are left out on purpose: they are not the attacker's.
+   `--public-only` drops targets on private or reserved addresses.
 5. **Scope** (with a `source:` argument, or when `indra siem list` shows exactly one source).
 
    ```bash
@@ -75,28 +90,26 @@ Do them in order. Keep every command you run: the report lists them.
    indra ioc sweep <source> --iocs phishing/<date>-<slug>.iocs.txt --since 30d
    ```
 
-   Read each indicator's hits with table C. `indra ioc sweep` exiting 1 with
-   `no indicators found in the text` is normal: write `Scope: no indicators to sweep`. No source:
-   write `Scope: not checked: no data source` and add it under Not checked.
-6. **Answer four facts** with `yes`, `no` or `not shown`:
-   - AUTH-PASS: the authentication part reports DMARC `pass`; or it has no DMARC result and reports
-     both SPF `pass` and DKIM `pass`. No authentication part: `not shown`.
-   - OWN-LINKS: every link host in the output equals the domain of the From address or ends with
-     `.` plus that domain. A message with no links: `yes`.
-   - ASK: the message asks for money, a credential or secrecy. Count the fixed words:
-     `grep -ciE 'wire transfer|bank details|banking details|bank account|gift card|payment|invoice|password|verify your account|confirm your account|confidential' "<eml>" phishing/.email-<date>-<slug>.txt`
-     Any count above 0: `yes`. Both 0: `no`, unless
-     `grep -ci 'content-transfer-encoding: base64' "<eml>"` is above 0 and the analysis does not
-     show the body text: then `not shown`.
-   - KNOWN-SENDER: in the sweep of step 5 the sender's address or domain has hits, and its first
-     seen is more than 24 hours before the message's Date: `yes`. Hits only around the Date, or no
-     hits: `no`. No sweep was run: `not shown`.
+   Read each row (HITS, FIRST SEEN, LAST SEEN, HOSTS) with table C. `indra ioc sweep` exiting 1
+   with `no indicators found in the text` is normal: write `Scope: no indicators to sweep`. No
+   source: write `Scope: not checked: no data source` and add it under Not checked.
+6. **Answer four facts** from the lines of step 3:
+   - AUTH-PASS: `yes` when the `auth:` line says `dmarc=pass`. `not shown` when the signals hold
+     `auth-missing`. Otherwise `no`.
+   - OWN-LINKS: `yes` when `other-link-hosts:` is empty (every link goes to the sender's own
+     domain, or there is no link). Otherwise `no`.
+   - ASK (the message asks for money, a credential or secrecy): `yes` when `ask-fields:` is above
+     0. `not shown` when it is 0 and `body-parts:` is 0 (no text to read). Otherwise `no`.
+   - KNOWN-SENDER: `yes` when the sweep of step 5 shows hits for the sender's address or domain
+     with FIRST SEEN more than 24 hours before the message's Date. `no` when it has no hits, or
+     hits only from the Date on. `not shown` when no sweep was run.
 7. **Decide the verdict** with table B: the first row that fits. Note the row number.
 8. **Pick the actions:** every row of table D for your verdict. Fill "Applies to" with the real
    values, defanged.
-9. **Write the report** from the template. Times in UTC. Every address, domain and URL is written
-   defanged (`hxxp://`, `[.]`), copied from the indicators file. The working files (`.email-`,
-   `.own-`) stay next to the report as evidence.
+9. **Write the report** from the template. Times in UTC. Write every URL, host and sender address
+   defanged, copied from the `.txt` file or the indicators file; where the `.txt` file prints an
+   address plain (the From line), write `[.]` for each `.` and `[@]` for `@`. The working files
+   (`.email-...`) stay next to the report as evidence.
 10. **Check it:** `indra skills check sh-phishing-triage phishing/<date>-<slug>.md`. Fix what it
     names and run it again, at most three times. If it still fails, say which rule fails.
 
@@ -106,37 +119,46 @@ Do them in order. Keep every command you run: the report lists them.
 
 | Group | Signals |
 |---|---|
-| AUTH-FAIL | `spf-fail`, `dkim-fail`, `dmarc-fail` |
-| AUTH-ABSENT | `auth-missing`, `spf-none`, `dkim-none`, `dmarc-none` |
+| AUTH-FAIL | `dmarc-fail`; `dkim-fail` unless the `auth:` line says `dmarc=pass`; `spf-fail` (fail, softfail or permerror) unless it says `dmarc=pass` or `dkim=pass` (forwarding breaks SPF) |
+| AUTH-ABSENT | `auth-missing` (no Authentication-Results header at all), `spf-none`, `dkim-none`, `dmarc-none` (the header is there with no result for that check) |
 | IDENTITY | `display-name-spoof`, `reply-to-differs` |
-| LURE | `link-text-mismatch`, `ip-url`, `punycode-domain`, `html-attachment`, `macro-attachment` |
-| MALWARE | `executable-attachment`, `double-extension` |
+| LURE | `link-text-mismatch`, `ip-url`, `punycode-domain`, `double-extension`, `macro-attachment`, `html-attachment`, `form-link` |
+| MALWARE | `executable-attachment` |
 | WEAK | `return-path-differs`, `non-https-link`, `archive-attachment`, `urgent-subject`, `many-recipients-hidden` |
+
+Do not count `display-name-spoof` when all three hold: its evidence reads `names <brand> but the
+sender domain is <domain>`, the `auth:` line says `dmarc=pass`, and one label of that domain is
+another word of the same display name (`Microsoft Outlook` sent from `microsoft.com`). Write
+`not counted: same company` in its Evidence cell.
 
 ### B. Verdict (take the first row that fits)
 
 | # | What the message shows | Verdict | Confidence |
 |---|---|---|---|
-| 1 | a MALWARE signal, and any AUTH-FAIL, AUTH-ABSENT or IDENTITY signal | `phishing` | high |
-| 2 | a LURE signal, and an AUTH-FAIL signal or `auth-missing` | `phishing` | high |
-| 3 | `display-name-spoof`, and a LURE signal or `reply-to-differs` or ASK `yes` | `phishing` | high |
-| 4 | a MALWARE signal | `phishing` | medium |
-| 5 | two or more LURE signals | `phishing` | medium |
-| 6 | `display-name-spoof` (a brand or a person in the display name, an unrelated address behind it) | `suspicious` | medium |
-| 7 | one LURE signal | `suspicious` | medium |
-| 8 | an AUTH-FAIL signal | `suspicious` | medium |
-| 9 | `reply-to-differs` and ASK `yes` (possible business e-mail compromise) | `suspicious` | medium |
-| 10 | AUTH-PASS `yes`, OWN-LINKS `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | high |
-| 11 | AUTH-PASS `yes`, KNOWN-SENDER `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
-| 12 | `auth-missing` (the file holds no record of authentication) | `suspicious` | low |
-| 13 | otherwise | `suspicious` | low |
+| 1 | `executable-attachment`, and any AUTH-FAIL, AUTH-ABSENT or IDENTITY signal | `phishing` | high |
+| 2 | a LURE signal and an AUTH-FAIL signal | `phishing` | high |
+| 3 | `display-name-spoof`, and a LURE signal, `reply-to-differs` or an AUTH-FAIL signal | `phishing` | high |
+| 4 | two or more LURE signals | `phishing` | medium |
+| 5 | `html-attachment` or `form-link` (a form that takes what the reader types), and ASK `yes`, an IDENTITY signal or an AUTH-ABSENT signal | `phishing` | medium |
+| 6 | `display-name-spoof` and ASK `yes` | `phishing` | medium |
+| 7 | `executable-attachment`, and KNOWN-SENDER is not `yes` | `phishing` | medium |
+| 8 | `display-name-spoof`, or one LURE signal, or `executable-attachment` | `suspicious` | medium |
+| 9 | an AUTH-FAIL signal | `suspicious` | medium |
+| 10 | `reply-to-differs` and ASK `yes` (possible business e-mail compromise) | `suspicious` | medium |
+| 11 | AUTH-PASS `yes`, OWN-LINKS `yes`, ASK `no`, `attachments: 0`, and no LURE, MALWARE or IDENTITY signal | `benign` | high |
+| 12 | AUTH-PASS `yes`, KNOWN-SENDER `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
+| 13 | otherwise (say what is missing: no authentication record, a sender that is not known, a request, an attachment nobody inspected) | `suspicious` | low |
 
 One WEAK signal alone never makes a message phishing: it only counts through the rows above.
 Never write `phishing` without the evidence of each signal the row uses. Never write `benign`
-without the cause ("authenticated mail from <domain>, links only to it, no request"). Passing
-authentication proves which domain sent the message, not that the domain is honest: that is why
-rows 10 and 11 ask for more, and why a request for money or a credential (ASK `yes`) never ends
-as `benign` here: a person confirms it with the sender through a channel they already had.
+without the cause ("authenticated mail from <domain>, links only to it, no request") and the server
+that recorded the results: if that server is not the reader's own mail gateway, the results can be
+forged and the verdict does not hold. Never write `benign` when `notes:` is above 0 (part of the
+message was not analysed): use row 13. Passing authentication proves which domain sent the
+message, not that the domain is honest: an attacker passes it on a domain they own. That is why
+rows 11 and 12 ask for more, why an attachment needs a known sender (its content is not inspected),
+and why a request for money or a credential (ASK `yes`) never ends as `benign` here: a person
+confirms it with the sender through a channel they already had.
 
 ### C. What a sweep hit means
 
