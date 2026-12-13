@@ -176,6 +176,26 @@ pub fn compare(a: &str, b: &str) -> Option<Ordering> {
     Some(parse(a)?.cmp(&parse(b)?))
 }
 
+/// The kind of step from `from` up to `to`: `major` (a higher first number,
+/// another epoch, or any change of the second number while the first is 0),
+/// `minor` (a higher second number) or `patch` (anything smaller). `None` when
+/// either cannot be placed.
+pub fn bump(from: &str, to: &str) -> Option<&'static str> {
+    let (a, b) = (parse(from)?, parse(to)?);
+    let n = |v: &Ver, i: usize| v.nums.get(i).copied().unwrap_or(0);
+    Some(if a.epoch != b.epoch || n(&a, 0) != n(&b, 0) {
+        "major"
+    } else if n(&a, 1) != n(&b, 1) {
+        if n(&a, 0) == 0 {
+            "major"
+        } else {
+            "minor"
+        }
+    } else {
+        "patch"
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +244,19 @@ mod tests {
             compare("v1.2.3+incompatible", "1.2.3"),
             Some(Ordering::Equal)
         );
+    }
+
+    #[test]
+    fn bump_kinds() {
+        assert_eq!(bump("1.4.2", "1.4.9"), Some("patch"));
+        assert_eq!(bump("1.4.2", "1.6.0"), Some("minor"));
+        assert_eq!(bump("1.4.2", "2.0.0"), Some("major"));
+        assert_eq!(bump("0.4.1", "0.5.0"), Some("major"));
+        assert_eq!(bump("0.4.1", "0.4.3"), Some("patch"));
+        assert_eq!(bump("1.0", "1.0.1"), Some("patch"));
+        assert_eq!(bump("1.0.0-rc1", "1.0.0"), Some("patch"));
+        assert_eq!(bump("2.0", "1!1.0"), Some("major"));
+        assert_eq!(bump("1.0~beta", "1.0.1"), None);
     }
 
     #[test]

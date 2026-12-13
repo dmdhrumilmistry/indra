@@ -8,6 +8,7 @@
 
 mod osv;
 mod parse;
+mod plan;
 mod ver;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -16,7 +17,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-pub use osv::{audit, queryable, Source};
+pub use osv::{audit, capped, queryable, Source};
+pub use plan::{upgrade_plan, Upgrade};
 
 /// One package found in a dependency file.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -67,6 +69,15 @@ pub struct Vulnerability {
     /// CVE ids first.
     pub aliases: Vec<String>,
     pub summary: String,
+    /// The advisory's `details` text, control characters other than line
+    /// breaks removed, cut at 3000 characters (with a marker) when longer.
+    #[serde(default)]
+    pub details: String,
+    /// Affected function or type names from the advisory
+    /// (`affected[].ecosystem_specific.imports[].symbols`), sorted and
+    /// de-duplicated; empty when it names none.
+    #[serde(default)]
+    pub symbols: Vec<String>,
     /// critical, high, medium, low or unknown.
     pub severity: String,
     pub cvss: Option<CvssInfo>,
@@ -311,6 +322,38 @@ pub fn scan(dir: &Path) -> Result<Inventory, String> {
     }
     inv.unpinned = inv.packages.iter().filter(|p| p.version.is_empty()).count();
     Ok(inv)
+}
+
+/// The dependency files [`scan`] reads, as a person would name them (14 kinds).
+pub const FILE_KINDS: [&str; 14] = [
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "requirements*.txt",
+    "poetry.lock",
+    "Pipfile.lock",
+    "uv.lock",
+    "go.mod",
+    "Cargo.lock",
+    "Gemfile.lock",
+    "composer.lock",
+    "pom.xml",
+    "gradle.lockfile",
+    "packages.lock.json",
+];
+
+/// [`audit`] of what [`scan`] found under `dir`, with the scan's notes first,
+/// exactly as `indra deps audit <dir> --json` reports it.
+pub fn audit_scanned(inv: &Inventory, dir: &Path, source: &Source) -> Result<AuditResult, String> {
+    let mut r = audit(&inv.packages, source)?;
+    r.notes.splice(0..0, inv.notes.iter().cloned());
+    if inv.manifests.is_empty() {
+        r.notes.push(format!(
+            "no dependency files found under {}",
+            clean(&dir.display().to_string())
+        ));
+    }
+    Ok(r)
 }
 
 /// The packages under `dir` (the console's entry point; see [`scan`] for the files and notes).
@@ -579,14 +622,7 @@ pub fn run(a: DepsArgs) -> Result<ExitCode, String> {
                     Source::Osv
                 }
             };
-            let mut r = audit(&inv.packages, &source)?;
-            r.notes.splice(0..0, inv.notes.iter().cloned());
-            if inv.manifests.is_empty() {
-                r.notes.push(format!(
-                    "no dependency files found under {}",
-                    clean(&dir.display().to_string())
-                ));
-            }
+            let r = audit_scanned(&inv, &dir, &source)?;
             if let Some(f) = &out {
                 if let Some(parent) = f.parent().filter(|p| !p.as_os_str().is_empty()) {
                     std::fs::create_dir_all(parent)
@@ -617,6 +653,8 @@ mod tests {
             id: "X-1".into(),
             aliases: vec![],
             summary: String::new(),
+            details: String::new(),
+            symbols: vec![],
             severity: sev.into(),
             cvss: None,
             package: "p".into(),
@@ -694,6 +732,40 @@ mod tests {
         let v = serde_json::to_value(vuln("high")).unwrap();
         assert_eq!(v["match"], "api");
         assert!(v.get("match_kind").is_none());
+    }
+
+    #[test]
+    fn every_file_kind_has_a_parser() {
+        for k in FILE_KINDS {
+            let name = k.replace('*', "-dev");
+            assert!(parser_for(&name).is_some(), "{}", k);
+        }
+        // go.sum is read only without a go.mod beside it, so it is not a kind of its own.
+        assert!(!FILE_KINDS.contains(&"go.sum"));
+    }
+
+    #[test]
+    fn audit_scanned_matches_the_cli_notes() {
+        let d = std::env::temp_dir().join(format!("indra-deps-scanned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("adv.json"),
+            r#"{"id":"X-1","affected":[{"package":{"ecosystem":"PyPI","name":"a"},"versions":["1.0"]}]}"#,
+        )
+        .unwrap();
+        let inv = scan(&d).unwrap();
+        let r = audit_scanned(&inv, &d, &Source::Advisories(d.join("adv.json"))).unwrap();
+        assert!(r
+            .notes
+            .iter()
+            .any(|n| n.starts_with("no dependency files found")));
+        std::fs::write(d.join("requirements.txt"), "a==1.0\n").unwrap();
+        let inv = scan(&d).unwrap();
+        let r = audit_scanned(&inv, &d, &Source::Advisories(d.join("adv.json"))).unwrap();
+        assert_eq!(r.vulnerabilities.len(), 1);
+        assert!(r.notes.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

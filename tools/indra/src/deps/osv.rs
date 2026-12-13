@@ -455,6 +455,60 @@ fn summary_of(adv: &Value) -> String {
     one_line(str_of(adv, "details"), 200)
 }
 
+/// Longest `details` text kept, in characters.
+pub const MAX_DETAILS: usize = 3000;
+/// Marker appended to a `details` text that was cut.
+pub const CUT_MARKER: &str = "... (cut)";
+const MAX_SYMBOLS: usize = 500;
+
+/// The advisory's `details`: control characters other than line breaks
+/// removed (CR LF and CR become LF, a tab a space), cut at [`MAX_DETAILS`]
+/// characters with [`CUT_MARKER`] when longer.
+fn details_of(adv: &Value) -> String {
+    let raw = str_of(adv, "details")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let t: String = raw
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    let t = t.trim();
+    if t.chars().count() > MAX_DETAILS {
+        let mut o: String = t.chars().take(MAX_DETAILS).collect();
+        o.push_str(CUT_MARKER);
+        o
+    } else {
+        t.to_string()
+    }
+}
+
+/// Affected symbols the advisory names for this package
+/// (`affected[].ecosystem_specific.imports[].symbols`, as Go advisories
+/// give them), sorted and de-duplicated.
+fn symbols_of(adv: &Value, eco: &str, name: &str) -> Vec<String> {
+    let set: BTreeSet<String> = adv
+        .get("affected")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|e| entry_matches(e, eco, name))
+        .filter_map(|e| e.pointer("/ecosystem_specific/imports"))
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|i| i.get("symbols").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|s| one_line(s, 200))
+        .filter(|s| !s.is_empty())
+        .collect();
+    set.into_iter().take(MAX_SYMBOLS).collect()
+}
+
 fn build(adv: &Value, p: &Package, kind: &str, fixed: Vec<String>) -> Vulnerability {
     let id = str_of(adv, "id").to_string();
     let (severity, cvss) = severity_of(adv);
@@ -462,6 +516,8 @@ fn build(adv: &Value, p: &Package, kind: &str, fixed: Vec<String>) -> Vulnerabil
         url: url_of(adv, &id),
         aliases: aliases_of(adv),
         summary: summary_of(adv),
+        details: details_of(adv),
+        symbols: symbols_of(adv, &p.ecosystem, &p.name),
         severity,
         cvss,
         package: p.name.clone(),
@@ -865,6 +921,14 @@ pub fn audit_api(packages: &[Package], fetch: &Fetch) -> Result<AuditResult, Str
     Ok(finish(packages, "osv".into(), vulns, notes))
 }
 
+/// Whether [`audit_api`] found more distinct advisories than it fetched in
+/// full (more than [`MAX_VULNS`]): the rest are listed without details.
+pub fn capped(r: &AuditResult) -> bool {
+    r.notes
+        .iter()
+        .any(|n| n.contains("distinct advisories found; only the first"))
+}
+
 fn fetch_details(ids: &[String], fetch: &Fetch) -> BTreeMap<String, Result<Value, String>> {
     use std::sync::atomic::{AtomicUsize, Ordering as O};
     use std::sync::Mutex;
@@ -1228,6 +1292,85 @@ mod tests {
         };
         let r = audit_api(&[p("PyPI", "x", "")], &never).unwrap();
         assert!(r.vulnerabilities.is_empty());
+        assert!(!capped(&r));
+    }
+
+    #[test]
+    fn more_advisories_than_fetched_is_reported_as_capped() {
+        let n = MAX_VULNS + 1;
+        let fetch = |_: &str, u: &str, _: Option<&str>| -> Result<String, String> {
+            if u.ends_with("/v1/querybatch") {
+                let ids: Vec<Value> = (0..n).map(|i| json!({"id": format!("X-{}", i)})).collect();
+                return Ok(json!({"results": [{"vulns": ids}]}).to_string());
+            }
+            let id = u.rsplit('/').next().unwrap_or("");
+            Ok(json!({"id": id}).to_string())
+        };
+        let r = audit_api(&[p("npm", "a", "1.0.0")], &fetch).unwrap();
+        assert!(capped(&r));
+        assert_eq!(r.vulnerabilities.len(), n);
+    }
+
+    /// A Go advisory as api.osv.dev serves it (trimmed), with the affected
+    /// symbols per imported package.
+    const GO_VULN: &str = r#"{"id":"GO-2021-0113","aliases":["CVE-2020-28851","CVE-2020-28852","GHSA-5rcv-m4m3-hfh7"],
+        "summary":"Out-of-bounds read in golang.org/x/text/language",
+        "details":"Due to improper index calculation, an incorrectly formatted language tag can cause Parse to panic via an out of bounds read.\r\n\r\nIf Parse is used to process untrusted user inputs, this may be used as a vector for a denial of service attack.\u001b[31m",
+        "affected":[{"package":{"name":"golang.org/x/text","ecosystem":"Go"},
+            "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"0.3.7"}]}],
+            "ecosystem_specific":{"imports":[
+                {"path":"golang.org/x/text/language","symbols":["Parse","MatchStrings","MustParse","ParseAcceptLanguage"]},
+                {"path":"golang.org/x/text/internal/language","symbols":["Parse","Tag.String\u0007"]}]}},
+          {"package":{"name":"golang.org/x/net","ecosystem":"Go"},
+            "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"0.1.0"}]}],
+            "ecosystem_specific":{"imports":[{"path":"golang.org/x/net/html","symbols":["Render"]}]}}],
+        "references":[{"type":"REPORT","url":"https://go.dev/issue/42536"}]}"#;
+
+    #[test]
+    fn details_and_symbols_come_from_the_advisory() {
+        let a: Value = serde_json::from_str(GO_VULN).unwrap();
+        let mut pk = p("Go", "golang.org/x/text", "v0.3.5");
+        pk.manifest = "go.mod".into();
+        let r = audit_offline(&[pk], std::slice::from_ref(&a), vec![]);
+        assert_eq!(r.vulnerabilities.len(), 1);
+        let v = &r.vulnerabilities[0];
+        assert_eq!(
+            v.details,
+            "Due to improper index calculation, an incorrectly formatted language tag can cause Parse to panic via an out of bounds read.\n\nIf Parse is used to process untrusted user inputs, this may be used as a vector for a denial of service attack.[31m"
+        );
+        // Sorted, de-duplicated, control characters removed, only this module's.
+        assert_eq!(
+            v.symbols,
+            vec![
+                "MatchStrings",
+                "MustParse",
+                "Parse",
+                "ParseAcceptLanguage",
+                "Tag.String"
+            ]
+        );
+        assert_eq!(symbols_of(&a, "Go", "golang.org/x/net"), vec!["Render"]);
+        // In the JSON of `indra deps audit --json`.
+        let j = serde_json::to_value(v).unwrap();
+        assert_eq!(j["symbols"][0], "MatchStrings");
+        assert!(j["details"].as_str().unwrap().starts_with("Due to"));
+        // An advisory without them: an empty text and an empty list.
+        let plain = adv(json!([{"introduced": "0"}]), json!([]));
+        let r = audit_offline(&[p("PyPI", "jinja2", "1.0")], &[plain], vec![]);
+        assert_eq!(r.vulnerabilities[0].details, "");
+        assert!(r.vulnerabilities[0].symbols.is_empty());
+        let j = serde_json::to_value(&r.vulnerabilities[0]).unwrap();
+        assert_eq!(j["symbols"], json!([]));
+        // Long details are cut at MAX_DETAILS characters, with a marker.
+        let long = json!({"id": "X", "details": "\u{e9}".repeat(MAX_DETAILS + 10)});
+        let d = details_of(&long);
+        assert!(d.ends_with(CUT_MARKER));
+        assert_eq!(d.chars().count(), MAX_DETAILS + CUT_MARKER.chars().count());
+        let exact = json!({"id": "X", "details": "a".repeat(MAX_DETAILS)});
+        assert_eq!(details_of(&exact).len(), MAX_DETAILS);
+        // The text output of the CLI does not show them.
+        let text = crate::deps::render_audit(&r);
+        assert!(!text.contains("details") && !text.contains("symbols"));
     }
 
     #[test]
