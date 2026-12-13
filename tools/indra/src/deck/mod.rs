@@ -14,6 +14,7 @@ pub mod correlate;
 pub mod cron;
 pub mod delegate;
 pub mod discover;
+pub mod email;
 pub mod engage;
 pub mod enroll;
 pub mod flow;

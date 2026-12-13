@@ -759,6 +759,66 @@ pub enum IocCmd {
         after_help = "Indicators come from --iocs FILE or stdin, any text: they go through the same extractor. At most 200 are searched, one read-only search each, for the value as a quoted phrase. Data sources are [[tool]] entries in indra.toml (see `indra siem --help`)."
     )]
     Sweep(SweepArgs),
+    /// Static analysis of saved e-mails (.eml): headers, authentication, links, attachments, signals
+    #[command(
+        after_help = "Never fetches a URL, never opens an attachment beyond hashing its bytes, never executes anything. Reports the headers (From, Reply-To, Return-Path, To, Cc, Subject, Date, Message-ID, encoded words decoded), the SPF, DKIM and DMARC results the receiving server recorded (only as trustworthy as that server), the Received chain oldest first, decoded text and HTML bodies, links (for HTML anchors the visible text and the real target), attachments (name, type, size, SHA-256, MD5), indicators, and signals: fixed ids such as reply-to-differs, display-name-spoof, spf-fail, link-text-mismatch, ip-url, double-extension, macro-attachment, each with the evidence that set it. No verdict: the triage decides. Text output is defanged; --json keeps the original values and prints an array with one report per file. Bounded on hostile input: nesting depth, parts, sizes and counts are capped, and anything cut off is listed under notes."
+    )]
+    Email(EmailArgs),
+}
+
+#[derive(Args)]
+pub struct EmailArgs {
+    /// Saved messages to analyse (.eml, RFC 5322 with MIME)
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+    /// Print JSON (an array, one report per file)
+    #[arg(long)]
+    json: bool,
+}
+
+/// `indra ioc email`: read each file, analyse it, print. A file that cannot
+/// be read, or is not a message, is reported on stderr and makes the exit code 1.
+fn run_email(a: EmailArgs) -> Result<ExitCode, String> {
+    use crate::deck::email;
+    use std::io::Read;
+    let mut reports = Vec::new();
+    let mut failed = false;
+    for f in &a.files {
+        let mut buf = Vec::new();
+        let read = std::fs::File::open(f)
+            .and_then(|h| h.take(email::MAX_INPUT as u64 + 1).read_to_end(&mut buf));
+        if let Err(e) = read {
+            eprintln!("cannot read {}: {}", f.display(), e);
+            failed = true;
+            continue;
+        }
+        let mut r = email::analyze(&buf);
+        if r.headers.count == 0 {
+            eprintln!("{}: not an e-mail message (no headers found)", f.display());
+            failed = true;
+            continue;
+        }
+        r.file = Some(f.display().to_string());
+        reports.push(r);
+    }
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&reports).unwrap_or_default()
+        );
+    } else {
+        for (i, r) in reports.iter().enumerate() {
+            if i > 0 {
+                println!("\n{}\n", "=".repeat(72));
+            }
+            print!("{}", email::render_text(r));
+        }
+    }
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// How `indra ioc extract` prints.
@@ -1005,6 +1065,7 @@ pub fn render_stix(v: &[Indicator], now: u64) -> Result<String, String> {
 
 pub fn run(a: IocArgs) -> Result<ExitCode, String> {
     match a.cmd {
+        IocCmd::Email(e) => run_email(e),
         IocCmd::Extract(e) => {
             let kinds = parse_types(&e.types)?;
             let format = match e.format {
