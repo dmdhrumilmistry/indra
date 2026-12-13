@@ -30,6 +30,7 @@ reads and writes these exact paths and shapes.
 | `threat-model.json`, `threat-model.md` | sh-threat-modeler (Stage 1b, or `sh-threat-model`) | orchestrator, hunters (through focus briefs), reporter, the console | Actors, assets, data flows, trust boundaries with their controls, STRIDE threats ranked by risk, and the hunt plan. Shapes in threat-modeling.md. Also copied to `<TARGET>/.security-harness/` so the next run (and `since:` runs) start from it. |
 | `focus-<class>.md` | sh-threat-modeler | that class's hunter | A short brief: the class's open threats, the boundaries they cross and their controls, and the entry points and sinks that matter. |
 | `attempts.md` | every hunter (append) | every hunter (read first) | Append-only ledger. See format below. |
+| `hits-<class>.txt` (optional) | that class's hunter | nobody else | The hunter's working list: one line per grep hit (`file:line  code  -> outcome`). Every hit gets exactly one outcome. Named in the ledger block's `scope`. See worked-example.md. |
 | `recall-<class>.md` | orchestrator (after recon, when `indra` is available) | that class's hunter, verifier | Markdown output of `indra mem recall` from the target and global memory vaults. See the `sh-memory` skill. |
 | `findings.jsonl` | hunters (append) | chainer, verifier | One `finding-schema.json` object per line, `status: candidate`. |
 | `chains.md` | sh-chainer | verifier, reporter | Escalation chains referencing finding ids. See format below. |
@@ -87,3 +88,40 @@ run) repeats the same query. Read the whole file first; skip any `(class, area, 
   atomic write of complete lines/blocks (build the text, then one `>>` append) - never interleave partial writes.
 - Each hunter owns a **disjoint finding-id namespace** by class prefix (`SH-<CLASS>-NNN`), so ids never collide.
 - Only the verifier writes `verified.jsonl`; only the reporter writes `reports/`. Single-writer for those two.
+
+## Checking a run: `indra review check`
+
+Every stage ends by checking its own files. The command reads the run directory and prints one line
+per problem, naming the file, the record and the field:
+
+```bash
+indra review check "<run_dir>" --stage <setup|recon|threat|hunt|chain|verify|report|all>
+```
+
+| Stage | What it checks |
+|---|---|
+| setup | `scope.json` and `capabilities.json` parse; `target`, `run_id`, `classes` |
+| recon | `recon.md` has content; `codebase-map.json` parses; every entry point has `kind`, `file`, `line`, `auth_required`; every sink has a known `class`, `file`, `line`; cited files and lines exist |
+| threat | `threat-model.json` parses and has its top-level keys; focus briefs are not empty |
+| hunt | every `findings.jsonl` line: required fields, id format `SH-<CLASS>-NNN`, unique ids, known `class` and `severity`, `status: candidate`, `confidence` 0 to 100, cited file and line exist, and `evidence` quotes the cited file word for word. `attempts.md`: block format, a block for every class in scope, every finding id in a `result` line |
+| chain | `chains.md` exists and names only ids that exist |
+| verify | `verified.jsonl` holds every candidate id, each with `status` verified, false-positive or needs-runtime and a `verification` verdict and rationale; verified and needs-runtime lines carry `cvss`, `poc`, `mitigation`, `entry_point`, `reachability`; a false-positive rationale names the guard's `file:line` |
+| report | `reports/README.md` names every published id; `findings.json` and `results.sarif` parse; `report.html` exists |
+
+How to use it, in every stage:
+
+1. Run the command for your stage.
+2. For each `error` line, fix exactly what it names in the file it names. Do not rewrite the rest.
+3. Run it again. At most three rounds.
+4. If errors remain after the third round, list them in your final message under `Check failures:`.
+   Never say the stage is complete while the check prints an error.
+
+The most common error is `evidence does not quote the file`. The fix is always the same: open the
+cited file, copy the vulnerable line or lines exactly as they are, and put them in `evidence` under
+a `path:line` line. Do not retype code from memory.
+
+When `indra` is not installed (`indra --version` fails), each agent prompt lists a short manual
+checklist to walk instead. Say in the final message that the manual checklist was used.
+
+A complete, correct example of every file is in `worked-example.md`.
+
