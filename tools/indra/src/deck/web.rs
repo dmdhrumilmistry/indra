@@ -1009,7 +1009,16 @@ fn node_targets(app: &App, h: &Harness, node: &str) -> ApiResult<Vec<String>> {
     // A node that dialled in reports its own targets when the config lists none.
     if n.is_empty() {
         if let Some(l) = app.procs.links().get(node) {
-            return Ok(l.targets());
+            let t = l.targets();
+            // Connected but its hello (with its folders) has not arrived yet:
+            // say so, instead of "unknown target".
+            if t.is_empty() && !l.connected() {
+                return Err(bad(format!(
+                    "node '{}' is not connected (yet): try again in a moment",
+                    node
+                )));
+            }
+            return Ok(t);
         }
     }
     Ok(n)

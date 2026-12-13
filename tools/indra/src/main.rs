@@ -5,6 +5,7 @@
 //! `indra serve` is a console over the agents of a harness.
 
 mod completions;
+mod cvss;
 mod deck;
 mod findings;
 mod mem;
@@ -144,7 +145,36 @@ enum DevCmd {
     },
 }
 
+/// Whether a panic message is `println!`/`eprintln!` failing because the
+/// other end of the pipe went away (`indra mem list | head -1`): std's
+/// "failed printing to stdout/stderr" with a broken-pipe error, which is
+/// os error 32 on Unix and 232 (pipe being closed) or 109 (broken pipe) on
+/// Windows.
+fn is_closed_pipe_panic(msg: &str) -> bool {
+    let printing =
+        msg.contains("failed printing to stdout") || msg.contains("failed printing to stderr");
+    let closed = msg.contains("Broken pipe")
+        || msg.contains("os error 32")
+        || msg.contains("os error 232")
+        || msg.contains("os error 109");
+    printing && closed
+}
+
+/// Leave quietly when stdout or stderr is a pipe that closed early, for every
+/// command at once. SIGPIPE stays as it is: this binary also runs servers,
+/// where a write to a closed socket must remain an error.
+fn install_closed_pipe_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if is_closed_pipe_panic(&info.to_string()) {
+            std::process::exit(0);
+        }
+        previous(info);
+    }));
+}
+
 fn main() -> ExitCode {
+    install_closed_pipe_hook();
     let cli = Cli::parse();
     // Say what the daily release check found, and start today's. Not for
     // update and completions themselves, nor the remote side of a node
@@ -210,5 +240,31 @@ fn main() -> ExitCode {
             eprintln!("indra: {}", e);
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_closed_pipe_panic;
+
+    #[test]
+    fn closed_pipe_panics_are_recognised() {
+        assert!(is_closed_pipe_panic(
+            "failed printing to stdout: Broken pipe (os error 32)"
+        ));
+        assert!(is_closed_pipe_panic(
+            "failed printing to stderr: Broken pipe (os error 32)"
+        ));
+        assert!(is_closed_pipe_panic(
+            "failed printing to stdout: The pipe is being closed. (os error 232)"
+        ));
+        assert!(is_closed_pipe_panic(
+            "failed printing to stdout: The pipe has been ended. (os error 109)"
+        ));
+        assert!(!is_closed_pipe_panic(
+            "failed printing to stdout: No space left on device (os error 28)"
+        ));
+        assert!(!is_closed_pipe_panic("Broken pipe (os error 32)"));
+        assert!(!is_closed_pipe_panic("index out of bounds"));
     }
 }

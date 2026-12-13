@@ -2055,7 +2055,7 @@ fn run_events(paths: &[PathBuf], file: &str, map: &FieldMap, fmt: Fmt) -> Result
         }
     }
     if matches!(fmt, Fmt::Github | Fmt::Junit) {
-        print_events_ci(fmt, &rows, events.len());
+        print_events_ci(fmt, &rows, &corr_rows, events.len());
         return Ok(if failed {
             ExitCode::FAILURE
         } else {
@@ -3397,7 +3397,38 @@ fn print_fixtures_ci(fmt: Fmt, rows: &[Value], strict: bool) {
     );
 }
 
-fn print_events_ci(fmt: Fmt, rows: &[Value], events: usize) {
+/// One line for a correlation rule's result over an event sample: how often
+/// it fired and the first group (the same facts as the text output).
+fn correlation_summary(r: &Value) -> String {
+    let title = r["title"].as_str().unwrap_or("");
+    let mut m = format!(
+        "{}: {} fired {} time(s) over {} matching event(s)",
+        title,
+        r["type"].as_str().unwrap_or("correlation"),
+        r["firings"],
+        r["events_matched"]
+    );
+    if let Some(f) = r["first"].as_object() {
+        let g: Vec<String> = f["group"]
+            .as_object()
+            .map(|g| {
+                g.iter()
+                    .map(|(k, v)| format!("{}={}", k, v.as_str().unwrap_or("")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        m.push_str(&format!(
+            "; first: group [{}] count {} from {} to {}",
+            g.join(", "),
+            f["count"],
+            f["start"].as_str().unwrap_or(""),
+            f["end"].as_str().unwrap_or("")
+        ));
+    }
+    m
+}
+
+fn print_events_ci(fmt: Fmt, rows: &[Value], corr_rows: &[Value], events: usize) {
     if fmt == Fmt::Github {
         for r in rows {
             let path = r["path"].as_str().unwrap_or("");
@@ -3414,10 +3445,28 @@ fn print_events_ci(fmt: Fmt, rows: &[Value], events: usize) {
                 ),
             }
         }
-        println!("{} event(s), {} rule(s)", events, rows.len());
+        for r in corr_rows {
+            let path = r["path"].as_str().unwrap_or("");
+            if let Some(e) = r["error"].as_str() {
+                println!("{}", gh_command("error", path, "indra detect test", e));
+            } else if let Some(n) = r["note"].as_str() {
+                println!("{}", gh_command("notice", path, "indra detect test", n));
+            } else {
+                println!(
+                    "{}",
+                    gh_command("notice", path, "indra detect test", &correlation_summary(r))
+                );
+            }
+        }
+        println!(
+            "{} event(s), {} rule(s), {} correlation rule(s)",
+            events,
+            rows.len(),
+            corr_rows.len()
+        );
         return;
     }
-    let suites: Vec<Suite> = rows
+    let mut suites: Vec<Suite> = rows
         .iter()
         .map(|r| {
             let (outcome, out) = match r["error"].as_str() {
@@ -3437,6 +3486,21 @@ fn print_events_ci(fmt: Fmt, rows: &[Value], events: usize) {
             }
         })
         .collect();
+    for r in corr_rows {
+        let (outcome, out) = match (r["error"].as_str(), r["note"].as_str()) {
+            (Some(e), _) => (Outcome::Error(e.to_string()), String::new()),
+            (None, Some(n)) => (Outcome::Skip(n.to_string()), String::new()),
+            (None, None) => (Outcome::Pass, correlation_summary(r)),
+        };
+        suites.push(Suite {
+            name: r["path"].as_str().unwrap_or("").to_string(),
+            cases: vec![Case {
+                name: "correlation".into(),
+                outcome,
+                out,
+            }],
+        });
+    }
     print!("{}", junit_xml("indra detect test", &suites));
 }
 

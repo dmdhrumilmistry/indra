@@ -14,11 +14,12 @@ use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
+    override_usage = "indra skills check [OPTIONS] <SKILL> <FILE>\n       indra skills check [OPTIONS] --list <SKILL>",
     about = "Apply a skill's output-check rules to a file, and say what is missing",
     long_about = "Read the `output-check` rules from a skill's SKILL.md and apply them to FILE.\n\n\
 SKILL is a path to a SKILL.md (or its folder), or a skill name. A name is looked up in order in: \
 --skills-dir, $CLAUDE_PLUGIN_ROOT/skills, ./plugins/indra/skills, ./skills, ~/.claude/skills, \
-~/.agents/skills, and every `skills` folder up to six levels below ~/.claude/plugins (the greatest path wins).\n\n\
+~/.agents/skills, and every `skills` folder up to six levels below ~/.claude/plugins (the copy whose SKILL.md is newest wins, then the greatest path).\n\n\
 A skill with several output files names each block (a fence tagged `output-check plan`); select one \
 with SKILL:plan.\n\n\
 Rules (one per line in the block):\n  \
@@ -34,7 +35,7 @@ failure. `--list` prints the blocks and rules a skill declares instead of checki
 pub struct CheckArgs {
     /// A SKILL.md path or a skill name, optionally followed by :BLOCK (SKILL:plan)
     skill: String,
-    /// The file to check (not needed with --list)
+    /// The file to check (required unless --list is given)
     #[arg(required_unless_present = "list")]
     file: Option<PathBuf>,
     /// Look skill names up here first
@@ -353,7 +354,7 @@ impl Lookup {
         if let Some(h) = &self.home {
             v.push(h.join(".claude").join("skills"));
             v.push(h.join(".agents").join("skills"));
-            // Newest version first: the lexicographically greatest path wins.
+            // Listed greatest path first; find_skill prefers the newest SKILL.md among them.
             let mut pd = plugin_skill_dirs(&h.join(".claude").join("plugins"));
             pd.reverse();
             v.extend(pd);
@@ -451,13 +452,28 @@ pub fn find_skill(skill: &str, lk: &Lookup) -> Result<PathBuf, String> {
         .filter(|p| p.is_file())
         .collect();
     if let Some(p) = found.first() {
-        if under(p) && found.iter().filter(|x| under(x)).count() > 1 {
+        if !under(p) {
+            return Ok(p.clone());
+        }
+        // Only plugin copies: the one whose SKILL.md was modified last (a
+        // newer cached version beats an old copy at a shallower path); a tie
+        // goes to the greatest path.
+        let best = found
+            .iter()
+            .max_by_key(|x| {
+                let t = std::fs::metadata(x)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                (t, (*x).clone())
+            })
+            .unwrap_or(p);
+        if found.len() > 1 {
             eprintln!(
                 "indra: several plugin copies of '{skill}' found; using {}",
-                p.display()
+                best.display()
             );
         }
-        return Ok(p.clone());
+        return Ok(best.clone());
     }
     let mut msg = format!("skill not found: no '{skill}/SKILL.md' in any of these folders:");
     for d in &dirs {
@@ -817,6 +833,33 @@ pub fn run_lint(a: LintArgs, repo: Option<PathBuf>) -> Result<ExitCode, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn file_is_required_unless_list_and_the_usage_says_so() {
+        use clap::{Args, Command};
+        let cmd = || CheckArgs::augment_args(Command::new("check"));
+        let e = cmd()
+            .try_get_matches_from(["check", "some-skill"])
+            .unwrap_err();
+        let text = e.to_string();
+        assert!(text.contains("<FILE>"), "{text}");
+        assert!(text.contains("<SKILL> <FILE>"), "{text}");
+        assert!(!text.contains("[FILE]"), "{text}");
+        assert!(cmd()
+            .try_get_matches_from(["check", "some-skill", "--list"])
+            .is_ok());
+        assert!(cmd()
+            .try_get_matches_from(["check", "some-skill", "out.md"])
+            .is_ok());
+        let help = cmd().render_help().to_string();
+        let usage: Vec<&str> = help
+            .lines()
+            .filter(|l| l.contains("indra skills check"))
+            .collect();
+        assert_eq!(usage.len(), 2, "{help}");
+        assert!(usage[0].ends_with("<SKILL> <FILE>"), "{help}");
+        assert!(usage[1].ends_with("--list <SKILL>"), "{help}");
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1065,6 +1108,12 @@ mod tests {
         );
     }
 
+    fn set_mtime(path: &Path, secs: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
     #[test]
     fn lookup_order_and_not_found_message() {
         let t = Tmp::new();
@@ -1114,8 +1163,27 @@ mod tests {
         std::fs::remove_dir_all(t.0.join("home/.claude/skills")).unwrap();
         assert_eq!(marker(&lk), "line: home_agents");
         std::fs::remove_dir_all(t.0.join("home/.agents/skills")).unwrap();
-        // the greatest path wins: plugins/mk/... over plugins/cache/..., then 1.2.0 over 1.0.0
+        // equal modification times: the greatest path wins (plugins/mk/... over
+        // plugins/cache/..., then 1.2.0 over 1.0.0)
+        let p = |rel: &str| {
+            t.0.join("home/.claude/plugins")
+                .join(rel)
+                .join("demo/SKILL.md")
+        };
+        for rel in [
+            "mk/plug/skills",
+            "cache/mk/plug/1.0.0/skills",
+            "cache/mk/plug/1.2.0/skills",
+        ] {
+            set_mtime(&p(rel), 1_000);
+        }
         assert_eq!(marker(&lk), "line: plugin_walk");
+        // the newest SKILL.md wins, wherever it is
+        set_mtime(&p("cache/mk/plug/1.0.0/skills"), 3_000);
+        set_mtime(&p("cache/mk/plug/1.2.0/skills"), 2_000);
+        assert_eq!(marker(&lk), "line: cache_old");
+        set_mtime(&p("cache/mk/plug/1.2.0/skills"), 4_000);
+        assert_eq!(marker(&lk), "line: cache_new");
         std::fs::remove_dir_all(t.0.join("home/.claude/plugins/mk")).unwrap();
         assert_eq!(marker(&lk), "line: cache_new");
         std::fs::remove_dir_all(t.0.join("home/.claude/plugins/cache/mk/plug/1.2.0")).unwrap();

@@ -326,8 +326,13 @@ impl NodeLink {
         }
     }
 
+    /// A node is connected once it has a live connection AND has said hello
+    /// (its folders, facts and jobs). The connection exists a moment before
+    /// the hello frame is read; a job started in that moment would find no
+    /// folders to run in ("unknown target"). A reconnecting node keeps the
+    /// hello of its last connection, so only a first connection waits.
     pub fn connected(&self) -> bool {
-        self.conn.lock().unwrap().is_some()
+        self.conn.lock().unwrap().is_some() && self.hello.lock().unwrap().is_some()
     }
 
     fn direct(&self) -> bool {

@@ -657,3 +657,94 @@ fn many_machines_join_with_an_enrollment_key_and_organization_settings() {
     let _ = b.kill();
     let _ = b.wait();
 }
+
+/// A node that has connected but whose hello (its folders) has not been read
+/// yet is not "connected": it is not shown as a link, and a job sent then
+/// is refused for what it is, not answered with "unknown target". Once the
+/// hello arrives the node is a link with its folder.
+#[test]
+fn a_node_is_not_connected_until_its_hello_arrives() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let h = hub("hello", false);
+    let (s, body) = http(h.port, "POST", "/api/nodes/enrol", r#"{"name":"box"}"#);
+    assert_eq!(s, 200, "{}", body);
+    let code = json(&body)["code"].as_str().unwrap().to_string();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+    let (hello_tx, hello_rx) = std::sync::mpsc::channel::<String>();
+    let url = format!("ws://127.0.0.1:{}/agent/connect", h.port);
+    let node = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let mut req = url.as_str().into_client_request().unwrap();
+            req.headers_mut()
+                .insert("x-indra-node", "box".parse().unwrap());
+            req.headers_mut()
+                .insert("x-indra-enroll", code.parse().unwrap());
+            let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+            // The hub's welcome comes once the connection is registered.
+            while let Some(Ok(m)) = ws.next().await {
+                if m.to_text()
+                    .map(|t| t.contains("\"welcome\""))
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+            ready_tx.send(()).unwrap();
+            // Say hello only when the test asks (or give up when it is done).
+            let Ok(folder) = hello_rx.recv() else {
+                return;
+            };
+            let hello = serde_json::json!({
+                "t": "hello", "version": "0", "info": {}, "targets": [folder],
+                "webrtc": false, "jobs": []
+            });
+            ws.send(Message::Text(hello.to_string().into()))
+                .await
+                .unwrap();
+            // Stay connected (answering the hub) until the test is over.
+            let end = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < end {
+                match tokio::time::timeout(Duration::from_millis(200), ws.next()).await {
+                    Ok(None) | Ok(Some(Err(_))) => break,
+                    _ => {}
+                }
+            }
+        })
+    });
+    ready_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    // Connected, no hello yet.
+    let v = h.node_view();
+    assert_ne!(
+        v["kind"], "link",
+        "a node without its hello is not a link: {}",
+        v
+    );
+    let (s, body) = http(
+        h.port,
+        "POST",
+        "/api/procs",
+        r#"{"node":"box","runner":"ticker","prompt":"go","target":0}"#,
+    );
+    assert!(s >= 400, "{} {}", s, body);
+    assert!(!body.contains("unknown target"), "{}", body);
+    assert!(body.contains("not connected"), "{}", body);
+    // The hello arrives: connected, with its folder.
+    hello_tx
+        .send(h.dir.join("node-work").display().to_string())
+        .unwrap();
+    let v = until("the hello to arrive", 20, || {
+        let v = h.node_view();
+        (v["kind"] == "link").then_some(v)
+    });
+    assert_eq!(v["targets"].as_array().unwrap().len(), 1, "{}", v);
+    drop(hello_tx);
+    drop(h);
+    let _ = node.join();
+}
