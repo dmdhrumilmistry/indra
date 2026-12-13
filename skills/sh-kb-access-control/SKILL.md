@@ -35,6 +35,125 @@ check**, not a dangerous sink - so hunt by comparing "who can reach this" agains
 - **State/workflow authz**: action allowed in the wrong state (approve own request, edit after lock, reuse a
   one-time invite or signed link for another user).
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`. This class is a **missing check**, so the
+work list is the list of routes, not a list of sinks.
+
+1. **List every route.** With recon: `jq -r '.entry_points[] | [.method,.path,.file,.line,.auth_required] | @tsv' <run_dir>/codebase-map.json`.
+   Without it: `G '@[A-Za-z_.]*(route|get|post|put|patch|delete)\(|router\.(get|post|put|patch|delete|use)\(|@(Get|Post|Put|Patch|Delete|Request)Mapping|Route::(get|post|put|patch|delete)|resources? :' .`
+   Record one row per route: method, path, handler `file:line`.
+2. **Record each route's gate.** Read the 5 lines above the handler and the router or blueprint setup.
+   `G 'login_required|requires?_(role|admin|auth|permission)|admin_required|permission_classes|Depends\(|@PreAuthorize|@Secured|\[Authorize|AllowAnonymous|before_action|authorize\(|UseGuards|isAuthenticated|ensureLoggedIn|permitAll' .`
+   Write for each route: `none`, `login`, or `role:<name>`. Open the gate function once and confirm it really
+   rejects (returns 401/403 or raises), and write its `file:line`.
+3. **Missing function-level check.** Group routes by file and by path prefix (`/admin`, `/internal`, `/api/v1`).
+   In each group, name the gate most routes have. A route in the group without that gate that changes data
+   or sits under an admin prefix goes to the decision table (row 1).
+4. **Missing object-level check (IDOR).** For each handler that takes an id from the path, query or body, find the
+   line that loads the object:
+   `G '(get|find|filter|query|select|load|fetch)[A-Za-z_]*\(.*(id|Id|pk|uuid|key)|WHERE +[a-z_.]*id *= *' .`
+   Then answer: is the caller (`current_user`, `g.user`, `req.user`, `request.user`, session user id, tenant id)
+   inside the query, or compared with the loaded object before it is used? Write `yes file:line` or `no`.
+5. **Sibling diff.** For each resource, make a table: one row per route on it (read, update, delete, export,
+   download, share), one column "ownership check file:line". A `no` next to a `yes` goes to row 2.
+6. **Mass assignment.**
+   `G '\*\*(request|req|data|payload|body|json|kwargs)|\.update\((request|req)\.|Object\.assign\(|setattr\(|request\.all\(\)|params\.permit!|\.items\(\)|\.fill\(|merge\((req|request)\.' .`
+   For each hit: is there an allowlist of field names before the write? Can `role`, `is_admin`, `owner_id`,
+   `tenant_id`, `verified`, `plan`, `balance` pass? No allowlist goes to row 4.
+7. **Client-trusted authorization.**
+   `G '(request|req)\.(json|body|form|args|query|headers|cookies)[^\n]*(role|is_admin|admin|tenant|org_id|user_id)' .`
+   A permission decision made from one of these values goes to row 5.
+8. **Indirect and second-order access.** Check bulk routes (`ids[]`), exports, report builders, GraphQL
+   resolvers, WebSocket handlers and background jobs that receive an id: the check must be on each id, at the
+   time of use. Check child objects loaded by id after only the parent was checked.
+9. **Gate and router disagree.** Only when a path-based gate exists (proxy rules, security matcher config):
+   list the methods and path patterns the gate matches and the ones the router accepts. A method or path
+   variant the router accepts and the gate does not match goes to row 6.
+10. **Variants and ledger.** For every candidate, repeat steps 4 to 6 for the same model name and the same
+    helper in all files, then write one `attempts.md` block per resource or route group, including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | Route changes data or is under an admin prefix, its group's gate is absent, and no global gate (step 2) covers it | candidate, 80+ |
+| 2 | Object loaded by client id, no caller in the query and no comparison before use, and a sibling route on the same resource has the check | candidate, 80+ |
+| 3 | Same as row 2 but no sibling has a check either, and the object holds per-user or per-tenant data | candidate, 50 to 79 |
+| 4 | Request body written to a model with no field allowlist, and the model has a privilege or ownership field | candidate, 80+ |
+| 5 | A role, tenant or user id read from the request decides access | candidate, 80+ |
+| 6 | The router accepts a method or path form that the gate does not match | candidate, 50 to 79 |
+| 7 | The caller is in the query (`WHERE owner_id = ?`), in a base queryset or default scope, or compared before use | clean (name the line) |
+| 8 | A central policy layer or global guard covers the route, and you read the rule that covers it | clean (name the rule) |
+| 9 | The id comes from the session, not from the request | clean |
+| 10 | The resource is public by design (read-only, no per-user data) | clean (say why) |
+| 11 | The handler delegates to a service or layer you could not find or read | inconclusive: name the layer to read |
+| 12 | Otherwise | inconclusive: say which of steps 2 to 5 could not be answered |
+
+A check based only on `Referer`, a hidden form field, or a UI that hides the button is **not** a gate: treat it
+as absent.
+
+## Worked example
+
+`app/invoices.py`:
+
+```python
+12  @bp.route("/invoices/<int:invoice_id>", methods=["GET"])
+13  @login_required
+14  def get_invoice(invoice_id):
+15      row = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+16      if row is None:
+17          abort(404)
+18      return jsonify(dict(row))
+19
+20  @bp.route("/invoices/<int:invoice_id>", methods=["DELETE"])
+21  @login_required
+22  def delete_invoice(invoice_id):
+23      row = db.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+24      if row is None or row["owner_id"] != g.user.id:
+25          abort(404)
+26      db.execute("DELETE FROM invoices WHERE id = ?", (invoice_id,))
+27      return "", 204
+```
+
+A pattern matcher sees `@login_required` and a parameterized query and moves on. The procedure does not:
+
+- Step 2: both routes have gate `login`. Step 4: `get_invoice` loads by `invoice_id` at line 15; `g.user` is
+  not in the query and nothing compares `owner_id` before line 18: `no`. `delete_invoice`: `yes app/invoices.py:24`.
+- Step 5: sibling table has `GET no`, `DELETE yes`. Decision table row 2: candidate, 80+.
+
+The finding line appended to `findings.jsonl` (for a missing check, `file`/`line` is where the check belongs and
+`sink` is what it fails to protect):
+
+```json
+{"id": "SH-ACCESS-CONTROL-001", "class": "access-control", "title": "GET /invoices/<id> returns any user's invoice (no ownership check)", "severity": "high", "cwe": ["CWE-639"], "owasp": ["A01:2021-Broken Access Control"], "file": "app/invoices.py", "line": 15, "source": "app/invoices.py:12 path parameter invoice_id, chosen by any logged-in user", "sink": "app/invoices.py:18 the invoice row is returned to the caller", "data_flow": [{"file": "app/invoices.py", "line": 12, "note": "invoice_id comes from the URL path; only @login_required guards the route"}, {"file": "app/invoices.py", "line": 15, "note": "row is loaded by id alone; g.user is not in the query"}, {"file": "app/invoices.py", "line": 18, "note": "row returned with no owner_id comparison; the DELETE sibling at line 24 has one"}], "why_it_matters": "Any logged-in user can read every other user's invoices by changing the id in the URL.", "payload": "GET /invoices/1001 with user B's session, where invoice 1001 belongs to user A", "mitigation": "Scope the query to the caller: SELECT * FROM invoices WHERE id = ? AND owner_id = ?, or compare row['owner_id'] with g.user.id before returning, as delete_invoice does.", "evidence": "app/invoices.py:15\n    row = db.execute(\"SELECT * FROM invoices WHERE id = ?\", (invoice_id,)).fetchone()\napp/invoices.py:24 (sibling with the check)\n    if row is None or row[\"owner_id\"] != g.user.id:\nNot checked: whether an API gateway in front of the app filters invoice ids.", "confidence": 85, "status": "candidate"}
+```
+
+Safe twin: if line 15 were `"SELECT * FROM invoices WHERE id = ? AND owner_id = ?", (invoice_id, g.user.id)`,
+row 7 applies and the ledger block is:
+
+```
+## [access-control] app/invoices.py invoices routes - run-20260101-000000 #1
+- technique: route list, gate per route, ownership check per handler, sibling diff (GET, DELETE)
+- scope: app/invoices.py get_invoice, delete_invoice
+- result: clean
+- notes: owner scoped in the query at app/invoices.py:15 (owner_id = g.user.id) and compared at :24
+```
+
+## Severity for this class
+
+| What the missing check exposes | Severity |
+|---|---|
+| Any caller, no login, reaches admin actions or all users' data | critical |
+| Cross-tenant read or write, or a user makes themselves admin (role, is_admin) | critical |
+| A logged-in user reads or changes another user's private data | high |
+| A logged-in user reaches a function meant for a higher role, limited effect | high |
+| Another user's low-sensitivity data (display name, public profile fields) | medium |
+| Only the caller's own data, or data that is public anyway | low or not a finding |
+
 ## Sources & the key question
 Every request carrying a **resource identifier** the client controls (path/query/body id, filename, key)
 or a **capability** (action, role, flag). For each entry point in `codebase-map.json`, ask:
@@ -70,27 +189,6 @@ or a **capability** (action, role, flag). For each entry point in `codebase-map.
     of the entity itself (over-posting) instead of a DTO, `TryUpdateModelAsync` without an include list.
   - Go: handler registered on the mux without the auth middleware wrapper; `chi`/`gin` group created before
     `Use(auth)` is called.
-
-## Detection signals to treat as strong evidence
-- Handler reads an id from the request and passes it straight to a data-access call; no principal in the call.
-- Two sibling handlers on one resource, one with a check and one without (copy-paste drift).
-- Authz decision uses a value from the request body, a cookie other than the session, or an unverified JWT claim.
-- Authz written in a `list` endpoint filter but not in `detail`, `update`, `export`, `download`, or `share`.
-
-## Detection recipe
-1. From `codebase-map.json`, list every entry point and its `auth_required`.
-2. For each resource-fetching handler, `graft ask "does this handler check that the resource belongs to
-   the current user"` (or read it) - look for a comparison against the authenticated principal.
-3. Diff sibling endpoints: if `GET /doc/{id}` checks ownership but `DELETE /doc/{id}` doesn't, flag it. Also
-   diff the methods/paths the **authz gate** matches against what the **router/handler** actually accepts
-   (other verbs, case variants, trailing slash, suffix, `X-Original-URL`/`X-Rewrite-URL` handling).
-4. Grep role checks and find endpoints that mutate/admin without one:
-   `graft grep "is_admin|role\s*==|hasRole|requires_role|@Authorize|before_action|current_user" --json`.
-5. For mass assignment, grep object-hydration-from-request patterns above and check for allowlists.
-6. Enumerate mutating verbs per route (`rg "(post|put|patch|delete)\("` or framework route dump such as
-   `rails routes`, `php artisan route:list`, Spring `@RequestMapping` scan) and confirm each has a gate.
-7. Check non-HTTP entry points that reach the same data: GraphQL resolvers, gRPC methods, queue consumers,
-   cron/admin scripts, WebSocket handlers, internal APIs trusted by network position only.
 
 ## Variant hunting
 Once one IDOR/missing check is found: grep the same data-access helper or model name across all handlers; list

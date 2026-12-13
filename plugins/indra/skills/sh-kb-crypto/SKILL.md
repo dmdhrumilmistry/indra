@@ -37,6 +37,113 @@ integrity, or protecting nothing (plaintext). Impact depends on what the crypto 
   `CURLOPT_SSL_VERIFYPEER=0`/`CURLOPT_SSL_VERIFYHOST=0`, custom `ServerCertificateValidationCallback` returning true,
   `NODE_TLS_REJECT_UNAUTHORIZED=0`, pinned-cert check removed, Go `tls.Config{MinVersion` absent/low.
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`. In this class a weak primitive is a finding
+only when it protects something, so every hit is followed to **what it protects**.
+
+1. **Randomness.**
+   `G 'Math\.random|random\.(random|randint|choice|choices|randrange|sample|getrandbits)|\brand\(|mt_rand|util\.Random|new Random\(|math/rand|uniqid|srand|time\(\).*(token|key|id)' .`
+   For each hit, follow the value forward to its use. Write what it becomes: token, session id, reset code,
+   OTP, API key, password, nonce, IV, file name that guards access, or something not secret (jitter, sampling,
+   test data, shuffle for display).
+2. **Hashing.**
+   `G 'md5|sha1|SHA1|MD5|sha256\(|hashlib\.|MessageDigest|createHash|password_hash|bcrypt|argon2|scrypt|pbkdf2|PBKDF2' .`
+   For each hit write what is hashed: a password, a signature or MAC input, a token, or a non-security value
+   (ETag, cache key, dedup checksum, file fingerprint).
+3. **Encryption.**
+   `G 'AES|DES|RC4|ECB|CBC|GCM|Cipher\.|createCipher|Fernet|encrypt\(|decrypt\(|IV *=|iv *=|nonce *=|new SecretKeySpec' .`
+   For each use write: algorithm, mode, where the key comes from, where the IV or nonce comes from (random per
+   message, fixed, counter), and whether integrity is checked (GCM, ChaCha20-Poly1305, or a MAC verified before
+   decrypting).
+4. **Keys.** For each key and IV found in step 3 and each HMAC or signing key:
+   `G '(SECRET|KEY|key|secret|salt|IV|iv) *[:=] *["'\''][^"'\'']{6,}' .`
+   Write its origin: literal, config default, environment variable, secret manager.
+5. **TLS and certificate checks.**
+   `G 'verify *= *False|rejectUnauthorized *: *false|InsecureSkipVerify *: *true|CERT_NONE|check_hostname *= *False|TrustAll|ALLOW_ALL_HOSTNAME|ssl *= *false|NODE_TLS_REJECT_UNAUTHORIZED' .`
+   For each hit write whether the file is production code, test code, or a dev-only script.
+6. **Comparison.** For each place a MAC, token or signature is compared, note the operator: `==` or `strcmp` on
+   secrets (timing leak) against `hmac.compare_digest`, `crypto.timingSafeEqual`, `MessageDigest.isEqual`.
+7. **Second-order uses.** Search workers, migrations and seed scripts for token or key generation, and cookies
+   or hidden fields that carry `encrypt(user_id)` with no MAC (the client can swap or replay them).
+8. **Variants and ledger.** For each candidate, grep the same function name and the same helper in all files.
+   Write one `attempts.md` block per step (randomness, hashing, encryption, keys, TLS), including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | A non-cryptographic random source produces a token, session id, reset code, OTP, API key, password, nonce or IV | candidate, 80+ |
+| 2 | Passwords hashed with MD5, SHA-1, SHA-256 or any fast hash, salted or not | candidate, 80+ |
+| 3 | MD5 or SHA-1 used to sign, authenticate or verify integrity against an attacker (`hash(secret + data)` included) | candidate, 50 to 79 |
+| 4 | ECB mode, DES, 3DES or RC4 protecting real data | candidate, 80+ |
+| 5 | A fixed or reused IV or nonce with CBC, CTR or GCM | candidate, 80+ |
+| 6 | CBC or CTR with no MAC, and the ciphertext comes back from the client | candidate, 50 to 79 |
+| 7 | An encryption or signing key that is a literal or a shipped config default | candidate, 80+ (also note for `secrets`) |
+| 8 | Certificate verification turned off in production code | candidate, 80+ |
+| 9 | Certificate verification turned off only in tests or a script marked dev-only | clean (name the file) |
+| 10 | MD5 or SHA-1 for an ETag, cache key, dedup checksum, or file fingerprint, with no attacker benefit from a collision | clean (say what it is used for) |
+| 11 | `random` used for jitter, sampling, shuffling for display, or test data | clean (say what it is used for) |
+| 12 | `secrets`, `os.urandom`, `crypto.randomBytes`, `SecureRandom`, `crypto/rand`; argon2, bcrypt, scrypt or PBKDF2 with a salt; AEAD with a random nonce | clean |
+| 13 | A secret compared with `==` where the attacker can time many attempts | candidate, under 50 |
+| 14 | You cannot find what the value protects | inconclusive: say where the trail stops |
+| 15 | Otherwise | inconclusive: say which step has no answer |
+
+"Uses MD5" or "uses random" alone is never a finding. The finding names what is protected.
+
+## Worked example
+
+`app/tokens.py`, `app/accounts.py` and `app/http_cache.py`:
+
+```python
+# app/tokens.py
+ 5  ALPHABET = string.ascii_letters + string.digits
+ 6  def make_token():
+ 7      return "".join(random.choice(ALPHABET) for _ in range(20))
+
+# app/accounts.py
+39  def start_reset(account):
+40      reset_token = make_token()
+41      db.save_reset_token(account.id, reset_token)
+
+# app/http_cache.py
+12  def etag_for(body: bytes) -> str:
+13      return hashlib.md5(body).hexdigest()
+```
+
+A pattern matcher flags both `random.choice` and `hashlib.md5`. The procedure separates them:
+
+- Step 1: `tokens.py:7` hit; followed forward to `accounts.py:40` and `:41`: it becomes the password reset
+  token. Row 1: candidate, 80+.
+- Step 2: `http_cache.py:13` hashes a response body for an ETag. Row 10: clean.
+
+```json
+{"id": "SH-CRYPTO-001", "class": "crypto", "title": "Password reset token built from random.choice (predictable, not a CSPRNG)", "severity": "high", "cwe": ["CWE-338", "CWE-330"], "owasp": ["A02:2021-Cryptographic Failures"], "file": "app/tokens.py", "line": 7, "source": "app/tokens.py:7 random.choice from the non-cryptographic Mersenne Twister generator", "sink": "app/accounts.py:41 the value is stored as the password reset token and mailed to the user", "data_flow": [{"file": "app/tokens.py", "line": 7, "note": "token characters picked with random.choice (module random, not secrets)"}, {"file": "app/accounts.py", "line": 40, "note": "make_token() result assigned to reset_token"}, {"file": "app/accounts.py", "line": 41, "note": "reset_token saved for the account and accepted later as proof of identity"}], "why_it_matters": "The reset token is the only secret protecting account takeover, and this generator's output can be predicted from earlier outputs.", "payload": "Request several reset tokens for an attacker-owned account, recover the generator state, predict the token issued to the victim", "mitigation": "Use secrets.token_urlsafe(32) in make_token(); keep the expiry and single use checks.", "evidence": "app/tokens.py:7\n    return \"\".join(random.choice(ALPHABET) for _ in range(20))\napp/accounts.py:40\n    reset_token = make_token()\nNot checked: whether reset tokens expire (accounts.py reset confirm handler not read).", "confidence": 85, "status": "candidate"}
+```
+
+The ledger block for the safe one:
+
+```
+## [crypto] app/http_cache.py hashing - run-20260101-000000 #2
+- technique: grep md5|sha1|hashlib, then wrote what each hash protects
+- scope: app/http_cache.py etag_for
+- result: clean
+- notes: hashlib.md5 at app/http_cache.py:13 builds an ETag from the response body; not a security use
+```
+
+## Severity for this class
+
+| What the weak crypto protects | Severity |
+|---|---|
+| Session ids, auth tokens or signing keys that let an attacker act as any user | critical |
+| Reset tokens, API keys, OTPs; password hashes that fall to offline cracking; TLS verification off for calls that carry credentials | high |
+| Confidential data under ECB, a fixed IV, or unauthenticated CBC | high or medium, by the data |
+| Integrity of low-value data; timing-only comparison issues | medium or low |
+| A deprecated algorithm with no security role | not a finding |
+
 ## Sinks (grep targets)
 `md5(|sha1(|MD5|SHA1|DES|RC4|Math.random|random\.(random|randint|choice)|util.Random|AES/ECB|ECB|
 verify=False|rejectUnauthorized|InsecureSkipVerify|createCipher\(|PBKDF2.*iterations|IV\s*=`.
@@ -49,21 +156,6 @@ Per stack, safe vs unsafe: Python `hashlib.md5/sha1`, `random`, `Crypto.Cipher.A
 `crypto/des`, `crypto/rc4`; PHP `rand()/mt_rand()/uniqid()` for tokens, `md5()`, `openssl_encrypt` with ECB or a
 fixed IV, `password_hash` is fine; Ruby `rand`, `Random.new`, `Digest::MD5`, `OpenSSL::Cipher` with a fixed
 `iv`/`key`; C# `new Random()`, `MD5.Create()`, `DESCryptoServiceProvider`, `RijndaelManaged` with `CipherMode.ECB`.
-
-## Detection recipe
-1. Grep the patterns above; for each, determine **what is being protected** and the **threat model**.
-2. Password storage: which hash + salt + params? Token generation: which RNG? Encryption: algorithm, mode,
-   key/IV source, integrity?
-3. Confirm the weakness is used on security-relevant data (a non-security CRC/`md5` for a cache key is fine).
-4. For randomness, trace the value to its use: is it a secret an attacker must not guess (reset token, session id,
-   invite code, API key, CSRF token, password generator, 2FA code, file name that guards access)? Note the length and
-   alphabet: a 6-digit code from a CSPRNG still needs rate limiting (see `auth`).
-5. For keys and IVs, find where each comes from: literal, config default, derived from a user-known value, or KMS.
-   Check git history/config templates for the real value, not only the current source.
-6. For encryption, check what happens on tamper: is there a MAC/AEAD tag, and is the error distinguishable
-   (padding vs MAC failure) in responses or timing?
-7. Look at stored/second-order uses: tokens generated in a worker or migration, keys in a seed script, cookies or
-   hidden fields carrying `encrypt(user_id)` that the client can replay or swap.
 
 ## Variant hunting
 Once one weak primitive is found, grep the same helper/wrapper (`generate_token`, `encrypt_value`, `CryptoUtil`) for

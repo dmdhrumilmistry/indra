@@ -40,6 +40,106 @@ executed or served, or skips content validation. Worst case: upload a web shell 
   avatar/attachment replacement of another user's file by id; "chunked" or resumable upload APIs that apply
   validation to the first chunk only or trust a client-sent final filename on completion.
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`.
+
+1. **Find every upload handler.**
+   `G 'request\.files|request\.FILES|UploadFile|MultipartFile|multer|formidable|busboy|move_uploaded_file|\$_FILES|IFormFile|FormFile\(|ParseMultipartForm|has_one_attached|store\(|storeAs\(|\.save\(|putObject|upload_fileobj|presigned|createPresignedPost' .`
+   One work-list row per handler: `file:line`, route.
+2. **Fill five cells per handler,** each with the line that proves it or the word `none`:
+   - **type check**: extension allowlist / content sniffing with a library / `Content-Type` header only / none;
+   - **stored name**: server-generated / client name after sanitizing (`secure_filename`, `basename`) / client name as sent;
+   - **stored extension**: fixed or from an allowlist / taken from the client name;
+   - **location**: outside the web root or object storage / under a folder the app or web server serves;
+   - **limits**: size and count limit / none.
+3. **How is it served back?** Find the download or static route for that location. Write the origin (same as
+   the app, or a separate domain), `Content-Type` source (fixed, guessed from extension, client-supplied),
+   `Content-Disposition` (attachment or inline), and whether `X-Content-Type-Options: nosniff` is set.
+4. **Can the stored file run?** Read the server config for the upload folder if present in the repo
+   (`nginx.conf`, `.htaccess`, `web.config`, Dockerfile, framework static settings): are script handlers
+   (`.php`, `.jsp`, `.aspx`, CGI) mapped there?
+5. **What reads the file later (second-order)?** Follow the stored path to its readers: image resize, PDF or
+   office conversion, archive extraction, XML or CSV import, antivirus, admin preview. Each reader that parses
+   the content is a row for the matching class (`path-traversal` for archives, `xxe` for XML, `injection` for
+   converters called through a shell, `ssrf` for import by URL).
+6. **Missing checks.** Can one user overwrite another user's file (same name, no per-user prefix)? Does the
+   replace or delete route check ownership (`access-control`)? Do resumable, chunked or presigned flows apply
+   the same checks as the simple upload?
+7. **Variants and ledger.** For each candidate, check every other upload handler and every other file type
+   the same handler accepts. Write one `attempts.md` block per handler, including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | Extension from the client, stored under a folder where a script handler runs (step 4) | candidate, 80+ |
+| 2 | Client file name used in the path as sent (no `basename` or `secure_filename`) | candidate, 80+ (traversal or overwrite; note for `path-traversal`) |
+| 3 | Type check is `Content-Type` header only or none, file served inline from the app's own origin | candidate, 80+ when the stored extension comes from the client, 50 to 79 otherwise |
+| 4 | SVG or HTML accepted and served inline from the app's own origin | candidate, 80+ |
+| 5 | Archive, XML or document handed to a parser or converter after upload | candidate in the matching class, per that KB |
+| 6 | No size or count limit and nothing else wrong | candidate, under 50 (denial of service only) |
+| 7 | Server-generated name, extension from an allowlist, stored outside the web root or in object storage, served as attachment or from a separate origin | clean (name the lines) |
+| 8 | Extension allowlist plus content check with a library, name sanitized, folder cannot run scripts | clean (name the lines) |
+| 9 | Server config for the upload folder is not in the repository and rows 2 to 4 do not match | inconclusive: needs the web server config |
+| 10 | Otherwise | inconclusive: say which cell of step 2 is empty |
+
+Name the executor or the reader in every finding: "upload accepted" alone is not a finding.
+
+## Worked example
+
+`app/avatars.py` and `app/documents.py`:
+
+```python
+# app/avatars.py
+10  @bp.route("/avatar", methods=["POST"])
+11  def upload_avatar():
+12      f = request.files["avatar"]
+13      if not f.mimetype.startswith("image/"):
+14          abort(400)
+15      f.save(os.path.join("static/avatars", f.filename))
+16      return redirect("/profile")
+
+# app/documents.py
+20  ALLOWED = {"pdf", "png", "jpg"}
+21  def store_document(f):
+22      ext = f.filename.rsplit(".", 1)[-1].lower()
+23      if ext not in ALLOWED:
+24          abort(400)
+25      name = f"{uuid.uuid4().hex}.{ext}"
+26      f.save(os.path.join(PRIVATE_UPLOAD_DIR, name))
+```
+
+- `upload_avatar`: type check `Content-Type header only` (line 13); stored name `client name as sent` (line 15);
+  extension `from the client`; location `static/`, served by the app; limits `none`. Step 3: same origin,
+  type guessed from the extension, inline. Rows 2 and 3 match: candidate, 80+. A pattern matcher sees the
+  `image/` check and passes it.
+- `store_document`: allowlist (line 23), server-generated name (line 25), private folder. Row 7: clean.
+
+```json
+{"id": "SH-FILE-UPLOAD-001", "class": "file-upload", "title": "Avatar upload keeps the client file name and extension under a folder served by the app", "severity": "high", "cwe": ["CWE-434"], "owasp": ["A04:2021-Insecure Design"], "file": "app/avatars.py", "line": 15, "source": "app/avatars.py:12 uploaded file and its client-supplied filename", "sink": "app/avatars.py:15 file written to static/avatars/ under the client's name", "data_flow": [{"file": "app/avatars.py", "line": 12, "note": "f = request.files['avatar']: content and filename are attacker-controlled"}, {"file": "app/avatars.py", "line": 13, "note": "only f.mimetype is checked, a header the client sets"}, {"file": "app/avatars.py", "line": 15, "note": "saved as static/avatars/<f.filename>: extension and name kept, no secure_filename"}], "why_it_matters": "A user can store an HTML or SVG file on the application's own origin, which runs script in other users' sessions when opened, and can overwrite other users' avatars.", "payload": "POST /avatar with filename=x.html, Content-Type: image/png, body <script>alert(document.domain)</script>", "mitigation": "Generate the stored name on the server (uuid plus an extension from an allowlist), check the content with an image library, and serve uploads from a separate origin with Content-Disposition: attachment.", "evidence": "app/avatars.py:13\n    if not f.mimetype.startswith(\"image/\"):\napp/avatars.py:15\n    f.save(os.path.join(\"static/avatars\", f.filename))\nNot checked: web server config for static/ (whether .php or other handlers are mapped there).", "confidence": 80, "status": "candidate"}
+```
+
+```
+## [file-upload] app/documents.py store_document - run-20260101-000000 #2
+- technique: five-cell table per upload handler, then how the file is served
+- scope: app/documents.py store_document
+- result: clean
+- notes: extension allowlist at app/documents.py:23, uuid name at :25, stored in PRIVATE_UPLOAD_DIR
+```
+
+## Severity for this class
+
+| What the stored file does | Severity |
+|---|---|
+| Runs as code on the server (script handler, template, overwrite of code or config) | critical |
+| Script in other users' browsers on the app origin (HTML, SVG), overwrite of other users' files | high |
+| Triggers a parser bug class (archive traversal, XXE) | per that class |
+| Storage exhaustion, wrong content type with download-only serving | medium or low |
+
 ## Sinks / patterns (grep targets)
 Upload handlers and where they write: `request.files`, `MultipartFile`, `multer`, `formidable`,
 `move_uploaded_file`, `save(`/`saveAs(`, `fs.writeFile(uploadPath)`, `os.path.join(upload_dir, filename)`,
@@ -62,19 +162,6 @@ Per stack, check what actually enforces the name/type:
 - **Go**: `header.Filename` into `filepath.Join(dir, name)`; `http.DetectContentType` only sniffs 512 bytes.
 - **C#/ASP.NET**: `IFormFile.FileName` joined with `Path.Combine` (an absolute second argument discards the first),
   `ContentType` checks, files saved under `wwwroot`.
-
-## Detection recipe
-1. `graft grep "request.files|MultipartFile|multer|move_uploaded_file|save(|writeFile|upload" --json`.
-2. For each upload: How is the type validated (extension? content-type? magic bytes?). Is the stored name
-   attacker-controlled? Where is it stored, and is that path executable or served inline on the app origin?
-3. Trace the stored filename for traversal/overwrite; check size/count limits.
-4. Trace the file past the write: later reads, thumbnails, previews, virus-scan or conversion jobs, ZIP/CSV/XML
-   import, email attachment forwarding, and admin or support views (second-order: stored file triggers a bug when
-   a privileged user or worker opens it).
-5. Check the response headers where it is served (`Content-Type`, `Content-Disposition`,
-   `X-Content-Type-Options`, CSP) and the origin it is served from.
-6. Check the web server/handler config for the upload dir (handler mappings, `AddHandler`, `.htaccess` allowed,
-   `web.config`, nginx `location ~ \.php$` reaching the upload path, `try_files` quirks).
 
 ## Variant hunting
 Once one weak upload is found: grep every other upload entry point (same grep as above) and compare their validators; find the shared validator or storage helper and every caller;

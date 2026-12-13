@@ -8,6 +8,105 @@ description: "Knowledge base for finding command/OS injection, template injectio
 Attacker input is interpreted as an OS command, program code, template expression, or query language.
 Frequently yields remote code execution - treat confirmed cases as critical.
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`.
+
+1. **Find command execution.**
+   `G 'shell *= *True|os\.system|os\.popen|subprocess\.|commands\.get|child_process|\bexec(Sync|File)?\(|spawn(Sync)?\(|Runtime\.getRuntime|ProcessBuilder|shell_exec|passthru|proc_open|popen\(|system\(|Process\.Start|exec\.Command|Kernel\.system|%x\(|IO\.popen' .`
+   Also grep for a line that starts with a backtick command in Ruby, PHP or Perl files.
+2. **Find code and expression evaluation.**
+   `G '\beval\(|\bexec\(|compile\(|new Function\(|vm\.run|setTimeout\(["'\'']|GroovyShell|ScriptEngine|parseExpression|SpelExpressionParser|OgnlUtil|call_user_func|create_function|assert\(\$|instance_eval|class_eval|constantize|\.send\(' .`
+3. **Find template rendering from strings.**
+   `G 'render_template_string|from_string\(|Template\(|jinja2\.Environment|Environment\(|Mustache\.render|Handlebars\.compile|ejs\.render\(|pug\.render|nunjucks\.renderString|ERB\.new|Liquid::Template\.parse|Velocity\.evaluate|freemarker.*Template\(|Twig.*createTemplate' .`
+4. **One work-list row per hit.** For each, write the call form from the line itself:
+   - command: `shell string` (one string run by a shell) or `argument list` (a list or array, no shell);
+   - eval: `evaluates a string`;
+   - template: `template text is a variable` or `template is a constant file or name, data passed as context`.
+5. **Trace every variable part backwards.** From each variable in the string, list or template text, follow
+   assignments and callers to a request value (param, body, header, cookie, file name), a stored value, an
+   environment variable, or a constant. Write each hop as `file:line: what happens to the value`.
+6. **Check what stands between.** Allowlist (`if x not in {...}`), strict anchored regex, integer conversion
+   (`int(x)`), quoting (`shlex.quote`), or nothing. Write the line. A denylist of characters counts as nothing.
+7. **Argument injection.** For `argument list` rows where a request value is an element: can the value start
+   with `-`? Is there a `--` before it? Does the program have options that write files or run commands
+   (`git`, `tar`, `curl`, `ssh`, `find`, `zip`, `ffmpeg`, `convert`)?
+8. **Second-order.** For values that are stored and used later (file names, host names, repository URLs,
+   profile fields, webhook targets), find the worker, cron job or admin tool that puts them into a command
+   or template, and trace from the storing handler.
+9. **Wrappers.** `G 'def (run|sh|shell|execute|cmd|git|ffmpeg|convert|ping)[a-z_]*\(|function (run|sh|exec|shell)[A-Za-z]*\(' .`
+   For each project wrapper that reaches a sink, list its callers and trace each caller's arguments (step 5).
+10. **Variants and ledger.** For each candidate, grep the same wrapper and the same string-building pattern in
+    all files. Write one `attempts.md` block per work-list row or wrapper, including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | `shell string`, a request or stored value in the string, nothing or only a denylist between | candidate, 80+ |
+| 2 | `evaluates a string` containing a request or stored value | candidate, 80+ |
+| 3 | `template text is a variable` built from a request or stored value | candidate, 80+ |
+| 4 | `shell string` with the value passed through `shlex.quote` or `escapeshellarg` in every place it appears | candidate, under 50 (say why quoting may not hold: inside quotes, as an option) or clean; say which |
+| 5 | `argument list`, request value is an element, it can start with `-`, no `--` before it, and the program has a dangerous option | candidate, 50 to 79 |
+| 6 | `argument list`, the value is converted with `int()` or picked from an allowlist, or follows `--` | clean (name the line) |
+| 7 | `shell string` or `argument list` made only of constants and server-side config | clean |
+| 8 | Template is a constant file or name and the request value is only in the context data | clean for this class (note for `xss` if autoescape is off) |
+| 9 | The value is checked against a fixed allowlist or a fully anchored regex of safe characters before use | clean (name the line) |
+| 10 | The trace ends at a stored value whose writer you could not find | inconclusive: name the store and field |
+| 11 | Otherwise | inconclusive: say where the trace stops |
+
+## Worked example
+
+`app/export.py` and `app/thumbs.py`:
+
+```python
+# app/export.py
+ 8  @bp.route("/reports/<int:report_id>/export")
+ 9  def export_report(report_id):
+10      fmt = request.args.get("fmt", "pdf")
+11      cmd = f"report-tool --format {fmt} --id {report_id}"
+12      subprocess.run(cmd, shell=True, check=True)
+13      return send_file(f"/var/reports/{report_id}.out")
+
+# app/thumbs.py
+20  def make_thumb(image_id: str):
+21      size = int(request.args.get("size", "128"))
+22      subprocess.run(["convert", f"/data/img/{int(image_id)}.png", "-resize", str(size), "/tmp/t.png"])
+```
+
+Both lines match the grep for `subprocess.`. The procedure separates them:
+
+- `export.py:12`: step 4 `shell string`. Step 5: `cmd` (line 11) contains `fmt`, which is
+  `request.args.get("fmt")` (line 10); `report_id` is an `int` from the route converter. Step 6: nothing.
+  Row 1: candidate, 80+.
+- `thumbs.py:22`: `argument list`, no shell. Variable elements are `int(image_id)` and `str(size)` where `size`
+  went through `int()` at line 21. Row 6: clean.
+
+```json
+{"id": "SH-INJECTION-001", "class": "injection", "title": "Report export passes the requested format into a shell command", "severity": "critical", "cwe": ["CWE-78"], "owasp": ["A03:2021-Injection"], "file": "app/export.py", "line": 12, "source": "app/export.py:10 query parameter fmt of GET /reports/<id>/export", "sink": "app/export.py:12 subprocess.run(cmd, shell=True)", "data_flow": [{"file": "app/export.py", "line": 10, "note": "fmt = request.args.get('fmt', 'pdf'): attacker-controlled string, no validation"}, {"file": "app/export.py", "line": 11, "note": "fmt formatted into the command string cmd"}, {"file": "app/export.py", "line": 12, "note": "cmd executed by a shell (shell=True): metacharacters in fmt are interpreted"}], "why_it_matters": "A logged-in user can run any operating system command as the application user.", "payload": "GET /reports/7/export?fmt=pdf;id", "mitigation": "Pick fmt from an allowlist ({'pdf','csv'}) and call subprocess.run(['report-tool', '--format', fmt, '--id', str(report_id)]) with no shell.", "evidence": "app/export.py:11\n    cmd = f\"report-tool --format {fmt} --id {report_id}\"\napp/export.py:12\n    subprocess.run(cmd, shell=True, check=True)\nNot checked: whether report-tool itself is installed on production hosts.", "confidence": 90, "status": "candidate"}
+```
+
+```
+## [injection] app/thumbs.py make_thumb - run-20260101-000000 #2
+- technique: grep command execution, call form per hit, backward trace of each variable element
+- scope: app/thumbs.py:22 subprocess.run
+- result: clean
+- notes: argument list without a shell; variable elements pass int() at app/thumbs.py:21 and :22
+```
+
+## Severity for this class
+
+| What the injection reaches | Severity |
+|---|---|
+| Operating system commands or code evaluation from a request, any authentication level | critical |
+| Server-side template evaluation with attacker template text | critical (high when the engine is sandboxed and no escape is known) |
+| Argument injection into a program with a file-write or execute option | high |
+| Second-order command or template injection that needs an admin or a job to trigger | high |
+| LDAP, XPath or expression injection limited to reading or bypassing a filter | high or medium, by the data |
+
 ## Sub-classes & sinks
 ### OS command injection (CWE-78)
 - **Python**: `os.system`, `subprocess.*(..., shell=True)`, `os.popen`, `commands.getoutput`.
@@ -50,22 +149,6 @@ MVEL expression eval on user input (CWE-917).
 Related, owned by sibling KBs but often found here: XPath injection, header/CRLF injection (CWE-113), SMTP header
 injection in mail `To`/`Subject`, log injection, CSV/formula injection, and argument injection into SQL-like
 engines. Note them in `attempts.md` for the owning hunter rather than filing.
-
-## Detection recipe
-1. `graft grep "shell=True|child_process|Runtime.exec|shell_exec|render_template_string|\beval\(|ProcessBuilder|exec.Command" --json`.
-2. Trace the command/template/expression argument to an untrusted source.
-3. Check for argument-vector usage (safe: `subprocess.run(["ls", arg])` without shell) vs shell string (unsafe).
-   Then check the vector for argument injection (leading `-`, missing `--`).
-4. Find **indirect and second-order** flows: values stored earlier (filename, hostname, profile field, repo URL,
-   webhook target, image name) later interpolated into a command by a cron job, queue worker, CI step, or
-   admin tool; environment variables, HTTP headers (`User-Agent`, `Host`, `X-Forwarded-*`), and file metadata
-   passed to shell helpers; `Makefile`/shell scripts and Dockerfiles that take build args from user input.
-5. Look at **wrappers**: grep project-local helpers named `run`, `sh`, `execute`, `shell`, `cmd`, `git`, `ffmpeg`,
-   `convert`, `pdf`, `ping`, `nslookup`, `exportTo` - the sink is often one level down and the callers are many.
-6. For templates, grep every template-loading call and ask whether the first argument is a constant file/name or any
-   string that could be influenced (`from_string`, `render_template_string`, `Template(`, `compile(`, `ERB.new`).
-7. Extra grep: `os\.popen|popen\(|spawn\(|execFile|Process\.Start|Kernel\.system|%x|GroovyShell|ScriptEngine|SpEL|
-   ExpressionParser|parseExpression|new Function|vm\.run|call_user_func|Template\(`.
 
 ## Variant hunting
 Once one injection is found: grep the same wrapper or helper for every caller; search for the same string-building

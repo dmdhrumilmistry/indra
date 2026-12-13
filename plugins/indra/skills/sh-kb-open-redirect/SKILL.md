@@ -13,6 +13,104 @@ tokens.
 Login/logout `?next=`/`?return_to=`/`?redirect=`/`?url=` params, post-action redirects, OAuth/OIDC
 `redirect_uri`, SSO relay-state, "continue to" links, URL shorteners/proxies, `Location` set from input.
 
+## Procedure (do these in order)
+
+All commands run from the target root. `G` means
+`grep -rnE --exclude-dir={.git,node_modules,vendor,dist,build}`.
+
+1. **Find every redirect.**
+   `G 'redirect\(|redirect_to|sendRedirect|HttpResponseRedirect|RedirectResponse|RedirectView|res\.redirect|\.redirect\(|header\(["'\'']Location|Location["'\''] *[:,]|setHeader\(["'\'']Location|http\.Redirect|Redirect\(|LocalRedirect|window\.location|location\.(href|assign|replace)|router\.(push|replace)|http-equiv=["'\'']refresh' .`
+   One work-list row per hit: `file:line`, the target expression.
+2. **Classify the target** from the line: `constant` (a literal or a named route), `built from server data`,
+   or `variable`. Only `variable` rows continue.
+3. **Trace the variable backwards** to its origin: query (`next`, `url`, `return`, `returnTo`, `redirect`,
+   `redirect_uri`, `continue`, `dest`, `goto`, `callback`, `RelayState`, `state`), form or JSON body, cookie,
+   `Referer` or `Host` header, session, or database. Write each hop as `file:line: what happens`.
+4. **Find the check between origin and redirect** and copy it. Write what kind it is: none / prefix or
+   substring test (`startswith`, `endswith`, `in`, `contains`, `indexOf`) / regex / parsed host compared to an
+   allowlist / framework helper (`url_has_allowed_host_and_scheme`, `LocalRedirect`, `Url.IsLocalUrl`).
+5. **Test the check by hand** with these strings and write pass or fail for each:
+   `//evil.example`, `/\evil.example`, `https://evil.example`, `https://good.example.evil.example`,
+   `https://evil.example/good.example`, `https://good.example@evil.example`, `javascript:alert(1)`.
+   The check holds only if all are rejected (or cannot reach it).
+6. **Second-order targets.** Where the target comes from the session, a cookie or the database, find the
+   handler that stored it and repeat steps 3 to 5 from there.
+7. **OAuth, OIDC and SAML.** If the app is an authorization server or identity provider, read how
+   `redirect_uri`, `post_logout_redirect_uri` and `RelayState` are compared with the registered value: exact
+   match, or prefix, substring, wildcard or regex.
+8. **Siblings.** List the routes that redirect after an action: login, logout, register, password reset,
+   OAuth callback, language or theme switch, error pages. Each one needs a row.
+9. **Variants and ledger.** For each candidate, grep the same parameter name and the same validator helper in
+   all files. Write one `attempts.md` block per route, including clean ones.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| # | What the code shows | Outcome |
+|---|---|---|
+| 1 | Target is `variable` from a request value, and there is no check | candidate, 80+ |
+| 2 | The check is a prefix or substring test or an unanchored regex, and at least one string of step 5 passes | candidate, 80+ |
+| 3 | OAuth or SAML redirect target compared by prefix, substring, wildcard or regex | candidate, 80+ (high severity: codes or tokens leak) |
+| 4 | Target comes from a stored value whose storing handler has no check | candidate, 50 to 79 |
+| 5 | Client-side redirect (`location`, `router.push`) from a URL parameter with no check | candidate, 50 to 79 (note for `xss` when `javascript:` passes) |
+| 6 | Target is a constant, a named route, or built only from server data | clean |
+| 7 | Parsed host compared with an exact allowlist, scheme fixed, and all step 5 strings rejected | clean (name the line) |
+| 8 | A framework helper that only allows local or allowlisted URLs guards it | clean (name the helper and line) |
+| 9 | Only a path is taken from the request and it is appended to a fixed origin, with `//` and backslash rejected | clean (name the line) |
+| 10 | The check calls a helper you could not find | inconclusive: name the helper |
+| 11 | Otherwise | inconclusive: say which step 5 string you could not decide |
+
+## Worked example
+
+`app/login.py` and `app/urls.py`:
+
+```python
+# app/login.py
+13  @bp.route("/login", methods=["POST"])
+14  def login():
+15      target = request.args.get("next", "/")
+16      if not target.startswith("/"):
+17          target = "/"
+18      if check_password(request.form["user"], request.form["password"]):
+19          return redirect(target)
+20      return render_template("login.html"), 401
+
+# app/urls.py
+ 5  def safe_next(target: str) -> str:
+ 6      if not target.startswith("/") or target.startswith("//") or "\\" in target:
+ 7          return "/"
+ 8      return target
+```
+
+`login()` has a check, so a reader who only asks "is there validation?" marks it safe. Step 5 decides:
+
+- `login.py:16`, check kind: prefix test. `//evil.example` starts with `/`: passes. `/\evil.example`: passes.
+  Row 2: candidate, 80+.
+- `safe_next` in `urls.py`: `//evil.example` rejected (line 6), `/\evil.example` rejected (backslash),
+  absolute URLs rejected (no leading `/`). Routes that use it are row 9: clean.
+
+```json
+{"id": "SH-OPEN-REDIRECT-001", "class": "open-redirect", "title": "Login redirects to the next parameter after a startswith('/') check that accepts //host", "severity": "medium", "cwe": ["CWE-601"], "owasp": ["A01:2021-Broken Access Control"], "file": "app/login.py", "line": 19, "source": "app/login.py:15 query parameter next of /login", "sink": "app/login.py:19 redirect(target)", "data_flow": [{"file": "app/login.py", "line": 15, "note": "target = request.args.get('next', '/'): attacker-controlled"}, {"file": "app/login.py", "line": 16, "note": "only check is target.startswith('/'), which //evil.example and /\\evil.example pass"}, {"file": "app/login.py", "line": 19, "note": "redirect(target) after a successful login"}], "why_it_matters": "A link to the real login page can send the user to an attacker's site right after they log in, which makes phishing pages convincing.", "payload": "/login?next=//evil.example/account", "mitigation": "Use the same check as safe_next() in app/urls.py: accept only a path that starts with one '/', is not followed by '/' or a backslash, and has no scheme or host after parsing.", "evidence": "app/login.py:16\n    if not target.startswith(\"/\"):\napp/login.py:19\n    return redirect(target)\nNot checked: whether next is also read from a cookie on the OAuth callback route.", "confidence": 85, "status": "candidate"}
+```
+
+```
+## [open-redirect] app/urls.py safe_next and its callers - run-20260101-000000 #2
+- technique: copied the validator and tested the seven step-5 strings by hand
+- scope: app/urls.py safe_next; callers app/logout.py:9, app/prefs.py:22
+- result: clean
+- notes: rejects //, backslash and anything not starting with a single / at app/urls.py:6
+```
+
+## Severity for this class
+
+| What the redirect enables | Severity |
+|---|---|
+| OAuth codes or tokens, SAML responses, or session tokens sent to an attacker's host | high |
+| Bypass of an SSRF or `redirect_uri` allowlist that trusts this host (state it as a chain) | high |
+| Redirect after login or from a trusted link, used for phishing | medium |
+| Redirect that needs an unusual user action or only works to the same site | low |
+
 ## Sinks (grep targets)
 - **Python**: `redirect(request.args.get(...))`, Flask `redirect(url)`, Django `HttpResponseRedirect(user)`,
   `return redirect(next)`.
@@ -35,25 +133,6 @@ Login/logout `?next=`/`?return_to=`/`?redirect=`/`?url=` params, post-action red
 - Grep: `sendRedirect|res.redirect|HttpResponseRedirect|\bredirect\(|Location:\s|location.href|window.location`.
   Add: `redirect_to|RedirectResponse|redirect\(\)->away|IsLocalUrl|http-equiv|router\.(push|replace)|returnUrl|
   return_to|RelayState|continue=|callback=|dest(ination)?=|go=|goto=`.
-
-## Detection recipe
-1. `graft grep "redirect\(|sendRedirect|HttpResponseRedirect|Location:|location.(href|assign)" --json`.
-2. Trace the redirect target to user input.
-3. Also check the parameters' **sources**: query, form, JSON body, cookie (stored `next`), `Referer`, state/
-   RelayState/`state` blobs that carry a return URL, and values saved earlier (stored in the session or DB, then used
-   on a later redirect: second-order). A login `next` that survives a redirect round trip is a classic source.
-4. Check for a validity check: is the target constrained to a relative path or an allowlisted host? Naive
-   checks (`startswith("/")`, `contains("mysite.com")`) are often bypassable.
-5. Read the validator itself and look for these typical incomplete fixes: check done on the raw string and
-   the redirect on a decoded or normalized one (or vice versa); allow-list by `startswith`, `endswith`, `in`, or
-   regex with unescaped dots or no anchors (`mysite.com.evil.com`, `evilmysite.com`, `mysite.com@evil.com`); parsing
-   with one URL parser and redirecting with another (backslash, tab/newline, extra slashes, userinfo, port
-   confusion); blocking `http://` but not `//`, `/\`, `\\`, or `javascript:`/`data:`; validating only on the login
-   route and not on logout, register, OAuth callback, or error pages; only the host checked while the scheme is
-   left open; a relative-path check that still allows `/path/../..//evil.com` after the browser normalizes.
-6. For OAuth/OIDC/SAML, look at the server side: `redirect_uri` compared by prefix, substring, wildcard, or
-   regex; allowed list includes a domain with an open redirect or user-controlled content; `RelayState` and
-   `post_logout_redirect_uri` unchecked; `state`/`next` echoed in an error redirect.
 
 ## Variant hunting
 Once one redirect is found: grep every other call to the same helper (`safe_redirect`, `redirect_back`, `get_next`,
