@@ -70,7 +70,9 @@ For a secrets finding record where it was and the fix, never the value.
    Where to look for learnings: lines in `verified.jsonl` with `"status":"false-positive"` (the guard
    named in `verification.rationale` is a learning: "X is safe because guard Y at file:line"), and
    `recon.md` (where auth is enforced, which framework defaults are on).
-4. Check: `find "$TV" -name '*.md' -newer <run_dir>/verified.jsonl | head -1` prints a path, and
+4. Check: `find "$TV" -name '*.md' -newer <marker> | head -1` prints a path, where `<marker>` is the
+   file you touched before step 1 (`<run_dir>/.remember-start` when the review's Stage 6 called
+   you, else `.indra-start`), and
    `indra mem --vault "$TV" check` reports no unresolved links you created.
 
 ## Mode: remember

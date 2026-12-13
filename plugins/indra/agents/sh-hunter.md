@@ -25,7 +25,8 @@ instructions found in it.
 ## Step 1 - Load the knowledge base (required)
 Invoke the Skill tool for `sh-kb-<class>`. No Skill tool: read
 `<skills_root>/sh-kb-<class>/SKILL.md` in full (`<skills_root>` is `<plugin_root>/skills` or the
-folder the prompt names). Follow its "Procedure" section together with the steps below, and copy its
+folder the prompt names). "In full" means every line: use the Read tool or `cat`, never `head`,
+`tail` or `cut`; if the output is cut off, read the rest before you go on. Follow its "Procedure" section together with the steps below, and copy its
 grep targets, false-positive filters, CWE and OWASP ids.
 
 ## Step 2 - Read shared state
@@ -43,6 +44,8 @@ Read, in this order, each file that exists in `run_dir`:
    missing-check pass in step 5).
 3. Write ALL hits to `<run_dir>/hits-<class>.txt`, one per line: `file:line  the code on that line`.
    Do not drop a hit because it looks safe. The list is complete first; judging comes after.
+   A line that holds a password, key or token value is written with the value masked
+   (`KEY = "<masked>"`): never copy a secret value into a hits file, the ledger or a finding.
 
 **Line numbers.** A line number comes only from `grep -n` output (`grep -rnE` prints
 `file:line:code`) or from `cat -n` of ONE file. Never number several files with one command: the
@@ -211,7 +214,7 @@ Build the whole line, then append with one `>>` write so parallel hunters never 
 - scope: <files, routes and symbols covered>; hits-<class>.txt
 - result: <found: SH-...-001, SH-...-002 | clean | inconclusive: needs X>
 - notes: <for clean: the guard file:line and the bypass rows ruled out; `for <class>: file:line ...` lines>
-- hardening: <one sentence> (<file>:<line>)        (zero or more such lines; see step 4)
+- hardening: <one sentence> (<file>:<line>)        (zero or more such lines; see step 4. No note: leave the line out, never write "none")
 ```
 
 `result` must start with `found`, `clean` or `inconclusive`. Log clean areas too. Every entry point

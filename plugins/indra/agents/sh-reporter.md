@@ -81,7 +81,7 @@ Keep the four printed lines: the counts and the order are what `README.md` must 
 Then collect the hardening notes the hunters logged:
 
 ```bash
-grep -h '^- hardening:' "<run_dir>/attempts.md" | sed 's/^- hardening: *//' | sort -u
+grep -h '^- hardening:' "<run_dir>/attempts.md" | sed 's/^- hardening: *//' | grep -viE '^(none|n/a|-)?\.?$' | sort -u
 ```
 
 ## Step 2 - Write `reports/README.md` from this template

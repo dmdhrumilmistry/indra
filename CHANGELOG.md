@@ -35,8 +35,10 @@ section from this file.
   before and after; quoting the code 0 of 21 before and 30 of 30 after. Limits: one small Python app,
   one run per configuration, the models were Claude Haiku and Claude Sonnet, and no local open-source
   model was run. The rewritten skills first produced more findings (28 and 30 against 21) because one
-  root cause was filed under several classes. The ownership and duplicate rules added afterwards are
-  meant to stop that.
+  root cause was filed under several classes. After the ownership and duplicate rules were added, a
+  second Haiku run reported 20 findings: all 14 planted bugs with the right line and quoted code, and a
+  clean check. Sonnet was not run again after those rules. In all three runs on the rewritten skills one
+  of the 6 traps drew a low-confidence "needs runtime" note about a different concern on the same route.
 - **A short README.** The root README is now short (install, use, remove, details). Its former sections
   live in `docs/install.md`, `docs/usage.md`, `docs/how-it-works.md`, `docs/pr-review.md`,
   `docs/cli-overview.md` and `docs/knowledge-base-updates.md`. `docs/uninstall.md` is new.

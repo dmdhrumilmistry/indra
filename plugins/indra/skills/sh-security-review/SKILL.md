@@ -128,7 +128,8 @@ Stage 0 announcement so the user sees exactly what each stage will run on.
    With `stage:<name>`: read `RUN_ID` from `latest` instead, create nothing, and go to that stage.
 3. Probe the tools, each with its version command: `graft version`, `syft --version`,
    `grype version`, `trivy --version`, `osv-scanner --version`, `pandoc --version`,
-   `wkhtmltopdf --version`, `indra --version` (skip `indra` with `memory:off`).
+   `wkhtmltopdf --version`, `indra --version` (skip `indra` with `memory:off`), and Chrome:
+   `command -v google-chrome chromium chromium-browser | head -1` (a path printed means `chrome: true`).
 4. Missing tools: follow `references/tooling-setup.md`. Announce every install before running it.
    Install only what fills a missing group: Graft (`npm install -g @nanonets/graft`, then
    `graft init "$TARGET" --no-agents --no-global --no-build`), `syft`, ONE CVE scanner (first of
