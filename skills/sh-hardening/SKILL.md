@@ -32,10 +32,20 @@ change, what it closes, effort, risk, how to verify), accepted risks, and what w
    | Known CVEs | `test -s $R/codebase-map.json` | `known_cves` entries with `reachability` `reachable` or `unknown` |
    | Threat model | `test -s <target>/.security-harness/threat-model.json` or `$R/threat-model.json` | threats whose status is `open`; trust-boundary gaps |
    | Detection gaps | `ls detections/coverage/*-coverage.md` | Backlog rows |
-   | Incident | the `incident:` path | the lines `Root cause:` and `Hardening that closes it:` |
+   | Incident | the `incident:` path, else every `incidents/*/report.md` (`ls incidents/*/report.md 2>/dev/null`) | `grep -hE '^- (Root cause|Hardening that closes it):' <file>`: each "Hardening that closes it" line is one item; its "Root cause" line is the reason |
+   | Triage reports | `ls triage/*.md 2>/dev/null` | the text under `## Needs a human now` and `## Not checked` (`awk '/^## Needs a human now/,/^## Incidents/' <file>`; `awk '/^## Not checked/,/^## Queries/' <file>`): each log, field or control named as missing is one item |
+   | Hunt reports | `ls hunts/2*.md 2>/dev/null` | the `Result:` line and the text under `## Follow-ups` (`awk '/^## Follow-ups/,/^## Not checked/' <file>`): a `gap` result or a follow-up that names missing events is one logging item; a `confirmed` lead's entry point is one item |
    | Engagement | a `detections.json` path the user named | missed steps |
 
+   An investigation input (triage, hunt, incident) gives items of two kinds. A missing log or field
+   becomes a logging item: Change = turn on that log on the hosts named; Closes = the report's file
+   name; Priority = table A's row for a detection gap (P4), or P1 when it is an incident's root
+   cause. A missing or weak control becomes a control item with the same Closes. Use the report's
+   own words for what is missing; do not add causes it does not state.
+
    No input at all: go to step 6 and write only the configuration checks of step 4, saying so.
+   Inputs exist but none yields an item (a triage with nothing missing, a hunt with result
+   `benign`): that is the no-items outcome of step 6.
 2. **Group by root cause.** Findings go in one group when they share any of: the same `file`; the same
    helper or function named in their `mitigation`; the same class and the same missing control
    (parameterized queries, an ownership check, output escaping). One group is one plan item. Keep every
@@ -171,6 +181,14 @@ same class, same missing control, so one group.
 |---|---|---|---|---|---|---|
 | 1 | P1 | Replace string-built SQL in `app/search.py:9` and `app/reports.py:40` with `db.execute(sql, params)`; add a `query()` helper in `app/db.py` that only accepts parameters | SH-SQLI-001, SH-SQLI-002 | M | Medium: legitimate input may be rejected; replay a day of real requests in staging | `sh-retest` for both ids; a test that sends `' OR 1=1--` and gets zero extra rows |
 
+A second input, from an investigation: `triage/2026-01-05-webshell.md` says under "Not checked":
+"no file or process events for web-01 and newhost-9, so placement of the web shell could not be
+confirmed". That is a missing log, so it is a logging item:
+
+| # | Priority | Change | Closes | Effort | Risk of the change | Verify |
+|---|---|---|---|---|---|---|
+| 2 | P4 | Turn on file-event and process-creation logging on `web-01` and `newhost-9` and send it to the `logs` source (setting not verified: depends on the agent in use) | triage/2026-01-05-webshell.md | M | Low: adds log volume | `indra siem search logs 'web-01 process' --since 1h` returns process events |
+
 ## If something fails
 
 | Symptom | Do |
@@ -185,6 +203,7 @@ Never weaken a control to make a fix easier. Never put secrets or credentials in
 
 ## Contract (for sh-autopilot and other callers)
 
+- **Reads when present:** `triage/*.md`, `hunts/2*.md` and `incidents/*/report.md` in the work folder, besides the inputs named in the arguments.
 - **Call with:** `[<target path or run dir>] [from:findings|threat-model|engagement|all] [incident:<report.md path>]`
 - **Needs:** nothing mandatory: it uses whatever exists (`<target>/.security-harness/<run>/verified.jsonl`, `threat-model.json`, `detections.json` of an engagement, `detections/coverage/*.md`, an incident report); `test -e <path>` for each input you name.
 - **Writes:** `hardening/<date>-plan.md` in the current folder.
