@@ -810,6 +810,151 @@ fn evidence_for(lines: &[String], start: usize, end: usize) -> Option<String> {
     Some(picked.join("\n"))
 }
 
+/// One source line with its secrets masked: the contents of each quoted string
+/// literal of 8 or more characters, and each unquoted token of 20 or more
+/// characters made of letters, digits and `+/=_-`, become `****`. Returns the
+/// new line and the masked values' texts.
+fn mask_line(line: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = line.chars().collect();
+    let tokc = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-');
+    let mut out = String::new();
+    let mut hidden: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' || c == '\'' || c == '`' {
+            // the closing quote, skipping backslash escapes
+            let mut j = i + 1;
+            let mut close = None;
+            while j < chars.len() {
+                if chars[j] == '\\' {
+                    j += 2;
+                    continue;
+                }
+                if chars[j] == c {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(j) = close {
+                let inner: String = chars[i + 1..j].iter().collect();
+                out.push(c);
+                if inner.chars().count() >= 8 {
+                    out.push_str("****");
+                    hidden.push(inner);
+                } else {
+                    out.push_str(&inner);
+                }
+                out.push(c);
+                i = j + 1;
+                continue;
+            }
+            out.push(c);
+            i += 1;
+        } else if tokc(c) {
+            let mut j = i;
+            while j < chars.len() && tokc(chars[j]) {
+                j += 1;
+            }
+            let tok: String = chars[i..j].iter().collect();
+            if j - i >= 20 {
+                out.push_str("****");
+                hidden.push(tok);
+            } else {
+                out.push_str(&tok);
+            }
+            i = j;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    (out, hidden)
+}
+
+/// What a masked value looked like, without repeating it: `32 characters,
+/// mixed case and digits`.
+fn describe_value(v: &str) -> String {
+    let lower = v.chars().any(|c| c.is_ascii_lowercase());
+    let upper = v.chars().any(|c| c.is_ascii_uppercase());
+    let digit = v.chars().any(|c| c.is_ascii_digit());
+    let other = v.chars().any(|c| !c.is_ascii_alphanumeric());
+    let mut parts: Vec<&str> = Vec::new();
+    match (lower, upper) {
+        (true, true) => parts.push("mixed case"),
+        (true, false) => parts.push("lower case"),
+        (false, true) => parts.push("upper case"),
+        _ => {}
+    }
+    if digit {
+        parts.push("digits");
+    }
+    if other {
+        parts.push("symbols");
+    }
+    let n = v.chars().count();
+    match parts.len() {
+        0 => format!("{n} characters"),
+        1 => format!("{n} characters, {}", parts[0]),
+        _ => format!(
+            "{n} characters, {} and {}",
+            parts[..parts.len() - 1].join(", "),
+            parts[parts.len() - 1]
+        ),
+    }
+}
+
+/// The evidence for a `secrets` result, in the form sh-kb-secrets documents:
+/// the cited line(s) with the values masked and described, then the next line
+/// of the file copied exactly (the checker needs one real line of 8 or more
+/// characters; when the next line is shorter, or there is none, the nearest
+/// such line is added). None when the file has no such line.
+fn secrets_evidence(lines: &[String], rel: &str, start: usize, end: usize) -> Option<String> {
+    let last = end
+        .max(start)
+        .min(start + EVIDENCE_LINES - 1)
+        .min(lines.len());
+    let cut = |l: &str| -> String { l.trim_end().chars().take(EVIDENCE_LINE_CHARS).collect() };
+    let long = |l: &str| l.trim().chars().count() >= 8;
+    let mut out = vec![format!("{rel}:{start}")];
+    for l in &lines[start - 1..last] {
+        let (m, hidden) = mask_line(l.trim_end());
+        let mut m = cut(&m);
+        if let Some(v) = hidden.iter().max_by_key(|v| v.chars().count()) {
+            let note = if hidden.len() == 1 {
+                format!("value masked; {}", describe_value(v))
+            } else {
+                format!(
+                    "{} values masked; longest {}",
+                    hidden.len(),
+                    describe_value(v)
+                )
+            };
+            m.push_str(&format!("  ({note})"));
+        }
+        out.push(m);
+    }
+    let next = last + 1;
+    let mut have_long = false;
+    if next <= lines.len() {
+        out.push(format!("{rel}:{next}"));
+        out.push(cut(&lines[next - 1]));
+        have_long = long(&lines[next - 1]);
+    }
+    if !have_long {
+        let near = (1..=3usize).find_map(|d| {
+            [last + 1 + d, start.saturating_sub(d)]
+                .into_iter()
+                .filter(|n| *n >= 1 && *n <= lines.len() && !(start..=last).contains(n))
+                .find(|n| long(&lines[n - 1]))
+        })?;
+        out.push(format!("{rel}:{near}"));
+        out.push(cut(&lines[near - 1]));
+    }
+    Some(out.join("\n"))
+}
+
 fn first_location(result: &Value) -> Option<&Value> {
     result
         .get("locations")
@@ -1112,13 +1257,18 @@ pub fn import_sarif(
                     if start > lines.len() {
                         return Err(Skip::LinePastEnd);
                     }
-                    let evidence = evidence_for(lines, start, end).ok_or(Skip::NoEvidence)?;
+                    let (cwes, owasp) = taxonomy(rule.as_ref(), result);
+                    let class = classify(&tool, &rule_id, rule.as_ref(), &cwes);
+                    let evidence = if class == "secrets" {
+                        secrets_evidence(lines, &located.rel, start, end)
+                    } else {
+                        evidence_for(lines, start, end)
+                    }
+                    .ok_or(Skip::NoEvidence)?;
                     if !seen.insert((rule_id.clone(), located.rel.clone(), start as i64)) {
                         return Err(Skip::Duplicate);
                     }
 
-                    let (cwes, owasp) = taxonomy(rule.as_ref(), result);
-                    let class = classify(&tool, &rule_id, rule.as_ref(), &cwes);
                     let message = message_of(result);
                     let mut why = crate::findings::clip(&message, 400);
                     if words(&why) < 8 {
@@ -1656,6 +1806,69 @@ mod tests {
             o.contains(&"A01:2021-Broken Access Control".to_string()),
             "{o:?}"
         );
+    }
+
+    #[test]
+    fn masking_covers_quoted_literals_and_long_tokens() {
+        let (m, h) = mask_line("KEY = os.environ.get(\"JWT\", \"Abcd1234Efgh5678\")  # ok");
+        assert_eq!(m, "KEY = os.environ.get(\"JWT\", \"****\")  # ok");
+        assert_eq!(h, vec!["Abcd1234Efgh5678".to_string()]);
+        let (m, h) = mask_line("token: ghp_ABCDEFGHIJKLMNOPQRSTUVWX1234 end");
+        assert_eq!(m, "token: **** end");
+        assert_eq!(h.len(), 1);
+        // short literals and short words stay
+        let (m, h) = mask_line("a = 'short' + b + \"1234567\"");
+        assert_eq!(m, "a = 'short' + b + \"1234567\"");
+        assert!(h.is_empty());
+        // an unterminated quote does not hide the rest of the line
+        let (m, _) = mask_line("x = \"abc and 12345678901234567890");
+        assert_eq!(m, "x = \"abc and ****");
+        assert_eq!(
+            describe_value("Abcd1234"),
+            "8 characters, mixed case and digits"
+        );
+        assert_eq!(describe_value("abcdefgh"), "8 characters, lower case");
+    }
+
+    #[test]
+    fn secrets_evidence_is_masked_and_the_hunt_check_accepts_it() {
+        let t = scratch("secrets");
+        std::fs::create_dir_all(t.join("app")).expect("mkdir");
+        let secret = "Zk3pQ9vXa81LmN04bYtR77sWcD5eHfGu";
+        std::fs::write(
+            t.join("app/config.py"),
+            format!(
+                "import os\n\nJWT_SECRET = os.environ.get(\"JWT_SECRET\", \"{secret}\")\nJWT_ALGORITHM = \"HS256\"\n"
+            ),
+        )
+        .expect("write");
+        let doc = json!({
+            "version": "2.1.0",
+            "runs": [{
+                "tool": {"driver": {"name": "gitleaks", "rules": [
+                    {"id": "generic-api-key", "shortDescription": {"text": "Detected a Generic API Key"}}
+                ]}},
+                "results": [{"ruleId": "generic-api-key", "level": "error",
+                    "message": {"text": "generic-api-key has detected secret for file app/config.py."},
+                    "locations": [loc("app/config.py", 3)]}]
+            }]
+        });
+        let input = SarifInput {
+            name: "gitleaks.sarif".into(),
+            text: doc.to_string(),
+        };
+        let sum = import_sarif(&[input], &t, Some("run-20260101-000001")).expect("import");
+        assert_eq!(sum.imported, 1, "{sum:#?}");
+        let run = t.join(".security-harness/run-20260101-000001");
+        let raw = std::fs::read_to_string(run.join("findings.jsonl")).expect("findings");
+        assert!(!raw.contains(secret), "the secret was written: {raw}");
+        let f = lines(&run);
+        assert_eq!(f[0]["class"], "secrets");
+        assert_eq!(
+            f[0]["evidence"],
+            "app/config.py:3\nJWT_SECRET = os.environ.get(\"****\", \"****\")  (2 values masked; longest 32 characters, mixed case and digits)\napp/config.py:4\nJWT_ALGORITHM = \"HS256\""
+        );
+        passes(&run, Stage::Hunt);
     }
 
     #[test]

@@ -1,0 +1,67 @@
+# Plan a purple-team exercise, then write rules for what was not seen.
+[template]
+title = "Purple-team loop"
+category = "detection"
+summary = "By hand: plan or evaluate a purple-team exercise for chosen ATT&CK techniques, then draft tested detection rules for every step the data source did not alert on. The skill plans and reads; it attacks nothing."
+needs = ["the indra plugin", "a data source", "an authorized engagement for anything beyond planning"]
+inputs_hint = "Run it by hand. techniques is a comma-separated list of ATT&CK ids. Leave mode on plan until the exercise is authorized."
+
+[[workflow]]
+name = "purple-team-loop"
+description = "A purple-team exercise for chosen techniques, then rules for the misses"
+budget_usd = 10.0
+harness = "indra"
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where purple/ and detections/ are written."
+
+[[workflow.input]]
+name = "techniques"
+label = "Techniques"
+kind = "text"
+required = true
+pattern = 'T[0-9]{4}(\.[0-9]{3})?(,T[0-9]{4}(\.[0-9]{3})?){0,19}'
+placeholder = "T1059,T1110.001"
+help = "ATT&CK technique ids, comma-separated."
+
+[[workflow.input]]
+name = "mode"
+label = "Mode"
+kind = "choice"
+default = "mode:plan"
+options = [
+  { value = "mode:plan", label = "plan only" },
+  { value = "", label = "evaluate an engagement that ran" },
+]
+
+[[workflow.input]]
+name = "siem"
+label = "Data source"
+kind = "text"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+placeholder = "optional: source:wazuh"
+help = "A data source from MCP & tools, written source:<name>."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "purple"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-purple-team"
+prompt = "techniques:{input.techniques} {input.siem} {input.mode}"
+
+[[workflow.task]]
+id = "rules"
+needs = ["purple"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-detection-rules"
+prompt = "the steps marked missed or not detected in the newest report under purple/ (read the report for the technique ids) {input.siem}"

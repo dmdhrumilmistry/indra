@@ -323,27 +323,39 @@ pub fn apply(rules: &[Rule], text: &str) -> Vec<String> {
 /// Where a skill name is looked for.
 pub struct Lookup {
     pub skills_dir: Option<PathBuf>,
+    /// The folder in `INDRA_SKILLS_DIR`.
+    pub env_dir: Option<PathBuf>,
     pub plugin_root: Option<PathBuf>,
     pub cwd: PathBuf,
     pub home: Option<PathBuf>,
+    /// The running executable (a binary built inside a checkout).
+    pub exe: Option<PathBuf>,
 }
 
 impl Lookup {
     pub fn from_env(skills_dir: Option<PathBuf>) -> Lookup {
+        let var = |k: &str| {
+            std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         Lookup {
             skills_dir,
-            plugin_root: std::env::var_os("CLAUDE_PLUGIN_ROOT")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
+            env_dir: var("INDRA_SKILLS_DIR"),
+            plugin_root: var("CLAUDE_PLUGIN_ROOT"),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             home: crate::paths::home(),
+            exe: std::env::current_exe().ok(),
         }
     }
 
-    /// The skills folders to search, in order.
-    pub fn dirs(&self) -> Vec<PathBuf> {
+    /// The skills folders to search for `name`, in order.
+    pub fn dirs(&self, name: &str) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = Vec::new();
         if let Some(d) = &self.skills_dir {
+            v.push(d.clone());
+        }
+        if let Some(d) = &self.env_dir {
             v.push(d.clone());
         }
         if let Some(r) = &self.plugin_root {
@@ -354,6 +366,28 @@ impl Lookup {
         if let Some(h) = &self.home {
             v.push(h.join(".claude").join("skills"));
             v.push(h.join(".agents").join("skills"));
+        }
+        // Every ancestor of the current folder (a subfolder of a checkout).
+        for anc in self.cwd.ancestors().skip(1) {
+            let plug = anc.join("plugins").join("indra").join("skills");
+            if plug.is_dir() {
+                v.push(plug);
+            }
+            let sk = anc.join("skills");
+            if sk.join(name).join("SKILL.md").is_file() {
+                v.push(sk);
+            }
+        }
+        // Ancestors of the executable (a binary built inside a checkout).
+        if let Some(exe) = &self.exe {
+            for anc in exe.ancestors().skip(1) {
+                let plug = anc.join("plugins").join("indra").join("skills");
+                if plug.is_dir() {
+                    v.push(plug);
+                }
+            }
+        }
+        if let Some(h) = &self.home {
             // Listed greatest path first; find_skill prefers the newest SKILL.md among them.
             let mut pd = plugin_skill_dirs(&h.join(".claude").join("plugins"));
             pd.reverse();
@@ -370,20 +404,36 @@ impl Lookup {
         });
         v
     }
+
+    /// A folder for the "not found" message: the home folder as `~`.
+    fn short(&self, p: &Path) -> String {
+        if let Some(h) = &self.home {
+            if let Ok(rest) = p.strip_prefix(h) {
+                let rest = rest.display().to_string();
+                return if rest.is_empty() {
+                    "~".to_string()
+                } else {
+                    format!("~/{}", rest.replace('\\', "/"))
+                };
+            }
+        }
+        p.display().to_string()
+    }
 }
 
-/// Every folder named `skills` up to six levels below `root` (a bounded walk).
+/// Every folder named `skills` up to six levels below `root`: a bounded walk
+/// (at most 2000 folders visited, symlinks not followed).
 fn plugin_skill_dirs(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut budget = 5000usize;
+    let mut budget = 2000usize;
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, budget: &mut usize) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
         };
         let mut subs: Vec<PathBuf> = rd
             .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
             .map(|e| e.path())
-            .filter(|p| p.is_dir())
             .collect();
         subs.sort();
         for p in subs {
@@ -399,9 +449,7 @@ fn plugin_skill_dirs(root: &Path) -> Vec<PathBuf> {
                 continue;
             }
             if name == "skills" {
-                if depth >= 2 {
-                    out.push(p);
-                }
+                out.push(p);
                 continue;
             }
             if depth < 6 {
@@ -427,7 +475,7 @@ pub fn split_spec(spec: &str) -> (&str, Option<&str>) {
     (spec, None)
 }
 
-/// The SKILL.md for `skill`: a path, or a name looked up in `lk.dirs()`.
+/// The SKILL.md for `skill`: a path, or a name looked up in `lk.dirs(name)`.
 pub fn find_skill(skill: &str, lk: &Lookup) -> Result<PathBuf, String> {
     let as_path = Path::new(skill);
     let pathlike = skill.contains('/') || skill.contains('\\') || skill.ends_with(".md");
@@ -443,7 +491,7 @@ pub fn find_skill(skill: &str, lk: &Lookup) -> Result<PathBuf, String> {
             "skill not found: no file or folder with a SKILL.md at '{skill}'"
         ));
     }
-    let dirs = lk.dirs();
+    let dirs = lk.dirs(skill);
     let plugins = lk.home.as_ref().map(|h| h.join(".claude").join("plugins"));
     let under = |p: &Path| plugins.as_ref().map(|r| p.starts_with(r)).unwrap_or(false);
     let found: Vec<PathBuf> = dirs
@@ -476,8 +524,11 @@ pub fn find_skill(skill: &str, lk: &Lookup) -> Result<PathBuf, String> {
         return Ok(best.clone());
     }
     let mut msg = format!("skill not found: no '{skill}/SKILL.md' in any of these folders:");
-    for d in &dirs {
-        msg.push_str(&format!("\n  {}", d.display()));
+    for d in dirs.iter().take(12) {
+        msg.push_str(&format!("\n  {}", lk.short(d)));
+    }
+    if dirs.len() > 12 {
+        msg.push_str(&format!("\n  ... and {} more", dirs.len() - 12));
     }
     msg.push_str("\npass a path to a SKILL.md, or --skills-dir <folder holding the skill folders>");
     Err(msg)
@@ -1029,6 +1080,8 @@ mod tests {
         let plan = t.w("b.md", "## Plan\none two three four\n");
         let lk = Lookup {
             skills_dir: Some(skills.clone()),
+            env_dir: None,
+            exe: None,
             plugin_root: None,
             cwd: t.0.clone(),
             home: None,
@@ -1071,6 +1124,8 @@ mod tests {
         let f = t.w("f.md", "x");
         let lk = Lookup {
             skills_dir: Some(t.0.join("skills")),
+            env_dir: None,
+            exe: None,
             plugin_root: None,
             cwd: t.0.clone(),
             home: None,
@@ -1098,6 +1153,8 @@ mod tests {
         let f = t.w("f.md", "x");
         let lk = Lookup {
             skills_dir: Some(t.0.join("skills")),
+            env_dir: None,
+            exe: None,
             plugin_root: None,
             cwd: t.0.clone(),
             home: None,
@@ -1142,6 +1199,8 @@ mod tests {
         mk("home/.claude/plugins/a/b/c/d/e/f/skills", "too_deep");
         let lk = Lookup {
             skills_dir: Some(t.0.join("given")),
+            env_dir: None,
+            exe: None,
             plugin_root: Some(t.0.join("root")),
             cwd: t.0.join("cwd"),
             home: Some(t.0.join("home")),
@@ -1197,6 +1256,144 @@ mod tests {
             "{e}"
         );
         assert!(e.contains("--skills-dir"));
+    }
+
+    fn lk_in(t: &Tmp) -> Lookup {
+        Lookup {
+            skills_dir: None,
+            env_dir: None,
+            plugin_root: None,
+            cwd: t.0.join("cwd"),
+            home: Some(t.0.join("home")),
+            exe: None,
+        }
+    }
+
+    fn mk_skill(t: &Tmp, rel: &str, marker: &str) {
+        t.w(
+            &format!("{rel}/demo/SKILL.md"),
+            &skill_text(&format!("```output-check\nline: {marker}\n```")),
+        );
+    }
+
+    fn marker_of(lk: &Lookup) -> String {
+        let p = find_skill("demo", lk).unwrap();
+        let b = parse_blocks(&std::fs::read_to_string(p).unwrap());
+        b[0].lines[0].1.clone()
+    }
+
+    #[test]
+    fn env_folder_comes_right_after_skills_dir() {
+        let t = Tmp::new();
+        mk_skill(&t, "envdir", "env");
+        mk_skill(&t, "root/skills", "root");
+        mk_skill(&t, "cwd/skills", "cwd");
+        std::fs::create_dir_all(t.0.join("cwd")).unwrap();
+        let mut lk = lk_in(&t);
+        lk.plugin_root = Some(t.0.join("root"));
+        assert_eq!(marker_of(&lk), "line: root");
+        lk.env_dir = Some(t.0.join("envdir"));
+        assert_eq!(marker_of(&lk), "line: env");
+        mk_skill(&t, "given", "given");
+        lk.skills_dir = Some(t.0.join("given"));
+        assert_eq!(marker_of(&lk), "line: given");
+    }
+
+    #[test]
+    fn ancestors_of_the_current_folder_are_searched() {
+        let t = Tmp::new();
+        let mut lk = lk_in(&t);
+        lk.cwd = t.0.join("repo/tools/sub");
+        std::fs::create_dir_all(&lk.cwd).unwrap();
+        mk_skill(&t, "repo/plugins/indra/skills", "ancestor_plugins");
+        assert_eq!(marker_of(&lk), "line: ancestor_plugins");
+        std::fs::remove_dir_all(t.0.join("repo/plugins")).unwrap();
+        // a skills folder counts only when it holds the named skill
+        std::fs::create_dir_all(t.0.join("repo/skills/other")).unwrap();
+        assert!(find_skill("demo", &lk).is_err());
+        mk_skill(&t, "repo/skills", "ancestor_skills");
+        assert_eq!(marker_of(&lk), "line: ancestor_skills");
+    }
+
+    #[test]
+    fn ancestors_of_the_executable_are_searched() {
+        let t = Tmp::new();
+        let mut lk = lk_in(&t);
+        std::fs::create_dir_all(&lk.cwd).unwrap();
+        lk.exe = Some(t.0.join("co/tools/indra/target/debug/indra"));
+        mk_skill(&t, "co/plugins/indra/skills", "exe_checkout");
+        assert_eq!(marker_of(&lk), "line: exe_checkout");
+        // only plugins/indra/skills counts for the executable
+        std::fs::remove_dir_all(t.0.join("co/plugins")).unwrap();
+        mk_skill(&t, "co/skills", "exe_skills");
+        assert!(find_skill("demo", &lk).is_err());
+    }
+
+    #[test]
+    fn the_plugin_walk_is_bounded_and_skips_symlinks() {
+        let t = Tmp::new();
+        let lk = lk_in(&t);
+        let plugins = t.0.join("home/.claude/plugins");
+        mk_skill(&t, "home/.claude/plugins/m/p/skills", "walked");
+        assert_eq!(marker_of(&lk), "line: walked");
+        std::fs::remove_dir_all(t.0.join("home/.claude/plugins/m")).unwrap();
+        // five levels below the plugins folder is inside the bound, seven is not
+        mk_skill(&t, "home/.claude/plugins/a/b/c/d/skills", "depth5");
+        assert_eq!(marker_of(&lk), "line: depth5");
+        std::fs::remove_dir_all(plugins.join("a")).unwrap();
+        // more than 2000 folders to visit before the skill: not found
+        for i in 0..2100 {
+            std::fs::create_dir_all(plugins.join(format!("a{i:05}"))).unwrap();
+        }
+        mk_skill(&t, "home/.claude/plugins/z/skills", "late");
+        assert!(find_skill("demo", &lk).is_err());
+        std::fs::remove_dir_all(plugins.join("z")).unwrap();
+        // a symlinked folder is not followed
+        #[cfg(unix)]
+        {
+            mk_skill(&t, "elsewhere/skills", "linked");
+            std::os::unix::fs::symlink(t.0.join("elsewhere"), plugins.join("link")).unwrap();
+            assert!(find_skill("demo", &lk).is_err());
+        }
+    }
+
+    #[test]
+    fn several_plugin_copies_newest_skill_md_wins() {
+        let t = Tmp::new();
+        let lk = lk_in(&t);
+        mk_skill(&t, "home/.claude/plugins/m/one/skills", "old");
+        mk_skill(&t, "home/.claude/plugins/m/two/skills", "new");
+        let p = |rel: &str| {
+            t.0.join("home/.claude/plugins/m")
+                .join(rel)
+                .join("demo/SKILL.md")
+        };
+        set_mtime(&p("one/skills"), 5_000);
+        set_mtime(&p("two/skills"), 1_000);
+        assert_eq!(marker_of(&lk), "line: old");
+        set_mtime(&p("two/skills"), 9_000);
+        assert_eq!(marker_of(&lk), "line: new");
+    }
+
+    #[test]
+    fn not_found_lists_the_folders_shortened() {
+        let t = Tmp::new();
+        let lk = lk_in(&t);
+        let e = find_skill("demo", &lk).unwrap_err();
+        assert!(
+            e.contains("~/.claude/skills") && e.contains("~/.agents/skills"),
+            "{e}"
+        );
+        assert!(!e.contains(&t.0.join("home").display().to_string()), "{e}");
+        for i in 0..20 {
+            mk_skill(&t, &format!("home/.claude/plugins/p{i}/skills/x"), "m");
+            std::fs::remove_file(
+                t.0.join(format!("home/.claude/plugins/p{i}/skills/x/demo/SKILL.md")),
+            )
+            .unwrap();
+        }
+        let e = find_skill("demo", &lk).unwrap_err();
+        assert!(e.contains("... and "), "{e}");
     }
 
     #[test]

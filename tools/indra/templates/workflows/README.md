@@ -6,6 +6,38 @@ or a repository's `.indra/workflows/<name>.toml`. A template with a `schedule` o
 `[workflow.trigger]` is saved with `enabled = false` unless `--enable` is given, so adopting
 one never starts spending by itself.
 
+## The templates
+
+Every template is saved turned off. "How it starts" is what happens once it is turned on;
+every one can also be run by hand with `indra run <id>`.
+
+| Id | Category | How it starts | What it needs |
+|---|---|---|---|
+| `access-control-map` | appsec | schedule `40 3 1 * *` | the indra plugin; a codebase with HTTP routes; bash (Linux or macOS) |
+| `fix-then-retest` | appsec | by hand | the indra plugin; a review run with verified findings; a git checkout with a clean tree |
+| `nightly-security-review` | appsec | schedule `15 2 * * *` | the indra plugin; a git checkout that is kept up to date |
+| `pr-security-gate` | appsec | webhook `POST /hooks/pr-security-gate` | the indra plugin; indra on the PATH; a git checkout that CI keeps up to date; a secret named hook-pr-gate (24+ characters); bash (Linux or macOS) |
+| `scanner-results-triage` | appsec | new or changed file `scans/*.sarif` | the indra plugin; indra on the PATH; a scanner that writes SARIF into scans/; bash (Linux or macOS) |
+| `weekly-full-review` | appsec | schedule `30 1 * * 1` | the indra plugin; indra on the PATH; a git checkout that is kept up to date; bash (Linux or macOS) |
+| `autopilot-on-request` | automation | by hand | the indra plugin; indra on the PATH |
+| `nightly-autopilot-shift` | automation | schedule `40 23 * * *` | the indra plugin; a data source; indra on the PATH |
+| `detection-gap-review` | detection | schedule `20 6 * * 1` | the indra plugin; indra on the PATH; Sigma rules in detections/ |
+| `detection-rules-ci` | detection | new or changed file `detections/**/*.yml` | indra on the PATH; Sigma rules with fixtures in detections/; bash (Linux or macOS) |
+| `purple-team-loop` | detection | by hand | the indra plugin; a data source; an authorized engagement for anything beyond planning |
+| `disclosure-inbox` | general | new or changed file `disclosures/inbox/*.txt` | the indra plugin; the codebase the reports are about |
+| `incident-kickoff` | incident | by hand | the indra plugin; a data source; indra on the PATH; bash (Linux or macOS) |
+| `post-incident-hardening` | incident | after the workflow `incident-response` ends (success) | the indra plugin; the built-in incident-response workflow (builtins on); bash (Linux or macOS) |
+| `alert-triage-on-high` | soc | new alerts at level 10 or above, checked every 5m | the indra plugin; a data source; indra on the PATH |
+| `ioc-sweep-on-drop` | soc | new or changed file `intel/*.txt` | the indra plugin; a data source; indra on the PATH; bash (Linux or macOS) |
+| `phishing-inbox` | soc | new or changed file `phishing/inbox/*.eml` | the indra plugin; indra on the PATH; a folder reported e-mails are saved in |
+| `soc-handover` | soc | schedule `50 7,15,23 * * *` | the indra plugin; a data source; indra on the PATH; bash (Linux or macOS) |
+| `soc-shift-start` | soc | schedule `45 7 * * 1-5` | the indra plugin; a data source; indra on the PATH; bash (Linux or macOS) |
+| `weekly-threat-hunt` | soc | schedule `20 9 * * 3` | the indra plugin; a data source |
+| `daily-dependency-audit` | supply-chain | schedule `10 5 * * *` | the indra plugin; indra on the PATH; network access to api.osv.dev; bash (Linux or macOS) |
+| `new-cve-response` | supply-chain | webhook `POST /hooks/new-cve-response` | the indra plugin; indra on the PATH; network access to api.osv.dev; a secret named hook-cve (24+ characters) for the webhook |
+
+`indra workflow show <id>` prints the steps; `inputs_hint` in each file says what to set first.
+
 ## One file per template
 
 `<id>.toml`, where `<id>` is the template's id: lower case letters, digits and `-`. The file

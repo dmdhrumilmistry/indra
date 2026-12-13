@@ -885,7 +885,9 @@ fn check_finding(
         }
         None => c.err(stage, file, idr, format!("{who}: field 'evidence' must be a non-empty string: paste the vulnerable line(s) from the cited file, found {}", show(v.get("evidence")))),
     }
-    if hunt {
+    // An imported finding (it carries `scanner`) often has no flow: the
+    // verifier writes the trace, so it is checked at the verify stage instead.
+    if hunt && !v.get("scanner").map(Value::is_object).unwrap_or(false) {
         match v.get("data_flow") {
             Some(Value::Array(a)) if !a.is_empty() => {
                 if a.iter().any(|s| !s.is_object()) {
@@ -1115,6 +1117,23 @@ fn candidate_ids(c: &mut Ctx) -> Vec<String> {
     v
 }
 
+/// The ids in findings.jsonl that carry a `scanner` object (imported ones).
+fn scanner_ids(c: &Ctx) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if let Ok(t) = std::fs::read_to_string(c.path("findings.jsonl")) {
+        for line in t.lines() {
+            if let Ok(x) = serde_json::from_str::<Value>(line.trim()) {
+                if x.get("scanner").map(Value::is_object).unwrap_or(false) {
+                    if let Some(id) = x.get("id").and_then(Value::as_str) {
+                        out.insert(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn chain(c: &mut Ctx) {
     const S: &str = "chain";
     let f = "chains.md";
@@ -1164,6 +1183,7 @@ fn verify(c: &mut Ctx) {
             });
         }
     }
+    let imported = scanner_ids(c);
     let dup_re =
         Regex::new(r"(?i)^duplicate of (SH-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]{3,})").expect("regex");
     for (n, v) in &rows {
@@ -1200,6 +1220,13 @@ fn verify(c: &mut Ctx) {
                 }
             }
         } else if status == "verified" || status == "needs-runtime" {
+            let empty_flow = !matches!(v.get("data_flow"), Some(Value::Array(a)) if !a.is_empty());
+            if empty_flow
+                && (imported.contains(&id)
+                    || v.get("scanner").map(Value::is_object).unwrap_or(false))
+            {
+                c.warn(S, f, &id, format!("{who}: field 'data_flow' is missing or empty on a finding imported from a scanner: the verifier must write the trace, each hop from source to sink as {{\"file\", \"line\", \"note\"}}"));
+            }
             let cv = v.get("cvss");
             let info = v.get("severity").and_then(Value::as_str) == Some("info");
             match cv {
@@ -1887,6 +1914,66 @@ mod tests {
         assert!(has(&m, "SH-AUTH-009, which is not in findings.jsonl"));
         std::fs::remove_file(t.run().join("chains.md")).unwrap();
         assert!(has(&msgs(&t, Stage::Chain), "chains.md is missing"));
+    }
+
+    #[test]
+    fn imported_findings_need_the_flow_at_verify_not_at_hunt() {
+        let flow_warn = "field 'data_flow' is missing or empty";
+        // without `scanner`: warned at hunt, as before
+        let t = good();
+        let mut f = finding("candidate");
+        f.as_object_mut().unwrap().remove("data_flow");
+        t.w("findings.jsonl", &jl(&[f.clone()]));
+        assert!(has(&msgs(&t, Stage::Hunt), flow_warn));
+        // with `scanner`: no warning at hunt
+        f["scanner"] = json!({"tool": "Semgrep", "rule": "r1"});
+        t.w("findings.jsonl", &jl(&[f]));
+        assert!(
+            !has(&msgs(&t, Stage::Hunt), flow_warn),
+            "{:?}",
+            msgs(&t, Stage::Hunt)
+        );
+        // verify: a verified record with no flow is warned about
+        let mut v = verified("verified");
+        v.as_object_mut().unwrap().remove("data_flow");
+        t.w("verified.jsonl", &jl(&[v.clone()]));
+        let m = msgs(&t, Stage::Verify);
+        assert!(
+            m.iter().any(
+                |x| x.starts_with("warning") && x.contains("the verifier must write the trace")
+            ),
+            "{m:?}"
+        );
+        // needs-runtime is warned too; false-positive is not
+        v["status"] = json!("needs-runtime");
+        t.w("verified.jsonl", &jl(&[v.clone()]));
+        assert!(has(
+            &msgs(&t, Stage::Verify),
+            "the verifier must write the trace"
+        ));
+        v["status"] = json!("false-positive");
+        v["verification"] =
+            json!({"verdict": "refuted", "rationale": "Guarded at app/server.py:5."});
+        t.w("verified.jsonl", &jl(&[v]));
+        assert!(!has(
+            &msgs(&t, Stage::Verify),
+            "the verifier must write the trace"
+        ));
+        // a flow written by the verifier clears it
+        t.w("verified.jsonl", &jl(&[verified("verified")]));
+        assert!(!has(
+            &msgs(&t, Stage::Verify),
+            "the verifier must write the trace"
+        ));
+        // a finding without `scanner` is not warned at verify
+        let t = good();
+        let mut v = verified("verified");
+        v.as_object_mut().unwrap().remove("data_flow");
+        t.w("verified.jsonl", &jl(&[v]));
+        assert!(!has(
+            &msgs(&t, Stage::Verify),
+            "the verifier must write the trace"
+        ));
     }
 
     #[test]

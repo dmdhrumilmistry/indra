@@ -1,0 +1,58 @@
+# Fix chosen findings of a review run, then retest each one.
+[template]
+title = "Fix findings, then retest"
+category = "appsec"
+summary = "By hand: fix chosen verified findings of a review run at the root cause, with regression tests, on a new branch; then retest every one of them and record whether it is closed."
+needs = ["the indra plugin", "a review run with verified findings", "a git checkout with a clean tree"]
+inputs_hint = "Run it from the console or with indra run fix-then-retest. Give the run id (the folder name under .security-harness/) and the finding ids, comma-separated. Nothing is pushed."
+
+[[workflow]]
+name = "fix-then-retest"
+description = "Fix verified findings of a run on a new branch, then retest each"
+budget_usd = 15.0
+harness = "indra"
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "run"
+label = "Review run"
+kind = "text"
+required = true
+pattern = '[A-Za-z0-9._/~:-]{1,300}'
+placeholder = "run-20261201-101500"
+help = "The review run whose verified.jsonl holds the findings."
+
+[[workflow.input]]
+name = "findings"
+label = "Finding ids"
+kind = "text"
+required = true
+pattern = '[A-Za-z0-9_-]{1,40}(,[A-Za-z0-9_-]{1,40}){0,19}'
+placeholder = "SH-SQLI-001,SH-XSS-002"
+help = "Comma-separated; each is retested after the fix."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "fix"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-fix"
+prompt = "run:{input.run} finding:{input.findings}"
+
+[[workflow.task]]
+id = "retest"
+needs = ["fix"]
+foreach = "{input.findings}"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-retest"
+prompt = "run:{input.run} finding:{item}"

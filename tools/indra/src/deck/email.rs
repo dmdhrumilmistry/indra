@@ -1595,37 +1595,259 @@ const DOC_EXT: &[&str] = &[
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "jpg", "jpeg", "png", "gif",
     "csv", "odt",
 ];
-/// Names of services a display name is often borrowed from.
-const BRANDS: &[&str] = &[
-    "paypal",
-    "microsoft",
-    "office365",
-    "office 365",
-    "outlook",
-    "onedrive",
-    "sharepoint",
-    "apple",
-    "icloud",
-    "amazon",
-    "google",
-    "docusign",
-    "dhl",
-    "fedex",
-    "netflix",
-    "dropbox",
-    "linkedin",
-    "facebook",
-    "instagram",
-    "adobe",
-    "coinbase",
-    "binance",
-    "okta",
-    "github",
-    "zoom",
-    "wells fargo",
-    "bank of america",
-    "hsbc",
+/// A well-known service whose name a display name is often borrowed from.
+struct Brand {
+    /// The name looked for in the display name (lower case).
+    name: &'static str,
+    /// The brand's own domains, as registrable domains: a sender on one of them
+    /// (or a subdomain of one) is genuine.
+    domains: &'static [&'static str],
+    /// The name is also an ordinary word: alone it counts only as the whole
+    /// display name, or with generic words (support, security, ...), or inside
+    /// one of `phrases`.
+    ordinary: bool,
+    phrases: &'static [&'static str],
+}
+
+const MS: &[&str] = &[
+    "microsoft.com",
+    "microsoftonline.com",
+    "office.com",
+    "office365.com",
+    "outlook.com",
+    "live.com",
+    "sharepoint.com",
+    "onedrive.com",
+    "windows.com",
+    "azure.com",
+    "msn.com",
+    "skype.com",
+    "microsoft365.com",
 ];
+const APPLE: &[&str] = &["apple.com", "icloud.com", "me.com", "mac.com", "itunes.com"];
+const AMAZON: &[&str] = &[
+    "amazon.com",
+    "amazon.co.uk",
+    "amazon.de",
+    "amazon.fr",
+    "amazon.it",
+    "amazon.es",
+    "amazon.ca",
+    "amazon.in",
+    "amazon.co.jp",
+    "amazon.com.au",
+    "amazonaws.com",
+    "primevideo.com",
+    "audible.com",
+];
+const GOOGLE: &[&str] = &[
+    "google.com",
+    "gmail.com",
+    "googlemail.com",
+    "youtube.com",
+    "withgoogle.com",
+    "googlegroups.com",
+    "google.co.uk",
+    "g.co",
+    "goo.gl",
+];
+const META: &[&str] = &[
+    "facebook.com",
+    "facebookmail.com",
+    "instagram.com",
+    "meta.com",
+    "fb.com",
+];
+const CHASE: &[&str] = &["chase.com", "jpmorganchase.com", "jpmorgan.com"];
+
+const fn brand(name: &'static str, domains: &'static [&'static str]) -> Brand {
+    Brand {
+        name,
+        domains,
+        ordinary: false,
+        phrases: &[],
+    }
+}
+const fn word(
+    name: &'static str,
+    domains: &'static [&'static str],
+    phrases: &'static [&'static str],
+) -> Brand {
+    Brand {
+        name,
+        domains,
+        ordinary: true,
+        phrases,
+    }
+}
+
+/// Names of services a display name is often borrowed from.
+const BRANDS: &[Brand] = &[
+    brand(
+        "paypal",
+        &[
+            "paypal.com",
+            "paypal.me",
+            "paypal.co.uk",
+            "paypal.de",
+            "paypal.fr",
+        ],
+    ),
+    brand("microsoft", MS),
+    brand("office365", MS),
+    brand("office 365", MS),
+    brand("onedrive", MS),
+    brand("sharepoint", MS),
+    brand("apple", APPLE),
+    brand("icloud", APPLE),
+    brand("amazon", AMAZON),
+    brand("google", GOOGLE),
+    brand("docusign", &["docusign.com", "docusign.net"]),
+    brand(
+        "dhl",
+        &[
+            "dhl.com",
+            "dhl.de",
+            "dhl.co.uk",
+            "dhl.fr",
+            "dhl.it",
+            "dhl.es",
+        ],
+    ),
+    brand("fedex", &["fedex.com"]),
+    brand("netflix", &["netflix.com"]),
+    brand("dropbox", &["dropbox.com", "dropboxmail.com"]),
+    brand("linkedin", &["linkedin.com"]),
+    brand("facebook", META),
+    brand("instagram", META),
+    brand("adobe", &["adobe.com", "adobesign.com", "echosign.com"]),
+    brand("coinbase", &["coinbase.com"]),
+    brand("binance", &["binance.com"]),
+    brand("okta", &["okta.com", "oktapreview.com"]),
+    brand("github", &["github.com"]),
+    brand("wells fargo", &["wellsfargo.com", "wf.com"]),
+    brand("bank of america", &["bankofamerica.com", "bofa.com"]),
+    brand(
+        "hsbc",
+        &[
+            "hsbc.com",
+            "hsbc.co.uk",
+            "hsbc.com.hk",
+            "hsbc.ca",
+            "hsbc.com.au",
+        ],
+    ),
+    // Product or bank names that are also ordinary words.
+    word(
+        "zoom",
+        &["zoom.us", "zoom.com", "zoomgov.com"],
+        &["zoom video", "zoom meetings", "zoom communications"],
+    ),
+    word(
+        "outlook",
+        MS,
+        &["microsoft outlook", "outlook.com", "ms outlook"],
+    ),
+    word("teams", MS, &["microsoft teams", "ms teams"]),
+    word("office", MS, &["microsoft office", "ms office"]),
+    word("word", MS, &["microsoft word", "ms word"]),
+    word("excel", MS, &["microsoft excel", "ms excel"]),
+    word("drive", GOOGLE, &["google drive"]),
+    word("meet", GOOGLE, &["google meet"]),
+    word("prime", AMAZON, &["amazon prime", "prime video"]),
+    word(
+        "cash",
+        &["cash.app", "square.com", "squareup.com"],
+        &["cash app"],
+    ),
+    word(
+        "chase",
+        CHASE,
+        &["chase bank", "jpmorgan chase", "chase online"],
+    ),
+];
+
+/// Words that, next to an ordinary-word brand name, make a display name read as
+/// that service's own support or notification sender.
+const GENERIC_NAME_WORDS: &[&str] = &[
+    "support",
+    "security",
+    "team",
+    "account",
+    "service",
+    "services",
+    "billing",
+    "helpdesk",
+    "help",
+    "desk",
+    "alert",
+    "alerts",
+    "notification",
+    "notifications",
+    "admin",
+    "department",
+    "center",
+];
+
+/// The registrable domain: the last two labels, or three under a two-letter
+/// country code with a generic second level (`example.co.uk`).
+fn registrable(domain: &str) -> String {
+    let d = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = d.split('.').collect();
+    let n = labels.len();
+    if n <= 2 {
+        return d;
+    }
+    let take = if labels[n - 1].len() == 2
+        && matches!(
+            labels[n - 2],
+            "co" | "com" | "org" | "net" | "gov" | "edu" | "ac" | "ne" | "or" | "go"
+        ) {
+        3
+    } else {
+        2
+    };
+    labels[n - take..].join(".")
+}
+
+/// True when `phrase` occurs in `low` as whole words.
+fn has_phrase(low: &str, phrase: &str) -> bool {
+    let mut from = 0;
+    while let Some(i) = low[from..].find(phrase) {
+        let start = from + i;
+        let end = start + phrase.len();
+        let before = low[..start].chars().next_back();
+        let after = low[end..].chars().next();
+        let edge = |c: Option<char>| c.map(|c| !c.is_ascii_alphanumeric()).unwrap_or(true);
+        if edge(before) && edge(after) {
+            return true;
+        }
+        from = start + 1;
+        while !low.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    false
+}
+
+/// True when the display name (lower case) names this brand.
+fn names_brand(b: &Brand, low: &str) -> bool {
+    if !b.ordinary {
+        return has_phrase(low, b.name);
+    }
+    if b.phrases.iter().any(|p| has_phrase(low, p)) {
+        return true;
+    }
+    // Exactly that word, plus generic words only.
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.contains(&b.name)
+        && words
+            .iter()
+            .all(|w| *w == b.name || GENERIC_NAME_WORDS.contains(w))
+}
 
 fn extensions(name: &str) -> Vec<String> {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
@@ -1695,16 +1917,13 @@ fn display_spoof(from: &[Addr]) -> Vec<String> {
             }
         }
         let low = a.display.to_ascii_lowercase();
-        let compact_domain: String = real.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let own = registrable(real);
         for b in BRANDS {
-            let bw = format!(r"(?:^|[^a-z0-9]){}(?:[^a-z0-9]|$)", regex::escape(b));
-            let hit = Regex::new(&bw).map(|r| r.is_match(&low)).unwrap_or(false);
-            let key: String = b.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-            if hit && !compact_domain.contains(&key) {
+            if names_brand(b, &low) && (real.is_empty() || !b.domains.contains(&own.as_str())) {
                 ev.push(format!(
                     "the display name '{}' names {} but the sender domain is {}",
                     clip(&a.display, 80),
-                    b,
+                    b.name,
                     if real.is_empty() { "unknown" } else { real }
                 ));
                 break;
@@ -2538,6 +2757,59 @@ Content-Type: text/html; charset=utf-8\r\n\
 
         let r = analyze(b"From: a@example.com\nTo: b@example.com\nReturn-Path: <>\n\nx\n");
         assert!(!has(&r, "return-path-differs"));
+    }
+
+    fn spoofs(from: &str) -> bool {
+        let m = format!("From: {from}\nTo: b@example.com\nSubject: hi\n\nx\n");
+        has(&analyze(m.as_bytes()), "display-name-spoof")
+    }
+
+    #[test]
+    fn brand_names_fire_only_off_the_brands_own_domains() {
+        // genuine senders and ordinary words
+        assert!(!spoofs("Microsoft Outlook <no-reply@microsoft.com>"));
+        assert!(!spoofs("Apple iCloud <noreply@email.apple.com>"));
+        assert!(!spoofs(
+            "Economic Outlook Weekly <news@econ-weekly.example>"
+        ));
+        assert!(!spoofs("Amazon <order@amazon.co.uk>"));
+        assert!(!spoofs("PayPal <service@paypal.com>"));
+        assert!(!spoofs("Google Drive <drive-shares@docs.google.com>"));
+        assert!(!spoofs("Chase Bank <alerts@chase.com>"));
+        assert!(!spoofs("Please chase the invoice <a@corp.example>"));
+        assert!(!spoofs("Office Hours Weekly <a@corp.example>"));
+        assert!(!spoofs("Cash Flow Report <a@corp.example>"));
+        assert!(!spoofs("Word of the Day <a@corp.example>"));
+        assert!(!spoofs("Prime Numbers Club <a@corp.example>"));
+        assert!(!spoofs("Team Meet Notes <a@corp.example>"));
+        // spoofs
+        assert!(spoofs(
+            "Microsoft Outlook <security@outlook-verify.example>"
+        ));
+        assert!(spoofs("PayPal Support <help@paypa1-secure.example>"));
+        assert!(spoofs("Apple <id@apple.com.account-verify.example>"));
+        assert!(spoofs("Google Drive <share@drive-share.example>"));
+        assert!(spoofs("Outlook Support <a@corp.example>"));
+        assert!(spoofs("Teams <a@corp.example>"));
+        assert!(spoofs("Chase <a@corp.example>"));
+        assert!(spoofs("Chase Bank <a@chase-secure.example>"));
+        assert!(spoofs("Cash App <a@corp.example>"));
+        assert!(spoofs("Amazon Prime <a@amazon.example>"));
+        // a lookalike registrable domain is not the brand's domain
+        assert!(spoofs("Microsoft <a@notmicrosoft.com>"));
+        assert!(spoofs("Microsoft <a@microsoft.com.evil.example>"));
+        // the address-in-the-display-name half is unchanged
+        assert!(spoofs("\"billing@bank.example.net\" <x@example.com>"));
+        assert!(!spoofs("\"billing@example.com\" <x@example.com>"));
+    }
+
+    #[test]
+    fn registrable_domains() {
+        assert_eq!(registrable("email.apple.com"), "apple.com");
+        assert_eq!(registrable("apple.com"), "apple.com");
+        assert_eq!(registrable("shop.amazon.co.uk"), "amazon.co.uk");
+        assert_eq!(registrable("a.b.example.org."), "example.org");
+        assert_eq!(registrable("localhost"), "localhost");
     }
 
     fn attachment_msg(name: &str, ctype: &str) -> String {

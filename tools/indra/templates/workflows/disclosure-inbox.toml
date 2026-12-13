@@ -1,0 +1,35 @@
+# A vulnerability report dropped into a folder is assessed and a reply is drafted.
+[template]
+title = "Vulnerability report inbox"
+category = "general"
+summary = "Watch a folder for vulnerability reports from outside (saved as text): each is assessed against the code as valid, invalid, duplicate or needs-info, with evidence, and a reply is drafted. Nothing is sent: a person reviews and answers."
+needs = ["the indra plugin", "the codebase the reports are about"]
+inputs_hint = "Adopt with --target <the codebase>. Save each incoming report as a .txt file in disclosures/inbox/ under it. Assessments and reply drafts go to disclosures/."
+
+[[workflow]]
+name = "disclosure-inbox"
+description = "Assess each new report in disclosures/inbox/ and draft the reply"
+budget_usd = 5.0
+harness = "indra"
+
+[workflow.trigger]
+watch = "disclosures/inbox/*.txt"
+max_per_hour = 6
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "triage"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-disclosure"
+prompt = "triage {trigger.file}"

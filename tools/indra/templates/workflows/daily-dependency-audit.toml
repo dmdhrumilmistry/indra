@@ -1,0 +1,41 @@
+# Known vulnerabilities in the pinned dependencies, every day, decided with evidence.
+[template]
+title = "Daily dependency audit"
+category = "supply-chain"
+summary = "Every day, look up known vulnerabilities for a codebase's pinned packages. Only when something high or critical is listed does an agent decide, with evidence, which ones affect this code and write an upgrade plan."
+needs = ["the indra plugin", "indra on the PATH", "network access to api.osv.dev", "bash (Linux or macOS)"]
+inputs_hint = "Adopt with --target <the codebase>. Package names and versions are sent to api.osv.dev. Reports go to dependencies/ under the target. No manifest or lockfile is changed."
+
+[[workflow]]
+name = "daily-dependency-audit"
+description = "Every day at 05:10: indra deps audit, then decisions and an upgrade plan when needed"
+schedule = "10 5 * * *"
+budget_usd = 4.0
+harness = "indra"
+
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+# Exit 1 when a vulnerability is high or critical; that only decides whether the agent runs.
+[[workflow.task]]
+id = "lookup"
+target = "{input.target}"
+run = '''mkdir -p dependencies && indra deps audit . --fail-on high --out dependencies/.latest-osv.json'''
+allow_failure = true
+
+[[workflow.task]]
+id = "audit"
+needs = ["lookup"]
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-dependency-audit"
+prompt = "{target}"
+when = "lookup.failed"

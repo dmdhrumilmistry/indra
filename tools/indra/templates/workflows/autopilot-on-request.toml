@@ -1,0 +1,83 @@
+# Say what you want in plain words; autopilot picks the skills and runs them.
+[template]
+title = "Autopilot on request"
+category = "automation"
+summary = "By hand: say what you want in plain words. Autopilot picks the flow, runs the skills one after another, checks each result and writes one report and a handover. Use dry run to see the plan first."
+needs = ["the indra plugin", "indra on the PATH"]
+inputs_hint = "Run it by hand. The request is your own words; a data source is only needed for log work (source:<name>). Tick dry run the first time."
+
+[[workflow]]
+name = "autopilot-on-request"
+description = "One request in plain words, carried out by sh-autopilot"
+budget_usd = 20.0
+harness = "indra"
+
+[[workflow.input]]
+name = "request"
+label = "What do you want"
+kind = "text"
+required = true
+pattern = '[^\x00-\x1f]{3,400}'
+placeholder = "review this codebase and tell me what to fix first"
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+
+[[workflow.input]]
+name = "siem"
+label = "Data source"
+kind = "text"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+placeholder = "optional: source:wazuh"
+help = "A data source from MCP & tools, written source:<name>."
+
+[[workflow.input]]
+name = "flow"
+label = "Flow"
+kind = "choice"
+default = ""
+options = [
+  { value = "", label = "pick for me" },
+  { value = "flow:everything", label = "everything" },
+  { value = "flow:review", label = "review" },
+  { value = "flow:fix", label = "fix" },
+  { value = "flow:harden", label = "harden" },
+  { value = "flow:shift", label = "shift" },
+  { value = "flow:alert", label = "alert" },
+  { value = "flow:incident", label = "incident" },
+  { value = "flow:rules", label = "rules" },
+  { value = "flow:coverage", label = "coverage" },
+  { value = "flow:hunt", label = "hunt" },
+]
+
+[[workflow.input]]
+name = "dry_run"
+label = "Dry run: only write the plan"
+kind = "bool"
+when_true = "dry-run"
+
+[[workflow.input]]
+name = "ask"
+label = "Questions"
+kind = "choice"
+default = "ask:gates"
+options = [
+  { value = "ask:gates", label = "at the gates (default)" },
+  { value = "ask:never", label = "never: take every default" },
+  { value = "ask:always", label = "always" },
+]
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "autopilot"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-autopilot"
+prompt = "{input.request} {target} {input.siem} {input.flow} {input.dry_run} {input.ask}"
