@@ -1,5 +1,177 @@
 /* The Detections page (pages/detections.js). Everything here is scoped under
    .pg-detections (set on <main> while the page shows) and uses the colour
-   variables from style.css, so the light and dark themes both work. */
-.pg-detections .stub { max-width: 680px; }
-.pg-detections .stub p { margin: 0 0 10px; }
+   variables from style.css, so the light and dark themes both work. Colour
+   is never the only signal: every pill and box also says what it means. */
+.pg-detections .det-bar { margin: -4px 0 16px; gap: 10px 16px; }
+.pg-detections .det-inline { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.pg-detections .det-inline input, .pg-detections .det-inline select { color: var(--fg); }
+.pg-detections .det-folder input { width: 180px; font-family: var(--mono); font-size: 12.5px; }
+.pg-detections .det-inline > span { white-space: nowrap; }
+.pg-detections .det-nowrap { white-space: nowrap; }
+/* A table scrolls inside its own box, never the page. */
+.pg-detections .ui-table > div { min-width: 0; }
+.pg-detections .bad-text { color: var(--bad); }
+.pg-detections h4 { margin: 14px 0 6px; font-size: 13.5px; }
+.pg-detections .det-card { margin: 0 0 14px; }
+.pg-detections .det-card > h3:first-child { margin-top: 0; }
+.pg-detections .det-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.pg-detections .det-two > .det-card { margin-bottom: 14px; }
+
+/* Progress while the server works. */
+.pg-detections .det-progress { display: flex; align-items: center; gap: 8px; padding: 10px 0; font-size: 13px; }
+.pg-detections .det-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: det-spin .8s linear infinite; flex: none; }
+.pg-detections .det-secs { font-variant-numeric: tabular-nums; min-width: 3ch; }
+@keyframes det-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pg-detections .det-spin { animation: none; border-top-color: var(--line); border-right-color: var(--accent); } }
+
+/* Stats and pills. */
+.pg-detections .det-stats { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); margin: 0 0 14px; }
+.pg-detections .det-stats .stat.det-ok b { color: var(--ok); }
+.pg-detections .det-stats .stat.det-warn b { color: var(--warn); }
+.pg-detections .det-stats .stat.det-bad b { color: var(--bad); }
+.pg-detections .pill.det-tech { font-size: 11.5px; padding: 1px 7px; word-break: normal; }
+.pg-detections .pill.det-kind { color: var(--q); font-size: 11.5px; }
+.pg-detections .pill.det-level { text-transform: lowercase; }
+
+/* The rules table. */
+.pg-detections .ui-table-bar select { flex: 0 0 auto; }
+.pg-detections .det-rulecell { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 200px; }
+.pg-detections .det-rulecell > a { font-weight: 600; }
+.pg-detections .det-path { flex-basis: 100%; font-size: 11.5px; word-break: break-all; }
+.pg-detections .det-ls-cell { font-family: var(--mono); font-size: 12px; overflow-wrap: break-word; }
+.pg-detections tr.det-err td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+.pg-detections .det-lintnote .ghost { margin-left: 4px; }
+
+/* The empty state that teaches the layout. */
+.pg-detections .det-teach { max-width: 760px; }
+.pg-detections .det-teach h2 { margin-top: 0; }
+.pg-detections .det-teach p { margin: 0 0 10px; }
+.pg-detections .det-tree { margin: 0 0 14px; white-space: pre; overflow-x: auto; }
+.pg-detections .det-teach .row { margin-bottom: 12px; }
+.pg-detections .det-teach code, .pg-detections .det-preview code { overflow-wrap: anywhere; }
+
+/* One rule. */
+.pg-detections .det-back { margin: 0 0 12px; gap: 12px; }
+.pg-detections .det-back .mono { word-break: break-all; }
+.pg-detections .det-rulehead { margin: 0 0 16px; }
+.pg-detections .det-rulehead h2 { margin: 0 0 8px; font-size: 19px; overflow-wrap: anywhere; }
+.pg-detections .det-desc { margin: 10px 0 0; max-width: 80ch; color: var(--muted); overflow-wrap: anywhere; }
+.pg-detections .det-problems, .pg-detections .det-fails, .pg-detections .det-wanted, .pg-detections .det-plain, .pg-detections .det-newest { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.pg-detections .det-problems li { display: flex; gap: 8px; align-items: baseline; font-size: 13px; overflow-wrap: anywhere; }
+.pg-detections .det-problems .pill { flex: none; }
+.pg-detections .det-clean { margin: 0; font-size: 13px; }
+.pg-detections .det-fails { margin: 8px 0; }
+.pg-detections .det-event { max-height: 140px; margin-top: 4px; }
+.pg-detections .det-fxfiles { margin-top: 10px; display: grid; gap: 6px; }
+.pg-detections .det-fxfiles summary { cursor: pointer; }
+.pg-detections .det-fxfiles pre { margin-top: 6px; max-height: 260px; }
+.pg-detections .det-fxfiles p { margin: 0; }
+/* A rule: its file on the left, what indra makes of it on the right. */
+.pg-detections .det-detail { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; align-items: start; }
+.pg-detections .det-side { position: sticky; top: 70px; }
+.pg-detections .det-yaml .code-wrap { max-height: calc(100vh - 150px); overflow: auto; }
+@media (max-width: 1100px) {
+  .pg-detections .det-detail { grid-template-columns: minmax(0, 1fr); }
+  .pg-detections .det-side { position: static; order: 2; }
+  .pg-detections .det-yaml .code-wrap { max-height: 520px; }
+}
+
+/* A two-way switch (Lucene / SPL, paste / file). */
+.pg-detections .det-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+.pg-detections .det-seg button { border: 0; border-radius: 0; padding: 5px 12px; background: var(--panel); color: var(--muted); }
+.pg-detections .det-seg button + button { border-left: 1px solid var(--line); }
+.pg-detections .det-seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.pg-detections .det-convbar { justify-content: space-between; margin-bottom: 10px; }
+.pg-detections .det-untested { margin: 0 0 8px; color: var(--muted); }
+.pg-detections .det-query { margin: 0 0 10px; display: grid; gap: 6px; }
+.pg-detections .det-query pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; }
+.pg-detections .det-copyrow { justify-content: flex-end; }
+.pg-detections .det-notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+
+/* Backtest. */
+.pg-detections .det-btbar { gap: 10px 16px; margin-bottom: 8px; }
+.pg-detections .det-btbar .ui-picker { flex-wrap: nowrap; }
+.pg-detections .det-btout { margin-top: 6px; }
+.pg-detections .det-bt { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.pg-detections .det-bt:first-of-type { border-top: 0; padding-top: 0; }
+.pg-detections .det-bt > p { margin: 6px 0; }
+.pg-detections .det-perday { margin: 12px 0 8px; }
+.pg-detections .det-perday-head { justify-content: space-between; margin-bottom: 6px; }
+.pg-detections .det-days { display: flex; align-items: flex-end; justify-content: space-between; gap: 2px; height: 72px; padding: 0 0 1px; border-bottom: 1px solid var(--line); }
+.pg-detections .det-days i { flex: 1 1 0; max-width: 40px; min-width: 2px; background: var(--accent); border-radius: 2px 2px 0 0; opacity: .75; }
+.pg-detections .det-days i.peak { opacity: 1; }
+.pg-detections .det-days i.zero { height: 2px; background: var(--line); opacity: 1; }
+.pg-detections .det-axis { display: flex; justify-content: space-between; margin-top: 3px; font-variant-numeric: tabular-nums; }
+/* Time and host on one line, what happened under them at full width. */
+.pg-detections .det-newest li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; align-items: baseline; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.pg-detections .det-newest .det-what { grid-column: 1 / -1; }
+.pg-detections .det-newest li:last-child { border-bottom: 0; }
+.pg-detections .det-what { overflow-wrap: anywhere; word-break: break-word; }
+
+/* Coverage. */
+.pg-detections .det-covbar { margin-bottom: 14px; gap: 10px 14px; }
+.pg-detections .det-want { flex: 1 1 320px; }
+.pg-detections .det-want input { flex: 1 1 auto; font-family: var(--mono); font-size: 12.5px; }
+.pg-detections .det-wanted li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.pg-detections .det-wanted .mono { min-width: 9ch; font-weight: 600; }
+.pg-detections .det-matrix { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 14px 8px; align-items: start; }
+.pg-detections .det-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.pg-detections .det-colhead { background: var(--sunk); border-radius: 6px; padding: 6px 8px; display: grid; gap: 1px; min-height: 52px; align-content: start; }
+.pg-detections .det-colhead b { font-size: 12.5px; line-height: 1.25; }
+.pg-detections .det-gap .det-colhead { background: none; border: 1px dashed var(--line); }
+.pg-detections .det-gap .det-colhead b { color: var(--muted); font-weight: 600; }
+.pg-detections .det-cell { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; display: grid; gap: 1px; line-height: 1.35; color: var(--fg); }
+.pg-detections .det-cell .small { font-size: 11.5px; }
+.pg-detections .det-cell.det-b1 { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.pg-detections .det-cell.det-b2 { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.pg-detections .det-cell.det-b3 { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.pg-detections .det-cell.det-exp { border-style: dashed; border-color: var(--warn); }
+.pg-detections .det-exptag { font-size: 11px; font-weight: 600; color: var(--warn); }
+.pg-detections .det-plain li { overflow-wrap: anywhere; }
+
+/* Noise. */
+.pg-detections .det-pane { display: grid; gap: 8px; margin-bottom: 10px; }
+.pg-detections .det-pane p { margin: 0; }
+.pg-detections .det-pane select { max-width: 100%; }
+.pg-detections textarea.det-paste { width: 100%; min-height: 150px; resize: vertical; font-family: var(--mono); font-size: 12px; white-space: pre; }
+.pg-detections .det-share { display: flex; align-items: center; gap: 8px; min-width: 140px; }
+.pg-detections .det-track { flex: 1 1 80px; height: 8px; background: var(--sunk); border-radius: 4px; overflow: hidden; display: block; }
+.pg-detections .det-track i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.pg-detections .det-hits { align-items: center; justify-content: flex-end; }
+.pg-detections .det-first summary { cursor: pointer; color: var(--accent); }
+.pg-detections .det-first pre { max-width: 520px; max-height: 200px; margin-top: 6px; white-space: pre-wrap; word-break: break-all; }
+
+/* New rule. */
+.pg-detections .det-newcard { max-width: 800px; }
+.pg-detections .det-new { max-width: none; }
+.pg-detections .det-new > p { margin: 0; }
+.pg-detections .det-ls { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; margin: 0; min-width: 0; }
+.pg-detections .det-ls legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+.pg-detections .det-preview { margin: 0; color: var(--muted); }
+.pg-detections .det-or { margin-top: 4px; }
+.pg-detections .det-or .ui-why { display: inline-flex; }
+
+/* The agent dialog (it is outside <main>, so not under .pg-detections). */
+dialog.det-draft form { max-width: none; }
+dialog.det-draft textarea { width: 100%; min-height: 110px; font-family: inherit; font-size: 13.5px; }
+dialog.det-draft .fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+dialog.det-draft input { width: 100%; }
+dialog.det-draft p { margin: 0; }
+
+@media (max-width: 860px) {
+  .pg-detections .det-two { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .pg-detections .det-folder input { width: 100%; }
+  .pg-detections .det-folder { flex: 1 1 100%; }
+  .pg-detections .det-convbar { align-items: flex-start; }
+  .pg-detections .det-matrix { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  /* The rules table keeps what matters most on a phone. */
+  .pg-detections .det-rules th:nth-child(3), .pg-detections .det-rules td:nth-child(3),
+  .pg-detections .det-rules th:nth-child(5), .pg-detections .det-rules td:nth-child(5) { display: none; }
+  .pg-detections .det-rulecell { min-width: 150px; }
+}
+.pg-detections .pill.det-hitpill { font-weight: 600; font-size: 13px; }
+.pg-detections .det-new .fields { align-items: end; }
+.pg-detections .det-new input, .pg-detections .det-new select, dialog.det-draft input, dialog.det-draft form { max-width: none; }
+dialog.det-draft textarea { font-weight: 400; }

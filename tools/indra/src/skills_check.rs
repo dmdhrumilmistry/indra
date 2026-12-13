@@ -679,7 +679,8 @@ fn frontmatter(text: &str) -> Result<(usize, String), String> {
     Err("the frontmatter is not closed: add a line '---' after the last field".into())
 }
 
-fn skill_files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every SKILL.md under `dir`, sorted by path (what `lint` checks).
+pub(crate) fn skill_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };

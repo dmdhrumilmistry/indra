@@ -1,5 +1,176 @@
-/* The Checks page (pages/checks.js). Everything here is scoped under
-   .pg-checks (set on <main> while the page shows) and uses the colour
-   variables from style.css, so the light and dark themes both work. */
-.pg-checks .stub { max-width: 680px; }
-.pg-checks .stub p { margin: 0 0 10px; }
+/* The Checks page (pages/checks.js). The page is scoped under .pg-checks (set
+   on <main> while it shows); the run page panel under .ck-panel (the run page
+   sets no page class); what both show under :is(.pg-checks, .ck-panel). Only
+   the colour variables of style.css are used, so both themes work. */
+
+/* ---- shared: stage chips, problems, CVSS table ---------------------------------- */
+:is(.pg-checks, .ck-panel) .ck-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+:is(.pg-checks, .ck-panel) .ck-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); font-size: 12px; white-space: nowrap; color: var(--muted); }
+:is(.pg-checks, .ck-panel) .ck-chip b { color: var(--fg); font-weight: 600; }
+:is(.pg-checks, .ck-panel) .ck-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+:is(.pg-checks, .ck-panel) .ck-chip.ok i { background: var(--ok); }
+:is(.pg-checks, .ck-panel) .ck-chip.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+:is(.pg-checks, .ck-panel) .ck-chip.warn i { background: var(--warn); }
+:is(.pg-checks, .ck-panel) .ck-chip.warn span { color: var(--warn); }
+:is(.pg-checks, .ck-panel) .ck-chip.bad { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
+:is(.pg-checks, .ck-panel) .ck-chip.bad i { background: var(--bad); }
+:is(.pg-checks, .ck-panel) .ck-chip.bad span { color: var(--bad); }
+:is(.pg-checks, .ck-panel) .ck-chip.idle { border-style: dashed; background: transparent; }
+:is(.pg-checks, .ck-panel) .ck-chip.idle i { background: transparent; border: 1px solid var(--muted); }
+
+/* ui.table is a grid whose implicit column grows to the table's width: keep
+   it to the card so its .tablewrap scrolls instead of the page. */
+:is(.pg-checks, .ck-panel) .ui-table { grid-template-columns: minmax(0, 1fr); }
+:is(.pg-checks, .ck-panel) .ck-more { justify-self: start; margin-top: 2px; }
+:is(.pg-checks, .ck-panel) .ck-problems { display: grid; gap: 4px; margin-top: 12px; }
+:is(.pg-checks, .ck-panel) .ck-stage h4 { margin: 10px 0 6px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+:is(.pg-checks, .ck-panel) .ck-stage ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+:is(.pg-checks, .ck-panel) .ck-prob { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: baseline;
+  padding: 8px 10px; border-radius: 8px; background: var(--sunk); border-left: 3px solid var(--warn); }
+:is(.pg-checks, .ck-panel) .ck-prob.bad { border-left-color: var(--bad); }
+:is(.pg-checks, .ck-panel) .ck-prob .pill { grid-row: span 2; align-self: start; background: var(--panel); }
+:is(.pg-checks, .ck-panel) .ck-where { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; min-width: 0; }
+:is(.pg-checks, .ck-panel) .ck-where:empty { display: none; }
+:is(.pg-checks, .ck-panel) .ck-where code { color: var(--muted); overflow-wrap: anywhere; }
+:is(.pg-checks, .ck-panel) .ck-msg { overflow-wrap: anywhere; font-size: 13px; }
+:is(.pg-checks, .ck-panel) .ck-id { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+:is(.pg-checks, .ck-panel) .ck-fid { display: grid; gap: 1px; min-width: 18ch; }
+:is(.pg-checks, .ck-panel) .ck-vec { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+:is(.pg-checks, .ck-panel) .ck-err { color: var(--bad); font-size: 12px; overflow-wrap: anywhere; }
+:is(.pg-checks, .ck-panel) .ck-sub { margin: 16px 0 8px; font-size: 13px; }
+:is(.pg-checks, .ck-panel) .ck-wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
+:is(.pg-checks, .ck-panel) .ck-cmd { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 6px 6px 6px 10px; border-radius: 8px;
+  background: var(--sunk); min-width: 0; }
+:is(.pg-checks, .ck-panel) .ck-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+
+/* ---- the run page panel --------------------------------------------------------------- */
+.ck-panel { margin: 14px 0; }
+.ck-panel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.ck-panel-head h3 { margin: 0; }
+.ck-panel-head .ui-loading { padding: 0; }
+.ck-panel .ck-sum { font-size: 13px; font-weight: 600; }
+.ck-panel .ck-sum.ok { color: var(--ok); } .ck-panel .ck-sum.warn { color: var(--warn); } .ck-panel .ck-sum.bad { color: var(--bad); }
+.ck-panel .grow { flex: 1 1 0; }
+.ck-panel-body { margin-top: 4px; }
+.ck-panel .ck-foot { margin-top: 12px; }
+.ck-panel .row.ck-sub { margin: 16px 0 8px; gap: 8px; }
+.ck-panel .ck-cli { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+main tr.ck-flash td { animation: ck-flash 2.4s ease-out; }
+@keyframes ck-flash { 0%, 40% { background: var(--accent-soft); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { main tr.ck-flash td { animation: none; background: var(--accent-soft); } }
+
+/* ---- the page ------------------------------------------------------------------------- */
+.pg-checks .ui-tabbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.pg-checks .ck-lead { margin: 0; max-width: 80ch; }
+.pg-checks .ck-bar { gap: 10px 14px; }
+.pg-checks .ck-skipped h3 { margin-top: 0; }
+.pg-checks .ck-skipped .ui-table { margin-top: 12px; }
+.pg-checks .ck-bar input[type=search] { flex: 1 1 220px; max-width: 340px; }
+.pg-checks .ck-runsel { max-width: min(520px, 100%); }
+.pg-checks .ck-out { display: grid; gap: 14px; min-width: 0; }
+.pg-checks .ck-out > h3 { margin: 6px 0 -6px; }
+.pg-checks .ck-empty p { margin: 0 0 8px; }
+.pg-checks .ck-empty p:first-child { color: var(--fg); font-weight: 600; font-size: 15px; }
+.pg-checks .ck-empty .small { max-width: 64ch; margin: 0 auto 14px; }
+.pg-checks .ck-result { display: grid; gap: 12px; }
+.pg-checks .ck-result .ck-problems { margin-top: 0; }
+.pg-checks .ck-result .note { margin: 0; }
+.pg-checks .ck-result .ck-cmd { margin-top: 0; }
+.pg-checks .ck-result-head { gap: 10px; }
+.pg-checks .ck-big { font-size: 18px; font-weight: 650; }
+.pg-checks .ck-big.ok { color: var(--ok); } .pg-checks .ck-big.warn { color: var(--warn); } .pg-checks .ck-big.bad { color: var(--bad); }
+.pg-checks .ck-cvss h3 { margin-top: 0; }
+.pg-checks .ck-h3note { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.pg-checks .ck-actions { gap: 10px; }
+.pg-checks .ck-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.pg-checks .ck-grid h3:first-child { margin-top: 0; }
+.pg-checks .ui-kv code { overflow-wrap: anywhere; }
+
+/* import */
+.pg-checks .ck-import { display: grid; gap: 12px; max-width: 820px; }
+.pg-checks .ck-drop { border: 1.5px dashed var(--line); border-radius: 10px; padding: 22px 16px; text-align: center; cursor: pointer;
+  background: var(--sunk); transition: border-color .12s, background .12s; }
+.pg-checks .ck-drop:hover, .pg-checks .ck-drop.on { border-color: var(--accent); background: var(--accent-soft); }
+.pg-checks .ck-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.pg-checks .ck-files:empty { display: none; }
+.pg-checks .ck-files li { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.pg-checks .ck-files li code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pg-checks .ck-over { color: var(--bad); }
+.pg-checks .ck-how { max-width: 820px; }
+.pg-checks .ck-how > div { display: grid; gap: 0; }
+.pg-checks .ck-how .ck-cmd { margin-top: 8px; }
+
+/* CVSS calculator */
+.pg-checks .ck-calc { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.pg-checks .ck-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.pg-checks .ck-metric { margin: 0; padding: 10px 12px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0;
+  display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; }
+.pg-checks .ck-metric legend { padding: 0 4px; font-size: 13px; }
+.pg-checks .ck-opt { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.pg-checks .ck-opt:hover { background: var(--sunk); }
+.pg-checks .ck-opt:has(input:checked) { background: var(--accent-soft); }
+.pg-checks .ck-opt input { margin: 3px 0 0; accent-color: var(--accent); }
+.pg-checks .ck-optt { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; font-size: 13px; }
+.pg-checks .ck-optt .ck-code { font-family: var(--mono); font-size: 11px; color: var(--muted); align-self: center; }
+.pg-checks .ck-optt .ck-mean { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.pg-checks .ck-side { position: sticky; top: 72px; display: grid; gap: 8px; }
+.pg-checks .ck-side p { margin: 4px 0 0; }
+.pg-checks .ck-score { display: flex; align-items: baseline; gap: 12px; min-height: 52px; }
+.pg-checks .ck-num { font-size: 40px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pg-checks .ck-score.critical .ck-num, .pg-checks .ck-score.high .ck-num { color: var(--bad); }
+.pg-checks .ck-score.medium .ck-num { color: var(--warn); }
+.pg-checks .ck-band { font-size: 13px; text-transform: capitalize; }
+.pg-checks .ck-lbl { font-size: 12px; color: var(--muted); font-weight: 600; margin-top: 4px; }
+.pg-checks .ck-verrow select { padding: 3px 8px; font-size: 12.5px; }
+.pg-checks .ck-vecrow { flex-wrap: nowrap; }
+.pg-checks .ck-vecrow input { flex: 1 1 auto; font-family: var(--mono); font-size: 12px; }
+.pg-checks .ck-vecbox { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.pg-checks .ck-vecout { display: block; background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
+  font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; user-select: all; cursor: text; }
+.pg-checks .ck-perr { color: var(--bad); font-size: 12.5px; overflow-wrap: anywhere; }
+.pg-checks .ck-perr:empty { display: none; }
+
+/* skills */
+.pg-checks .ck-skills { display: grid; gap: 8px; }
+.pg-checks .ck-skill { padding: 0; }
+.pg-checks .ck-skill.bad { border-left: 3px solid var(--bad); }
+.pg-checks .ck-skill > summary { cursor: pointer; padding: 10px 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.pg-checks .ck-skill > summary b { font-family: var(--mono); font-size: 13px; }
+.pg-checks .ck-skillbody { padding: 0 14px 14px; display: grid; gap: 4px; min-width: 0; }
+.pg-checks .ck-skillbody .ck-sub { margin: 10px 0 4px; }
+.pg-checks .ck-skillbody p { margin: 4px 0; }
+.pg-checks .ck-skillbody th, .pg-checks .ck-skillbody td { padding: 5px 10px; }
+.pg-checks .ck-skillbody td.num { width: 5em; color: var(--muted); }
+.pg-checks .ck-lint { margin: 0; padding-left: 18px; font-size: 13px; }
+.pg-checks .ck-lint code { font-size: 11.5px; overflow-wrap: anywhere; }
+
+/* check a report */
+.pg-checks .ck-form { display: grid; gap: 10px; }
+.pg-checks .ck-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.pg-checks .ck-fields label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; min-width: 0; }
+.pg-checks .ck-fields select { width: 100%; }
+.pg-checks .ck-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pg-checks .ck-rules li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 10px; align-items: start; padding: 5px 10px; border-radius: 8px;
+  border-left: 3px solid var(--ok); }
+.pg-checks .ck-rules li.bad { border-left-color: var(--bad); background: var(--sunk); padding: 8px 10px; }
+.pg-checks .ck-rules .pill { background: var(--panel); border: 1px solid var(--line); }
+.pg-checks .ck-rules .pill { justify-content: center; }
+.pg-checks .ck-rulebody { display: grid; gap: 2px; min-width: 0; }
+.pg-checks .ck-rulebody .ck-msg { color: var(--fg); }
+
+/* indicators */
+.pg-checks textarea.ck-ioc { width: 100%; min-height: 140px; resize: vertical; font-family: var(--mono); font-size: 12.5px; }
+
+@media (max-width: 980px) {
+  .pg-checks .ck-calc { grid-template-columns: minmax(0, 1fr); }
+  .pg-checks .ck-side { position: static; order: -1; }
+}
+@media (max-width: 640px) {
+  .pg-checks .ck-fields { grid-template-columns: minmax(0, 1fr); }
+  .pg-checks .ck-metrics { grid-template-columns: minmax(0, 1fr); }
+  .pg-checks .ck-rules li { grid-template-columns: minmax(0, 1fr); }
+  .pg-checks .ck-rules .pill { justify-self: start; }
+  :is(.pg-checks, .ck-panel) .ck-prob { grid-template-columns: minmax(0, 1fr); }
+  :is(.pg-checks, .ck-panel) .ck-prob .pill { grid-row: auto; justify-self: start; }
+}

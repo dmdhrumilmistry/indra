@@ -84,6 +84,12 @@ impl Stage {
     }
 }
 
+/// The stages `all` checks, by name and in order (the console shows a chip
+/// for each).
+pub fn stage_names() -> [&'static str; 7] {
+    ORDER.map(Stage::name)
+}
+
 #[derive(Args)]
 #[command(
     about = "Check a review run's files and say exactly what is missing or wrong",
