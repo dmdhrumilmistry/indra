@@ -49,7 +49,7 @@ it is turned off (enabled = false): check its inputs and trigger, then set enabl
 | `--to repo` | Save as `<target>/.indra/workflows/<name>.toml`, to commit with the repository |
 | `--name NAME` | Save under another name, so one template can be adopted for several codebases |
 | `--enable` | Leave its schedule or trigger on |
-| `--config FILE` | Another config file (it must exist; an empty file is enough) |
+| `--config FILE` | Another config file, to try a template in: created, with its folders, when it does not exist |
 
 Try one by hand, then turn it on:
 
@@ -59,8 +59,12 @@ indra run phishing-inbox                 # once, by hand
 
 Then set `enabled = true` in the file, or flip the switch in the console's **Automations**.
 
-In the console, **Workflows** has the same list as a gallery: pick a category, read what a template
-needs, and **Use this template** asks for the name, where to save it and whether to turn it on.
+In the console, **Workflows > Templates** has the same list as a gallery, one heading per category.
+Each card shows how the template starts, its budget, what it needs and what it asks for (and "already
+added" once a workflow of that name exists); **View TOML** shows the file. **Use this template**
+(admins only) asks for the name, where to save it (indra.toml, or a repository's
+`.indra/workflows/`, to commit) and, for a template that starts by itself, whether to turn it on now.
+It is off unless you tick that. The confirmation offers **Open in the editor** and **Run now**.
 
 ### The 22 templates
 
@@ -93,8 +97,11 @@ runs by hand with `indra run <id>`.
 | `new-cve-response` | supply-chain | webhook `POST /hooks/new-cve-response` | the indra plugin; indra on the PATH; network access to api.osv.dev; a secret named hook-cve (24+ characters) for the webhook |
 
 Each template's `inputs_hint` (printed by `add` and `show`) says what to set before you rely on it.
-`post-incident-hardening` cannot be adopted with `indra workflow add` yet: see the
-[changelog](../../CHANGELOG.md).
+`post-incident-hardening` follows the built-in `incident-response` workflow. A trigger's `after` may
+name any workflow that exists when it runs: a built-in (while `builtins` is not turned off), one in
+`indra.toml` or one saved in a repository; a name that matches none of them is refused. Built-ins
+exist only where indra finds the plugin (a `plugins/indra` folder above the working folder, or an
+installed one): elsewhere the name is accepted but nothing can start the workflow.
 
 There are also built-in workflows that need no adopting and start only by hand, from **Workflows** or
 with `indra run <name>`: among them `autopilot`, `fix-and-retest`, `scanner-triage`,
@@ -225,10 +232,15 @@ printf '%s' 'https://hooks.slack.com/services/...' | indra secret set notify-url
 
 ## Automations
 
-The console's **Automations** view lists every workflow with a schedule or a trigger: on or off, the
-schedule and trigger in words ("every day at 02:15", "when POST /hooks/new-cve-response is called
-with its secret"), last fired, next due, fired this hour, and the last run with its status. An admin
-can turn one on or off there; for a webhook it shows the path and the two header forms.
+The console's **Workflows > Automations** tab lists every workflow with a schedule or a trigger, and
+refreshes every 5 seconds. Each card has a switch (on or off), the schedule and trigger in words
+("every day at 02:15", "when POST /hooks/new-cve-response is called with its secret"), last fired,
+next due, runs this hour, the last run with its status, the budget, the notify setting, and where it
+is saved; a problem (for example a required input an `after` trigger does not get) shows in red. For
+a webhook, **How to call it** shows the path, the two header forms and a `curl` example. Turning one
+on asks first and says what it will start on and the most a run may spend; turning it off is
+immediate. **Edit** opens it in the workflow editor, whose Start block sets how it starts. Only an
+admin can use the switch or **Edit**; everyone else sees the list.
 
 The same list for tools: `GET /api/automations`.
 

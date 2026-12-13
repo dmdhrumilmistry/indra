@@ -255,9 +255,9 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
       [The console's security pages](guides/console-security-pages.md),
       [Workflows and automations](guides/workflows-and-automations.md)
 - [ ] Run the six new skills on a small model again after the instruction fixes
-- [ ] `indra workflow add post-incident-hardening` (refused: the built-in workflow it follows is not
-      seen at adoption)
+- [x] `indra workflow add post-incident-hardening`: an `after` trigger may name a built-in workflow
+      (and `workflow add --config FILE` creates a missing file)
 - [ ] Webhooks for callers on other machines without a reverse proxy
-- [ ] Mask the line after a secret in the evidence of an imported `secrets` finding
+- [x] Mask the line after a secret in the evidence of an imported `secrets` finding
 - [ ] Five advisories in indra's own dependencies that need changes upstream (`bincode`,
       `crypto-bigint`, `curve25519-dalek`, `pin-utils`, `unsafe-libyaml`)

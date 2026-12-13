@@ -1463,10 +1463,24 @@ pub enum WorkflowCmd {
         /// Leave its schedule or trigger on
         #[arg(long)]
         enable: bool,
-        /// Config file (default: ./indra.toml, then ~/.config/indra/indra.toml)
+        /// Config file (default: ./indra.toml, then ~/.config/indra/indra.toml); created when missing
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
     },
+}
+
+/// Create an empty config file (and its folders) when `p` does not exist.
+/// Returns the path when it was created here.
+fn create_config_if_missing(p: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    if p.exists() {
+        return Ok(None);
+    }
+    if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {}", parent.display(), e))?;
+    }
+    std::fs::write(p, "").map_err(|e| format!("cannot create {}: {}", p.display(), e))?;
+    Ok(Some(p.to_path_buf()))
 }
 
 pub fn run_workflow_cmd(a: WorkflowArgs) -> Result<ExitCode, String> {
@@ -1537,6 +1551,12 @@ pub fn run_workflow_cmd(a: WorkflowArgs) -> Result<ExitCode, String> {
                 return Err(format!("--target {}: not a folder", dir.display()));
             }
             let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+            // `--config FILE` names where to save: a missing file (a scratch
+            // one to try a template in) is created, with its folders.
+            let created = match &config {
+                Some(p) => create_config_if_missing(&cwd.join(p))?,
+                None => None,
+            };
             let opts = config::LoadOptions {
                 config,
                 targets: vec![dir.clone()],
@@ -1550,7 +1570,16 @@ pub fn run_workflow_cmd(a: WorkflowArgs) -> Result<ExitCode, String> {
                 target: target.map(|_| dir.clone()),
                 enable,
             };
-            let done = templates::adopt(&opts, &t, &a)?;
+            let done = match templates::adopt(&opts, &t, &a) {
+                Ok(d) => d,
+                Err(e) => {
+                    // Nothing was saved: do not leave the empty file behind.
+                    if let Some(f) = created {
+                        let _ = std::fs::remove_file(f);
+                    }
+                    return Err(e);
+                }
+            };
             println!("saved workflow '{}' to {}", done.name, done.file.display());
             if done.automated && !done.enabled {
                 println!(
@@ -1834,4 +1863,37 @@ pub fn run_secret(a: SecretArgs) -> Result<ExitCode, String> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod workflow_add_tests {
+    use super::*;
+
+    #[test]
+    fn workflow_add_creates_a_missing_config_file() {
+        let base = std::env::temp_dir().join(format!("indra-wfadd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let file = base.join("try").join("deeper").join("indra.toml");
+        // Missing: created with its folders; present: left alone.
+        assert_eq!(create_config_if_missing(&file).unwrap(), Some(file.clone()));
+        assert!(file.is_file());
+        assert_eq!(create_config_if_missing(&file).unwrap(), None);
+        // Adopting into it works, also a template that follows a built-in.
+        let opts = config::LoadOptions {
+            config: Some(file.clone()),
+            targets: vec![base.clone()],
+            bind: None,
+            read_only: false,
+            cwd: base.clone(),
+        };
+        for id in ["phishing-inbox", "post-incident-hardening"] {
+            let t = crate::deck::templates::get(id).unwrap();
+            let a = crate::deck::templates::Adopt::default();
+            crate::deck::templates::adopt(&opts, &t, &a)
+                .unwrap_or_else(|e| panic!("{}: {}", id, e));
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("post-incident-hardening"), "{}", text);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

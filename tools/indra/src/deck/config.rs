@@ -561,8 +561,9 @@ pub fn validate_automation(w: &WorkflowCfg) -> Result<()> {
 
 /// `after` triggers name workflows that exist, and never lead back to the
 /// workflow they start from. Returns the names of those that do not hold,
-/// with why.
-pub fn check_after(workflows: &[WorkflowCfg]) -> Vec<(String, String)> {
+/// with why. `also` names workflows that exist at run time although they are
+/// not in `workflows` (the built-ins, when built-ins are on).
+pub fn check_after(workflows: &[WorkflowCfg], also: &[String]) -> Vec<(String, String)> {
     let mut bad = Vec::new();
     let next = |n: &str| -> Option<String> {
         workflows
@@ -575,7 +576,7 @@ pub fn check_after(workflows: &[WorkflowCfg]) -> Vec<(String, String)> {
         let Some(a) = w.trigger.as_ref().and_then(|t| t.after.as_ref()) else {
             continue;
         };
-        if !workflows.iter().any(|x| &x.name == a) {
+        if !workflows.iter().any(|x| &x.name == a) && !also.contains(a) {
             bad.push((
                 w.name.clone(),
                 format!(
@@ -3325,11 +3326,19 @@ pub fn build_settings(
             }
         }
     }
+    // A built-in is a workflow that exists at run time whenever built-ins are
+    // on, so an `after` trigger may name it even where the plugin that backs
+    // it was not found while loading (the trigger then waits for it).
+    let also: Vec<String> = if file.builtins.unwrap_or(true) {
+        builtin_workflows().into_iter().map(|b| b.name).collect()
+    } else {
+        Vec::new()
+    };
     // An `after` trigger must name a workflow that exists, and the chain
     // must not lead back: in indra.toml that stops the load, in a
     // repository the workflow is set aside with the reason.
     loop {
-        let bad = check_after(&workflows);
+        let bad = check_after(&workflows, &also);
         let Some((name, why)) = bad.into_iter().next() else {
             break;
         };
@@ -4128,13 +4137,13 @@ run = "cat \"$INDRA_TRIGGER_FILE\""
             }),
             ..Default::default()
         };
-        assert!(check_after(&[wf("a", None), wf("b", Some("a"))]).is_empty());
-        let bad = check_after(&[wf("a", None), wf("b", Some("nope"))]);
+        assert!(check_after(&[wf("a", None), wf("b", Some("a"))], &[]).is_empty());
+        let bad = check_after(&[wf("a", None), wf("b", Some("nope"))], &[]);
         assert_eq!(bad.len(), 1);
         assert!(bad[0]
             .1
             .contains("names 'nope', which is not a workflow here"));
-        let bad = check_after(&[wf("a", Some("b")), wf("b", Some("a"))]);
+        let bad = check_after(&[wf("a", Some("b")), wf("b", Some("a"))], &[]);
         assert_eq!(bad.len(), 2);
         assert!(
             bad[0].1.contains("go round in a circle (a -> b -> a)"),
@@ -4157,6 +4166,19 @@ run = "cat \"$INDRA_TRIGGER_FILE\""
         .unwrap();
         let e = build_settings(&opts, None, &f).err().unwrap();
         assert!(e.contains("not a workflow here"), "{}", e);
+        // A built-in counts as a workflow that exists, plugin found or not,
+        // unless built-ins are off.
+        let after_builtin = "[[workflow]]\nname = \"b\"\n[workflow.trigger]\nafter = \"incident-response\"\n[[workflow.task]]\nid = \"s\"\nrun = \"true\"\n";
+        let f: ConfigFile = toml::from_str(after_builtin).unwrap();
+        build_settings(&opts, None, &f).unwrap();
+        let f: ConfigFile =
+            toml::from_str(&format!("builtins = false\n{}", after_builtin)).unwrap();
+        let e = build_settings(&opts, None, &f).err().unwrap();
+        assert!(
+            e.contains("names 'incident-response', which is not a workflow here"),
+            "{}",
+            e
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

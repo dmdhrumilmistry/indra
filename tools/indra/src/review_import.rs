@@ -907,9 +907,10 @@ fn describe_value(v: &str) -> String {
 
 /// The evidence for a `secrets` result, in the form sh-kb-secrets documents:
 /// the cited line(s) with the values masked and described, then the next line
-/// of the file copied exactly (the checker needs one real line of 8 or more
-/// characters; when the next line is shorter, or there is none, the nearest
-/// such line is added). None when the file has no such line.
+/// of the file (masked too when it holds a secret). The checker needs one real
+/// line of 8 or more characters, copied exactly: when the next line is
+/// shorter, holds a secret, or there is none, the nearest clean such line is
+/// added. None when the file has no such line.
 fn secrets_evidence(lines: &[String], rel: &str, start: usize, end: usize) -> Option<String> {
     let last = end
         .max(start)
@@ -917,8 +918,9 @@ fn secrets_evidence(lines: &[String], rel: &str, start: usize, end: usize) -> Op
         .min(lines.len());
     let cut = |l: &str| -> String { l.trim_end().chars().take(EVIDENCE_LINE_CHARS).collect() };
     let long = |l: &str| l.trim().chars().count() >= 8;
-    let mut out = vec![format!("{rel}:{start}")];
-    for l in &lines[start - 1..last] {
+    // A line with its secrets masked and described (a line without one is
+    // just cut to length).
+    let masked = |l: &str| -> String {
         let (m, hidden) = mask_line(l.trim_end());
         let mut m = cut(&m);
         if let Some(v) = hidden.iter().max_by_key(|v| v.chars().count()) {
@@ -933,21 +935,30 @@ fn secrets_evidence(lines: &[String], rel: &str, start: usize, end: usize) -> Op
             };
             m.push_str(&format!("  ({note})"));
         }
-        out.push(m);
+        m
+    };
+    // A line that is safe to copy exactly: long enough and holding no secret
+    // by the same detection.
+    let clean = |l: &str| long(l) && mask_line(l.trim_end()).1.is_empty();
+    let mut out = vec![format!("{rel}:{start}")];
+    for l in &lines[start - 1..last] {
+        out.push(masked(l));
     }
+    // The next line is shown too, and a secret on it (two on adjacent lines)
+    // is masked like the cited one.
     let next = last + 1;
     let mut have_long = false;
     if next <= lines.len() {
         out.push(format!("{rel}:{next}"));
-        out.push(cut(&lines[next - 1]));
-        have_long = long(&lines[next - 1]);
+        out.push(masked(&lines[next - 1]));
+        have_long = clean(&lines[next - 1]);
     }
     if !have_long {
         let near = (1..=3usize).find_map(|d| {
             [last + 1 + d, start.saturating_sub(d)]
                 .into_iter()
                 .filter(|n| *n >= 1 && *n <= lines.len() && !(start..=last).contains(n))
-                .find(|n| long(&lines[n - 1]))
+                .find(|n| clean(&lines[n - 1]))
         })?;
         out.push(format!("{rel}:{near}"));
         out.push(cut(&lines[near - 1]));
@@ -1868,6 +1879,50 @@ mod tests {
             f[0]["evidence"],
             "app/config.py:3\nJWT_SECRET = os.environ.get(\"****\", \"****\")  (2 values masked; longest 32 characters, mixed case and digits)\napp/config.py:4\nJWT_ALGORITHM = \"HS256\""
         );
+        passes(&run, Stage::Hunt);
+    }
+
+    #[test]
+    fn a_secret_on_the_next_line_is_masked_too() {
+        let t = scratch("secrets-adjacent");
+        std::fs::create_dir_all(t.join("app")).expect("mkdir");
+        let one = "Zk3pQ9vXa81LmN04bYtR77sWcD5eHfGu";
+        let two = "Qw8rTy2uIo4pAs6dFg0hJk3lZx9cVb1n";
+        std::fs::write(
+            t.join("app/config.py"),
+            format!(
+                "import os\n\nAWS_KEY = \"{one}\"\nAWS_SECRET = \"{two}\"\n\nDEBUG_MODE = False\n"
+            ),
+        )
+        .expect("write");
+        let doc = json!({
+            "version": "2.1.0",
+            "runs": [{
+                "tool": {"driver": {"name": "gitleaks", "rules": [
+                    {"id": "generic-api-key", "shortDescription": {"text": "Detected a Generic API Key"}}
+                ]}},
+                "results": [{"ruleId": "generic-api-key", "level": "error",
+                    "message": {"text": "generic-api-key has detected secret for file app/config.py."},
+                    "locations": [loc("app/config.py", 3)]}]
+            }]
+        });
+        let input = SarifInput {
+            name: "gitleaks.sarif".into(),
+            text: doc.to_string(),
+        };
+        let sum = import_sarif(&[input], &t, Some("run-20260101-000002")).expect("import");
+        assert_eq!(sum.imported, 1, "{sum:#?}");
+        let run = t.join(".security-harness/run-20260101-000002");
+        let raw = std::fs::read_to_string(run.join("findings.jsonl")).expect("findings");
+        assert!(
+            !raw.contains(one) && !raw.contains(two),
+            "a secret was written: {raw}"
+        );
+        let f = lines(&run);
+        let ev = f[0]["evidence"].as_str().unwrap();
+        assert!(ev.contains("AWS_SECRET = \"****\"  (value masked;"), "{ev}");
+        // one clean real line is still there for the checker
+        assert!(ev.contains("DEBUG_MODE = False"), "{ev}");
         passes(&run, Stage::Hunt);
     }
 

@@ -128,6 +128,10 @@ round of dependency audit changes, have not been run again on a small model yet.
 - **Imported findings** get the missing `data_flow` warning at the verify stage, not at hunt.
 - **E-mail brand rule.** A brand name in a display name counts as spoofing only when the sender is
   not on one of the brand's own domains.
+- **A trigger's `after` may name a built-in workflow** (while `builtins` is on), one in `indra.toml`
+  or one saved in a repository. A name that matches none is still refused.
+- **`indra workflow add <id> --config FILE` creates the file** and its folders when it is missing.
+- **A secret on the line after the cited one is masked too** in the evidence of an imported finding.
 - **`serde_json` and `url` updated** for advisories that `indra deps audit` found in indra itself.
 
 ### Known limits
@@ -137,11 +141,8 @@ round of dependency audit changes, have not been run again on a small model yet.
   `unsafe-libyaml` (through `serde_yaml_ng`).
 - **The webhook answers on loopback only**, like the rest of the console. A caller on another machine
   needs a reverse proxy in front that sets the `Host` header to the address indra listens on.
-- **`post-incident-hardening` cannot be adopted with `indra workflow add` yet.** It is refused with
-  "trigger.after names 'incident-response', which is not a workflow here", both for `--to repo` and
-  for `--to config`: the built-in workflow it follows is not seen at adoption.
-- In an imported `secrets` finding the evidence also quotes the next line of the file as it is.
-- `indra workflow add --config FILE` needs the file to exist (an empty file is enough).
+- A built-in workflow exists only where the plugin is found. A trigger's `after` may name one
+  anyway, but it never fires on a machine without the plugin.
 
 ## v0.22.1
 

@@ -124,17 +124,34 @@ Three things to try:
 
 Per target, every report the skills write: `triage/`, `hunts/`, `incidents/`, `playbooks/`,
 `hardening/`, `fixes/`, `purple/`, `detections/coverage/`, `dependencies/`, `advisories/`,
-`phishing/`, `disclosures/`, `authz/`, and the `REPORT.md` and `HANDOVER.md` of autopilot runs.
+`phishing/`, `disclosures/`, `authz/`, and the `REPORT.md` and `HANDOVER.md` of autopilot runs. The
+reports of a security review run stay under `.security-harness/run-*/reports/`: open those on the
+Results page.
 
 **Needs:** a target in which a skill has written something.
 
+<p align="center"><img src="../../assets/screenshots/reports-list.png" alt="The Reports page: kind chips with counts, the kind and verdict filters, and one row per report with its verdict and check" width="760"></p>
+
 Three things to try:
 
-1. Filter by kind and by verdict to find, say, every e-mail judged `phishing`.
-2. Look at the check column: whether the report passes its skill's `output-check` rules, with the
-   failing rules listed. It is the same check as `indra skills check <skill> <file>`.
-3. Open a report: the Markdown is rendered safely (a model wrote it, so it is treated as text), with
-   a download.
+1. Narrow the list: the chips above the table are the kinds with their counts, **Kind** and
+   **Verdict** are menus (verdicts: Needs action, Look closer, Fine, No verdict, Fails its check),
+   the filter box matches the title, path or verdict word (type `phishing` for the e-mails judged
+   so), and **Clear filters** resets all of them. Click a column heading (Date, Kind, Report,
+   Verdict, Check, Size) to sort.
+2. Look at the **Check** column: whether the report passes its skill's `output-check` rules, how
+   many fail, or "no rules" when its skill declares none for it. It is the same check as
+   `indra skills check <skill> <file>`.
+3. Open a report (click its row). The page has the verdict, the check result and the Markdown
+   rendered safely (a model wrote it, so it is treated as text and its links are shown, not
+   opened). **Source** switches to the raw text, **Download** saves it, a report with companion
+   files (an assessment and its reply draft) has a tab for each, and **Check against another
+   skill** opens **Checks > Check a report** with this report already chosen.
+
+<p align="center"><img src="../../assets/screenshots/reports-open.png" alt="One report opened: its verdict, output check and rendered text, with Download and Check against another skill" width="760"></p>
+
+A report has an address, `#/reports/open/<target number>/<path inside the target, URL-encoded>`, so
+a link from an autopilot run's ledger opens it here.
 
 ## Checks
 
@@ -160,10 +177,22 @@ Three things to try:
 
 ## Workflows: templates and automations
 
-The **Workflows** page has a templates gallery (by category, with what each needs, and **Use this
-template**) and an **Automations** view of every workflow that starts by itself: an on or off switch,
-the schedule and trigger in words, last fired, next due, fired this hour and the last run. See
-[Workflows and automations](workflows-and-automations.md).
+The **Workflows** page has three tabs: **Workflows** (the list, with Run), **Templates** and
+**Automations**.
+
+<p align="center"><img src="../../assets/screenshots/workflows-templates.png" alt="The Templates tab: workflow templates by category, with what each starts on, costs and needs" width="760"></p>
+
+**Templates** is a gallery by category. Each card says how the workflow starts, its budget per run,
+what it needs and what it asks for, with **Use this template** and **View TOML**. Using one asks for
+a name, where to save it (indra.toml, or a repository's `.indra/workflows/`) and, for a template that
+starts by itself, whether to turn it on now (off by default). **Automations** lists every workflow
+with a schedule or a trigger: a switch, the schedule or trigger in words, last fired, next due, runs
+this hour and the last run. See [Workflows and automations](workflows-and-automations.md).
+
+<p align="center"><img src="../../assets/screenshots/workflows-automation.png" alt="The Automations tab: a workflow that starts by itself, with its switch, trigger, last run and budget" width="760"></p>
+
+A viewer or operator sees both tabs with the buttons and switches disabled and the reason beside
+them ("Only an admin can do this."); under `--read-only` they are disabled for everyone.
 
 ## What the pages will not do
 

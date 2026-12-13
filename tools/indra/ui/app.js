@@ -5493,7 +5493,7 @@
         if (!sel && !selEdge) inspect();
       });
       save.disabled = !c.editable; status.textContent = c.editable ? "" : "Read-only: " + c.locked;
-    }).catch(function (e) { inspector.textContent = e.status === 404 ? "This console cannot edit indra.toml." : e.message; });
+    }).catch(function (e) { save.disabled = true; inspector.textContent = e.status === 404 ? "This console cannot edit indra.toml." : e.message; });
   }
 
   // ---- settings: indra.toml, edited here ------------------------------------------
