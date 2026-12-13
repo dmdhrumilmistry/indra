@@ -426,11 +426,15 @@ async fn request(
     body: Option<Body>,
 ) -> Result<String, String> {
     let c = &src.cfg;
-    let url = format!(
-        "{}/{}",
-        c.url.trim_end_matches('/'),
-        path.trim_start_matches('/')
-    );
+    let url = if path.is_empty() {
+        c.url.clone()
+    } else {
+        format!(
+            "{}/{}",
+            c.url.trim_end_matches('/'),
+            path.trim_start_matches('/')
+        )
+    };
     let mut cfg = String::from("silent\nshow-error\nconnect-timeout = 10\nmax-time = 90\n");
     cfg.push_str(&format!(
         "request = {}\nurl = {}\n",
@@ -511,6 +515,24 @@ async fn request(
         ));
     }
     Ok(body.to_string())
+}
+
+/// POST a JSON body to a URL through curl, the way every call here is made
+/// (a workflow's notify webhook, `deck::triggers`). Not a data source: no
+/// credentials go with it and only the status is read back.
+pub async fn post_json(url: &str, body: &Value) -> Result<(), String> {
+    let src = Source {
+        cfg: SiemCfg {
+            name: "notify".into(),
+            kind: "webhook".into(),
+            url: url.to_string(),
+            ..Default::default()
+        },
+        secrets: BTreeMap::new(),
+    };
+    request(&src, "POST", "", Some(Body::Json(body.clone())))
+        .await
+        .map(|_| ())
 }
 
 enum Body {

@@ -72,6 +72,8 @@ enum Cmd {
     Join(deck::cli::JoinArgs),
     /// Run a workflow from indra.toml and follow it here (omit the name to list them)
     Run(deck::cli::RunArgs),
+    /// Workflow templates: list, show, and add one as your own workflow
+    Workflow(deck::cli::WorkflowArgs),
     /// This machine as a node: connect, status, leave (and what the hub runs over SSH)
     Node(deck::cli::NodeArgs),
     /// Secrets for agents' profiles: set (value from stdin), list, rm
@@ -208,6 +210,7 @@ fn main() -> ExitCode {
         Cmd::Init(a) => deck::cli::init(a),
         Cmd::Nodes(a) => deck::cli::run_nodes(a),
         Cmd::Run(a) => deck::cli::run_workflow(a),
+        Cmd::Workflow(a) => deck::cli::run_workflow_cmd(a),
         Cmd::Node(a) => deck::cli::run_node(a),
         Cmd::Join(a) => deck::cli::run_join(a),
         Cmd::Secret(a) => deck::cli::run_secret(a),

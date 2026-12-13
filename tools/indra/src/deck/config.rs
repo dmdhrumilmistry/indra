@@ -199,7 +199,7 @@ pub struct NodeCfg {
     pub ssh_command: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowCfg {
     pub name: String,
@@ -213,6 +213,21 @@ pub struct WorkflowCfg {
     /// Harness whose name is recorded with each task (default: the first).
     #[serde(default)]
     pub harness: Option<String>,
+    /// What all its agents together may spend (US$): told to wrap up at
+    /// 90%, stopped at 100%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+    /// false: its schedule and trigger do not fire (it can still be run by
+    /// hand). Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// What starts it by itself besides a schedule: a new file, alerts, a
+    /// webhook call, or another workflow finishing (`deck::triggers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<TriggerCfg>,
+    /// A POST when a run finishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<NotifyCfg>,
     /// What the person running it fills in; tasks use them as `{input.NAME}`.
     #[serde(default, rename = "input", skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<InputCfg>,
@@ -228,6 +243,373 @@ pub struct WorkflowCfg {
     /// The inputs' values for this run (filled in by `apply_inputs`).
     #[serde(skip)]
     pub values: std::collections::BTreeMap<String, String>,
+}
+
+impl WorkflowCfg {
+    /// Its schedule and trigger may fire (`enabled`, default true).
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+
+    /// It runs by itself: it has a schedule or a trigger.
+    pub fn is_automated(&self) -> bool {
+        self.schedule.is_some() || self.trigger.is_some()
+    }
+}
+
+/// `[workflow.trigger]`: at most one of `watch`, `alerts`, `webhook` and
+/// `after` (see `deck::triggers`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerCfg {
+    /// A glob of files; a new one (once its size is stable) starts a run.
+    /// Relative to the workflow's first target input, else the harness's
+    /// first target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<String>,
+    /// `POST /hooks/<workflow name>` with this secret ("secret:<name>").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook: Option<String>,
+    /// Start when this workflow's run finishes (with the same inputs, by name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// success (default) | failure | always
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_on: Option<String>,
+    /// For watch, alerts and webhook: the most runs it starts in an hour
+    /// (default 6, at most 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_per_hour: Option<u32>,
+    /// Poll a data source for alerts at or above a level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<AlertsCfg>,
+}
+
+/// `alerts = { source = "wazuh", min_level = 10, every = "5m", query = "", cooldown = "1h" }`
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AlertsCfg {
+    /// A data source (`[[tool]]` of a data-source kind), by name.
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_level: Option<u64>,
+    /// How often to search: 1m to 24h (default 5m).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<String>,
+    /// Search terms (or Lucene for Elastic, OpenSearch and Wazuh).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// A group (rule and host) fires at most once per this: 1m to 7d
+    /// (default 1h).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown: Option<String>,
+}
+
+/// `[workflow.notify]`: one POST when a run finishes.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NotifyCfg {
+    /// "secret:<name>": the secret's value is the URL to POST to.
+    pub webhook: String,
+    /// always (default) | failure | success
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+}
+
+pub const TRIGGER_FIELDS: [&str; 4] = ["file", "kind", "source", "count"];
+pub const DEFAULT_MAX_PER_HOUR: u32 = 6;
+pub const DEFAULT_EVERY: &str = "5m";
+pub const DEFAULT_COOLDOWN: &str = "1h";
+
+impl TriggerCfg {
+    /// watch | alerts | webhook | after (the first one set).
+    pub fn kind(&self) -> Option<&'static str> {
+        self.kinds().first().copied()
+    }
+
+    fn kinds(&self) -> Vec<&'static str> {
+        let mut v = Vec::new();
+        if self.watch.is_some() {
+            v.push("watch");
+        }
+        if self.alerts.is_some() {
+            v.push("alerts");
+        }
+        if self.webhook.is_some() {
+            v.push("webhook");
+        }
+        if self.after.is_some() {
+            v.push("after");
+        }
+        v
+    }
+
+    pub fn max_per_hour(&self) -> u32 {
+        self.max_per_hour.unwrap_or(DEFAULT_MAX_PER_HOUR)
+    }
+
+    /// The outcome `after` waits for: success | failure | always.
+    pub fn after_on(&self) -> &str {
+        self.after_on.as_deref().unwrap_or("success")
+    }
+}
+
+impl AlertsCfg {
+    /// How often to poll, in seconds.
+    pub fn every_secs(&self) -> u64 {
+        crate::deck::siem::parse_span(self.every.as_deref().unwrap_or(DEFAULT_EVERY)).unwrap_or(300)
+    }
+    pub fn cooldown_secs(&self) -> u64 {
+        crate::deck::siem::parse_span(self.cooldown.as_deref().unwrap_or(DEFAULT_COOLDOWN))
+            .unwrap_or(3600)
+    }
+}
+
+impl NotifyCfg {
+    /// always | failure | success
+    pub fn on(&self) -> &str {
+        self.on.as_deref().unwrap_or("always")
+    }
+}
+
+/// A value that is filled in when the workflow runs: an input or a trigger
+/// field (so it is not a path yet).
+pub fn templated(s: &str) -> bool {
+    s.contains("{input.") || s.contains("{trigger.")
+}
+
+/// `{trigger.NAME}` references in a text.
+fn trigger_refs(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("{trigger.") {
+        let after = &rest[i + 9..];
+        match after.find('}') {
+            Some(j) => {
+                out.push(after[..j].to_string());
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push(after.chars().take(20).collect());
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The new fields of a workflow: budget, trigger, notify, and the
+/// `{trigger.*}` references in its steps.
+pub fn validate_automation(w: &WorkflowCfg) -> Result<()> {
+    let at = |m: String| format!("workflow '{}': {}", w.name, m);
+    if let Some(b) = w.budget_usd {
+        if !b.is_finite() || b <= 0.0 || b > 10_000.0 {
+            return Err(at("budget_usd must be above 0 and at most 10000".into()));
+        }
+    }
+    let secret_ref = |what: &str, v: &str| -> Result<()> {
+        match crate::deck::secrets::reference(v) {
+            Some(n) => crate::deck::secrets::validate_name(n).map_err(|e| at(format!("{}: {}", what, e))),
+            None => Err(at(format!(
+                "{} must be a secret reference, \"secret:<name>\" (indra secret set <name>), never the value itself",
+                what
+            ))),
+        }
+    };
+    let plain = |what: &str, v: &str, max: usize| -> Result<()> {
+        if v.chars().any(|c| c.is_control()) || v.len() > max {
+            return Err(at(format!(
+                "{} must be one line of at most {} characters",
+                what, max
+            )));
+        }
+        Ok(())
+    };
+    if let Some(t) = &w.trigger {
+        let kinds = t.kinds();
+        if kinds.is_empty() {
+            return Err(at(
+                "[workflow.trigger] needs one of watch, alerts, webhook or after".into(),
+            ));
+        }
+        if kinds.len() > 1 {
+            return Err(at(format!(
+                "[workflow.trigger] may have only one of watch, alerts, webhook and after (it has {})",
+                kinds.join(" and ")
+            )));
+        }
+        if let Some(g) = &t.watch {
+            plain("trigger.watch", g, 300)?;
+            let norm = g.replace('\\', "/");
+            if norm.trim().is_empty()
+                || norm.ends_with('/')
+                || norm.split('/').any(|seg| seg == "..")
+            {
+                return Err(at(
+                    "trigger.watch must be a glob of files, like \"inbox/*.eml\", without '..'"
+                        .into(),
+                ));
+            }
+        }
+        if let Some(a) = &t.alerts {
+            crate::deck::nodes::validate_name(&a.source)
+                .map_err(|e| at(format!("trigger.alerts source: {}", e)))?;
+            let span = |what: &str,
+                        v: &Option<String>,
+                        dflt: &str,
+                        lo: u64,
+                        hi: u64,
+                        words: &str|
+             -> Result<()> {
+                let raw = v.as_deref().unwrap_or(dflt);
+                let n = crate::deck::siem::parse_span(raw)
+                    .map_err(|e| at(format!("trigger.alerts {}: {}", what, e)))?;
+                if n < lo || n > hi {
+                    return Err(at(format!("trigger.alerts {} must be {}", what, words)));
+                }
+                Ok(())
+            };
+            span("every", &a.every, DEFAULT_EVERY, 60, 86_400, "1m to 24h")?;
+            span(
+                "cooldown",
+                &a.cooldown,
+                DEFAULT_COOLDOWN,
+                60,
+                7 * 86_400,
+                "1m to 7d",
+            )?;
+            if let Some(q) = &a.query {
+                plain("trigger.alerts query", q, 500)?;
+            }
+            if a.min_level.is_some_and(|l| l > 1000) {
+                return Err(at("trigger.alerts min_level must be at most 1000".into()));
+            }
+        }
+        if let Some(h) = &t.webhook {
+            secret_ref("trigger.webhook", h)?;
+        }
+        if let Some(a) = &t.after {
+            crate::deck::nodes::validate_name(a)
+                .map_err(|e| at(format!("trigger.after: {}", e)))?;
+            if *a == w.name {
+                return Err(at(
+                    "trigger.after names the workflow itself: it would start itself forever".into(),
+                ));
+            }
+        }
+        if let Some(o) = &t.after_on {
+            if t.after.is_none() {
+                return Err(at("trigger.after_on goes with trigger.after".into()));
+            }
+            if !["success", "failure", "always"].contains(&o.as_str()) {
+                return Err(at(format!(
+                    "trigger.after_on must be success, failure or always, not {:?}",
+                    o
+                )));
+            }
+        }
+        if let Some(n) = t.max_per_hour {
+            if t.after.is_some() {
+                return Err(at(
+                    "trigger.max_per_hour is for watch, alerts and webhook (an after trigger follows its workflow)".into(),
+                ));
+            }
+            if !(1..=60).contains(&n) {
+                return Err(at("trigger.max_per_hour must be 1 to 60".into()));
+            }
+        }
+    }
+    if let Some(n) = &w.notify {
+        secret_ref("notify.webhook", &n.webhook)?;
+        if let Some(o) = &n.on {
+            if !["always", "failure", "success"].contains(&o.as_str()) {
+                return Err(at(format!(
+                    "notify.on must be always, failure or success, not {:?}",
+                    o
+                )));
+            }
+        }
+    }
+    for t in &w.tasks {
+        if let Some(r) = &t.run {
+            if r.contains("{trigger.") {
+                return Err(at(format!(
+                    "task '{}': a command cannot contain {{trigger...}}: use $INDRA_TRIGGER_FILE, $INDRA_TRIGGER_KIND, $INDRA_TRIGGER_SOURCE or $INDRA_TRIGGER_COUNT (environment variables, so no file name can change the command)",
+                    t.id
+                )));
+            }
+        }
+        let fields = [
+            Some(t.prompt.as_str()),
+            Some(t.target.as_str()),
+            t.profile.as_deref(),
+            t.model.as_deref(),
+        ];
+        for f in fields.into_iter().flatten() {
+            for r in trigger_refs(f) {
+                if !TRIGGER_FIELDS.contains(&r.as_str()) {
+                    return Err(at(format!(
+                        "task '{}' uses {{trigger.{}}}: write {{trigger.file}}, {{trigger.kind}}, {{trigger.source}} or {{trigger.count}}",
+                        t.id, r
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `after` triggers name workflows that exist, and never lead back to the
+/// workflow they start from. Returns the names of those that do not hold,
+/// with why.
+pub fn check_after(workflows: &[WorkflowCfg]) -> Vec<(String, String)> {
+    let mut bad = Vec::new();
+    let next = |n: &str| -> Option<String> {
+        workflows
+            .iter()
+            .find(|w| w.name == n)
+            .and_then(|w| w.trigger.as_ref())
+            .and_then(|t| t.after.clone())
+    };
+    for w in workflows {
+        let Some(a) = w.trigger.as_ref().and_then(|t| t.after.as_ref()) else {
+            continue;
+        };
+        if !workflows.iter().any(|x| &x.name == a) {
+            bad.push((
+                w.name.clone(),
+                format!(
+                    "workflow '{}': trigger.after names '{}', which is not a workflow here",
+                    w.name, a
+                ),
+            ));
+            continue;
+        }
+        let mut seen = vec![w.name.clone()];
+        let mut cur = a.clone();
+        loop {
+            if seen.contains(&cur) {
+                if cur == w.name {
+                    bad.push((
+                        w.name.clone(),
+                        format!(
+                            "workflow '{}': its after triggers go round in a circle ({} -> {})",
+                            w.name,
+                            seen.join(" -> "),
+                            cur
+                        ),
+                    ));
+                }
+                break;
+            }
+            seen.push(cur.clone());
+            match next(&cur) {
+                Some(n) => cur = n,
+                None => break,
+            }
+        }
+    }
+    bad
 }
 
 /// One input of a workflow (`[[workflow.input]]`).
@@ -276,8 +658,11 @@ fn is_false(b: &bool) -> bool {
 
 pub const INPUT_KINDS: [&str; 5] = ["text", "choice", "bool", "target", "profile"];
 
-/// The workflows indra brings for its own harness: a pull request review, a
-/// full security review and a threat model. A configured workflow with the same name wins.
+/// The workflows indra brings for its own harness, run on demand: a pull
+/// request review, a full security review, a threat model, autopilot, fix
+/// and retest, scanner triage, a dependency audit, detection rules, alert
+/// triage, incident response and a threat hunt. A configured workflow with
+/// the same name wins.
 pub fn builtin_workflows() -> Vec<WorkflowCfg> {
     #[derive(Deserialize)]
     struct W {
@@ -415,6 +800,321 @@ id = "model"
 target = "{input.target}"
 profile = "{input.profile}"
 prompt = "/sh-threat-model {target} {input.focus}"
+
+[[workflow]]
+name = "autopilot"
+description = "Say what you want in plain words: autopilot picks the flow and runs the skills in order, end to end, with a ledger it can resume"
+harness = "indra"
+[[workflow.input]]
+name = "request"
+label = "What you want"
+kind = "text"
+placeholder = "optional: secure this repo, triage alert 5710, hunt T1059 ..."
+help = "Plain words. Leave empty to let it pick from what it finds."
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+placeholder = "optional: source:wazuh"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+help = "A data source from MCP & tools, written source:<name>. Leave empty to work from the text alone."
+[[workflow.input]]
+name = "flow"
+label = "Flow"
+kind = "choice"
+options = [
+  { value = "", label = "pick for me" },
+  { value = "flow:everything", label = "everything" },
+  { value = "flow:review", label = "review" },
+  { value = "flow:pr", label = "pr" },
+  { value = "flow:threat-model", label = "threat-model" },
+  { value = "flow:fix", label = "fix" },
+  { value = "flow:retest", label = "retest" },
+  { value = "flow:harden", label = "harden" },
+  { value = "flow:shift", label = "shift" },
+  { value = "flow:alert", label = "alert" },
+  { value = "flow:incident", label = "incident" },
+  { value = "flow:rules", label = "rules" },
+  { value = "flow:coverage", label = "coverage" },
+  { value = "flow:hunt", label = "hunt" },
+  { value = "flow:purple", label = "purple" },
+]
+[[workflow.input]]
+name = "dry_run"
+label = "Dry run: only write the plan"
+kind = "bool"
+when_true = "dry-run"
+[[workflow.input]]
+name = "ask"
+label = "Questions"
+kind = "choice"
+default = "ask:gates"
+options = [
+  { value = "ask:gates", label = "at the gates (default)" },
+  { value = "ask:never", label = "never: take every default" },
+  { value = "ask:always", label = "always" },
+]
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "autopilot"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-autopilot {input.request} {target} {input.source} {input.flow} {input.dry_run} {input.ask}"
+
+[[workflow]]
+name = "fix-and-retest"
+description = "Fix verified findings of a review run at the root, with regression tests, then retest each finding"
+harness = "indra"
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+[[workflow.input]]
+name = "run"
+label = "Review run"
+kind = "text"
+required = true
+placeholder = "run-20261201-101500 or a run folder"
+pattern = '[A-Za-z0-9._/~:-]{1,300}'
+help = "The review run whose verified.jsonl holds the findings."
+[[workflow.input]]
+name = "findings"
+label = "Finding ids"
+kind = "text"
+required = true
+placeholder = "SH-SQLI-001,SH-XSS-002"
+pattern = '[A-Za-z0-9_-]{1,40}(,[A-Za-z0-9_-]{1,40}){0,19}'
+help = "Comma-separated finding ids; each is retested after the fix."
+[[workflow.input]]
+name = "branch"
+label = "Work on the current branch (not a new one)"
+kind = "bool"
+when_true = "branch:current"
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "fix"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-fix run:{input.run} finding:{input.findings} {input.branch}"
+[[workflow.task]]
+id = "retest"
+needs = ["fix"]
+foreach = "{input.findings}"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-retest run:{input.run} finding:{item}"
+
+[[workflow]]
+name = "scanner-triage"
+description = "Import a scanner's SARIF (Semgrep, CodeQL, Trivy, Gitleaks...) and give every result its own verdict: verified, false-positive or needs-runtime"
+harness = "indra"
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+[[workflow.input]]
+name = "sarif"
+label = "SARIF file or folder"
+kind = "text"
+required = true
+placeholder = "scans/semgrep.sarif, or run:<run dir> to resume"
+pattern = '[A-Za-z0-9._/~:\\-]{1,300}'
+help = "A path (no spaces), relative to the codebase or absolute."
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "triage"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-scanner-triage {input.sarif} {target}"
+
+[[workflow]]
+name = "dependency-audit"
+description = "Known vulnerabilities in the codebase's pinned dependencies, each decided with evidence (affected or not), and an upgrade plan"
+harness = "indra"
+[[workflow.input]]
+name = "target"
+label = "Codebase"
+kind = "target"
+required = true
+[[workflow.input]]
+name = "advisories"
+label = "Offline advisories"
+kind = "text"
+placeholder = "optional: advisories:<path to OSV JSON>"
+pattern = '(advisories:[A-Za-z0-9._/~:\\-]{1,300})?'
+help = "Leave empty to ask api.osv.dev (package names and versions are sent there)."
+[[workflow.input]]
+name = "fix"
+label = "Upgrade plan"
+kind = "choice"
+options = [
+  { value = "", label = "write the plan (default)" },
+  { value = "fix:none", label = "no plan, only the findings" },
+]
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "audit"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-dependency-audit {target} {input.advisories} {input.fix}"
+
+[[workflow]]
+name = "detection-rules"
+description = "Turn a behaviour, a finding or an ATT&CK technique into a tested Sigma rule with fixtures (never deployed)"
+harness = "indra"
+[[workflow.input]]
+name = "what"
+label = "What to detect"
+kind = "text"
+required = true
+placeholder = "T1059.004 from web servers, a finding id, missed engagement steps ..."
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where the report is written (its triage/, hunts/, incidents/ or detections/ folder)."
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+placeholder = "optional: source:wazuh"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+help = "A data source from MCP & tools, written source:<name>. Leave empty to work from the text alone."
+[[workflow.input]]
+name = "name"
+label = "Rules folder"
+kind = "text"
+placeholder = "optional: name:web-shells"
+pattern = '(name:[A-Za-z0-9._-]{1,64})?'
+help = "The folder under detections/, written name:<folder>."
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "rules"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-detection-rules {input.what} {input.source} {input.name}"
+
+[[workflow]]
+name = "alert-triage"
+description = "Triage an alert, a host, an indicator or a time window from a data source: benign, suspicious or malicious, with the evidence (read-only)"
+harness = "indra"
+[[workflow.input]]
+name = "what"
+label = "What to look at"
+kind = "text"
+required = true
+placeholder = "rule 5710 on web-01 in the last 24h, an IP, a host ..."
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where the report is written (its triage/, hunts/, incidents/ or detections/ folder)."
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+placeholder = "optional: source:wazuh"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+help = "A data source from MCP & tools, written source:<name>. Leave empty to work from the text alone."
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "triage"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-log-triage {input.what} {input.source}"
+
+[[workflow]]
+name = "incident-response"
+description = "Scope an incident, build the timeline, sweep the indicators and write a response plan for humans (advisory: no response action is taken)"
+harness = "indra"
+[[workflow.input]]
+name = "incident"
+label = "Incident"
+kind = "text"
+required = true
+placeholder = "an alert, a report, a host, a triage file, or playbook:<scenario>"
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where the report is written (its triage/, hunts/, incidents/ or detections/ folder)."
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+placeholder = "optional: source:wazuh"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+help = "A data source from MCP & tools, written source:<name>. Leave empty to work from the text alone."
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "respond"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-incident-response {input.incident} {input.source}"
+
+[[workflow]]
+name = "threat-hunt"
+description = "A hypothesis-driven hunt with no alert to start from: baseline, widen, stack-count, and say confirmed, benign or inconclusive (read-only)"
+harness = "indra"
+[[workflow.input]]
+name = "hypothesis"
+label = "Hunt for"
+kind = "text"
+default = "what should we hunt"
+placeholder = "a technique id, an intel report, a vulnerability class"
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "Where the report is written (its triage/, hunts/, incidents/ or detections/ folder)."
+[[workflow.input]]
+name = "source"
+label = "Data source"
+kind = "text"
+placeholder = "optional: source:wazuh"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+help = "A data source from MCP & tools, written source:<name>. Leave empty to work from the text alone."
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+[[workflow.task]]
+id = "hunt"
+target = "{input.target}"
+profile = "{input.profile}"
+prompt = "/sh-threat-hunt {input.hypothesis} {input.source}"
 "##;
 
 /// `{input.NAME}` references in a task.
@@ -1419,6 +2119,7 @@ pub fn validate_workflow(w: &WorkflowCfg, node_names: &[String]) -> Result<()> {
         }
     }
     validate_flow(w).map_err(at)?;
+    validate_automation(w)?;
     if let Some(sc) = &w.schedule {
         crate::deck::cron::Cron::parse(sc).map_err(|e| at(format!("schedule: {}", e)))?;
     }
@@ -2459,7 +3160,9 @@ pub fn build_settings(
     }
     for w in &file.workflow {
         for t in &w.tasks {
-            if t.workflow.is_none() {
+            // `{input.profile}` is checked when the workflow runs.
+            if t.workflow.is_none() && !t.profile.as_deref().is_some_and(|p| p.contains("{input."))
+            {
                 known(
                     &t.profile,
                     &format!("workflow '{}' task '{}'", w.name, t.id),
@@ -2559,7 +3262,7 @@ pub fn build_settings(
         // Local targets are relative to the config file; remote ones are the
         // remote's business. One from an input is resolved when it runs.
         for t in &mut w.tasks {
-            if t.node == crate::deck::nodes::LOCAL && !t.target.contains("{input.") {
+            if t.node == crate::deck::nodes::LOCAL && !templated(&t.target) {
                 t.target = abs(expand(&base, &t.target)).to_string_lossy().into_owned();
             }
         }
@@ -2597,7 +3300,7 @@ pub fn build_settings(
             }
             let mut x = expand_workflow(w, &all_raw, &all_comps)?;
             for t in &mut x.tasks {
-                if t.node == crate::deck::nodes::LOCAL && !t.target.contains("{input.") {
+                if t.node == crate::deck::nodes::LOCAL && !templated(&t.target) {
                     t.target = if t.target.trim().is_empty() {
                         repo.to_string_lossy().into_owned()
                     } else {
@@ -2620,6 +3323,25 @@ pub fn build_settings(
             if !workflows.iter().any(|w| w.name == b.name) {
                 workflows.push(b);
             }
+        }
+    }
+    // An `after` trigger must name a workflow that exists, and the chain
+    // must not lead back: in indra.toml that stops the load, in a
+    // repository the workflow is set aside with the reason.
+    loop {
+        let bad = check_after(&workflows);
+        let Some((name, why)) = bad.into_iter().next() else {
+            break;
+        };
+        let Some(i) = workflows.iter().position(|w| w.name == name) else {
+            break;
+        };
+        match &workflows[i].source {
+            Some(f) => {
+                workflow_errors.push(format!("{}: {}", f.display(), why));
+                workflows.remove(i);
+            }
+            None => return Err(why),
         }
     }
 
@@ -2917,8 +3639,47 @@ needs = ["sub"]
         let b = builtin_workflows();
         assert_eq!(
             b.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
-            vec!["pr-review", "security-review", "threat-model"]
+            vec![
+                "pr-review",
+                "security-review",
+                "threat-model",
+                "autopilot",
+                "fix-and-retest",
+                "scanner-triage",
+                "dependency-audit",
+                "detection-rules",
+                "alert-triage",
+                "incident-response",
+                "threat-hunt"
+            ]
         );
+        // Every built-in runs one of the plugin's skills, on demand.
+        for w in &b {
+            assert!(w.schedule.is_none() && w.trigger.is_none(), "{}", w.name);
+            for t in &w.tasks {
+                let skill = t.prompt.trim_start_matches('/');
+                let skill = skill.split_whitespace().next().unwrap_or("");
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../plugins/indra/skills")
+                    .join(skill)
+                    .join("SKILL.md");
+                assert!(path.is_file(), "{}: no skill {}", w.name, skill);
+            }
+        }
+        // Autopilot: every argument in its place, empty ones dropped.
+        let ap = b.iter().find(|w| w.name == "autopilot").unwrap();
+        let mut g = std::collections::BTreeMap::new();
+        g.insert("target".to_string(), "/code/shop".to_string());
+        g.insert("source".to_string(), "source:wazuh".to_string());
+        g.insert("flow".to_string(), "flow:alert".to_string());
+        g.insert("dry_run".to_string(), "true".to_string());
+        let w = apply_inputs(ap, &g, &[PathBuf::from("/code/shop")], &[]).unwrap();
+        assert_eq!(
+            w.tasks[0].prompt,
+            "/sh-autopilot {target} source:wazuh flow:alert dry-run ask:gates"
+        );
+        g.insert("source".to_string(), "wazuh; rm -rf /".to_string());
+        assert!(apply_inputs(ap, &g, &[PathBuf::from("/code/shop")], &[]).is_err());
         for w in &b {
             validate_inputs(w).unwrap();
             validate_workflow(w, &[]).unwrap();
@@ -3146,6 +3907,256 @@ needs = ["sub"]
         );
         assert!(validate_skill("plugin:skill-1").is_ok());
         assert!(validate_skill("x; rm -rf /").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The fields of a workflow that runs by itself: parsed, checked,
+    /// written back unchanged, and every refusal says why.
+    #[test]
+    fn automation_fields_parse_validate_and_round_trip() {
+        const OK: &str = r#"
+[[workflow]]
+name = "auto"
+budget_usd = 5.0
+enabled = false
+[workflow.trigger]
+alerts = { source = "wazuh", min_level = 10, every = "5m", query = "rule.groups:web", cooldown = "1h" }
+max_per_hour = 6
+[workflow.notify]
+webhook = "secret:notify-url"
+on = "failure"
+[[workflow.task]]
+id = "a"
+target = "/t"
+prompt = "read {trigger.file} ({trigger.count} from {trigger.source}, {trigger.kind})"
+[[workflow.task]]
+id = "b"
+target = "/t"
+run = "cat \"$INDRA_TRIGGER_FILE\""
+"#;
+        let check = |text: &str| -> Result<WorkflowCfg> {
+            let c: ConfigFile = toml::from_str(text).map_err(|e| e.to_string())?;
+            let w = expand_workflow(&c.workflow[0], &c.workflow, &c.component)?;
+            validate_workflow(&w, &[])?;
+            Ok(c.workflow[0].clone())
+        };
+        let w = check(OK).unwrap();
+        assert_eq!(w.budget_usd, Some(5.0));
+        assert!(!w.is_enabled() && w.is_automated());
+        let t = w.trigger.clone().unwrap();
+        assert_eq!(t.kind(), Some("alerts"));
+        let a = t.alerts.clone().unwrap();
+        assert_eq!(
+            (a.every_secs(), a.cooldown_secs(), a.min_level),
+            (300, 3600, Some(10))
+        );
+        assert_eq!(w.notify.as_ref().unwrap().on(), "failure");
+        // Defaults.
+        let d = TriggerCfg {
+            after: Some("x".into()),
+            ..Default::default()
+        };
+        assert_eq!((d.after_on(), d.max_per_hour()), ("success", 6));
+        assert_eq!(NotifyCfg::default().on(), "always");
+        // Written back (a repository file, and indra.toml through confedit)
+        // and read again: the same.
+        let text = toml::to_string(&RepoFile {
+            workflow: vec![w.clone()],
+            component: vec![],
+        })
+        .unwrap();
+        let again = check(&text).unwrap();
+        assert_eq!(
+            (
+                &again.trigger,
+                &again.notify,
+                again.budget_usd,
+                again.enabled
+            ),
+            (&w.trigger, &w.notify, w.budget_usd, w.enabled)
+        );
+        let next = crate::deck::confedit::set_section(
+            "# kept\n",
+            "workflow",
+            &serde_json::to_value(vec![w.clone()]).unwrap(),
+        )
+        .unwrap();
+        assert!(next.contains("# kept"), "{}", next);
+        let cf = crate::deck::confedit::parse(&next).unwrap();
+        assert_eq!(cf.workflow[0].trigger, w.trigger);
+        assert_eq!(cf.workflow[0].notify, w.notify);
+        // A workflow without them writes none of them.
+        let plain = toml::to_string(&RepoFile {
+            workflow: vec![WorkflowCfg {
+                name: "p".into(),
+                ..Default::default()
+            }],
+            component: vec![],
+        })
+        .unwrap();
+        for k in ["budget_usd", "enabled", "trigger", "notify"] {
+            assert!(!plain.contains(k), "{}", plain);
+        }
+        // Each kind of trigger on its own.
+        for trig in [
+            "watch = \"inbox/*.eml\"",
+            "webhook = \"secret:hook-ci\"\nmax_per_hour = 60",
+            "after = \"other\"\nafter_on = \"always\"",
+            "alerts = { source = \"logs\" }",
+        ] {
+            let text = OK.replace(
+                "alerts = { source = \"wazuh\", min_level = 10, every = \"5m\", query = \"rule.groups:web\", cooldown = \"1h\" }\nmax_per_hour = 6",
+                trig,
+            );
+            check(&text).unwrap_or_else(|e| panic!("{}: {}", trig, e));
+        }
+        // Every refusal.
+        let alerts = "alerts = { source = \"wazuh\", min_level = 10, every = \"5m\", query = \"rule.groups:web\", cooldown = \"1h\" }";
+        let both = format!("{}\nmax_per_hour = 6", alerts);
+        for (from, to, why) in [
+            (
+                alerts,
+                "watch = \"a/*.eml\"\nwebhook = \"secret:h\"",
+                "only one of watch, alerts, webhook and after (it has watch and webhook)",
+            ),
+            (
+                alerts,
+                "watch = \"a/*.eml\"\nafter_on = \"success\"",
+                "goes with trigger.after",
+            ),
+            (
+                both.as_str(),
+                "",
+                "needs one of watch, alerts, webhook or after",
+            ),
+            (alerts, "watch = \"../etc/*\"", "without '..'"),
+            (alerts, "watch = \"inbox/\"", "a glob of files"),
+            (
+                "every = \"5m\"",
+                "every = \"30s\"",
+                "every must be 1m to 24h",
+            ),
+            (
+                "every = \"5m\"",
+                "every = \"25h\"",
+                "every must be 1m to 24h",
+            ),
+            ("every = \"5m\"", "every = \"soon\"", "trigger.alerts every"),
+            (
+                "cooldown = \"1h\"",
+                "cooldown = \"8d\"",
+                "cooldown must be 1m to 7d",
+            ),
+            (
+                "source = \"wazuh\"",
+                "source = \"a b\"",
+                "trigger.alerts source",
+            ),
+            (
+                "min_level = 10",
+                "min_level = 5000",
+                "min_level must be at most 1000",
+            ),
+            (
+                "query = \"rule.groups:web\"",
+                "query = \"a\\nb\"",
+                "one line",
+            ),
+            (
+                alerts,
+                "webhook = \"hunter2-the-real-secret-value\"",
+                "must be a secret reference",
+            ),
+            (alerts, "webhook = \"secret:no spaces\"", "trigger.webhook"),
+            (alerts, "after = \"auto\"", "names the workflow itself"),
+            (
+                alerts,
+                "after = \"x\"\nafter_on = \"later\"",
+                "success, failure or always",
+            ),
+            ("max_per_hour = 6", "max_per_hour = 0", "1 to 60"),
+            ("max_per_hour = 6", "max_per_hour = 61", "1 to 60"),
+            (
+                both.as_str(),
+                "after = \"x\"\nmax_per_hour = 2",
+                "is for watch, alerts and webhook",
+            ),
+            (
+                "webhook = \"secret:notify-url\"",
+                "webhook = \"https://hooks.example/x\"",
+                "notify.webhook must be a secret reference",
+            ),
+            (
+                "on = \"failure\"",
+                "on = \"never\"",
+                "notify.on must be always, failure or success",
+            ),
+            (
+                "budget_usd = 5.0",
+                "budget_usd = 0.0",
+                "budget_usd must be above 0",
+            ),
+            ("budget_usd = 5.0", "budget_usd = 20000.0", "at most 10000"),
+            ("{trigger.kind}", "{trigger.body}", "uses {trigger.body}"),
+            (
+                "cat \\\"$INDRA_TRIGGER_FILE\\\"",
+                "cat {trigger.file}",
+                "a command cannot contain {trigger...}",
+            ),
+            (
+                "max_per_hour = 6",
+                "max_per_hour = 6\nfile = \"x\"",
+                "unknown field",
+            ),
+            (
+                "on = \"failure\"",
+                "on = \"failure\"\nurl = \"x\"",
+                "unknown field",
+            ),
+        ] {
+            let text = OK.replace(from, to);
+            assert_ne!(text, OK, "{} not found", from);
+            let e = check(&text).expect_err(why);
+            assert!(e.contains(why), "{}: {}", why, e);
+        }
+        // `after` names a workflow that exists, and no chain leads back.
+        let wf = |name: &str, after: Option<&str>| WorkflowCfg {
+            name: name.into(),
+            trigger: after.map(|a| TriggerCfg {
+                after: Some(a.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(check_after(&[wf("a", None), wf("b", Some("a"))]).is_empty());
+        let bad = check_after(&[wf("a", None), wf("b", Some("nope"))]);
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0]
+            .1
+            .contains("names 'nope', which is not a workflow here"));
+        let bad = check_after(&[wf("a", Some("b")), wf("b", Some("a"))]);
+        assert_eq!(bad.len(), 2);
+        assert!(
+            bad[0].1.contains("go round in a circle (a -> b -> a)"),
+            "{:?}",
+            bad
+        );
+        // In indra.toml it stops the load.
+        let base = std::env::temp_dir().join(format!("indra-after-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let opts = LoadOptions {
+            config: None,
+            targets: vec![base.clone()],
+            bind: None,
+            read_only: false,
+            cwd: base.clone(),
+        };
+        let f: ConfigFile = toml::from_str(
+            "[[workflow]]\nname = \"b\"\n[workflow.trigger]\nafter = \"nope\"\n[[workflow.task]]\nid = \"s\"\nrun = \"true\"\n",
+        )
+        .unwrap();
+        let e = build_settings(&opts, None, &f).err().unwrap();
+        assert!(e.contains("not a workflow here"), "{}", e);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

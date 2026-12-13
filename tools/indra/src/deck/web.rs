@@ -14,7 +14,16 @@
 //!   when they resolve inside a run directory, or (the page APIs in
 //!   `api_*.rs`) inside a harness target's allowed top folders through
 //!   `api_util::confined`; runners come from config only;
-//! - a strict Content-Security-Policy: no inline script, no third parties.
+//! - a strict Content-Security-Policy: no inline script, no third parties;
+//! - one route lives outside `/api` and takes no console token or session:
+//!   `POST /hooks/<workflow>` (`deck::triggers`), for workflows with a
+//!   webhook trigger. It answers only for a workflow whose own secret (at
+//!   least 24 characters, from the secret store) the caller proves, as
+//!   `X-Indra-Token` or GitHub's `X-Hub-Signature-256` HMAC, compared in
+//!   constant time; the body is capped at 256 KB, only declared inputs are
+//!   read from it (checked like a run from the console), runs are capped by
+//!   `max_per_hour`, and every call writes an audit line. The loopback Host
+//!   check and the security headers apply to it as to every route.
 
 use crate::deck::confedit;
 use crate::deck::config::{self, Harness, Settings};
@@ -70,6 +79,8 @@ pub struct App {
     pub engagements: crate::deck::engage::Store,
     /// What earlier reviews proved, per codebase, from triage and retests.
     pub lessons: crate::deck::lessons::Lessons,
+    /// Workflows that start by themselves: what their triggers remember.
+    pub triggers: Arc<crate::deck::triggers::Triggers>,
 }
 
 /// What the console needs to edit the config file and apply the result.
@@ -113,6 +124,7 @@ impl App {
         let enroll = crate::deck::enroll::Keys::open(&settings.data_dir);
         let engagements = crate::deck::engage::Store::open(&settings.data_dir);
         let lessons = crate::deck::lessons::Lessons::open(&settings.data_dir);
+        let triggers = Arc::new(crate::deck::triggers::Triggers::open(&settings.data_dir));
         let data_dir = settings.data_dir.clone();
         let shared = config::Shared::new(settings);
         procs.set_accounts(Arc::new(crate::deck::accounts::Accounts::new(
@@ -137,6 +149,7 @@ impl App {
             enroll,
             engagements,
             lessons,
+            triggers,
         })
     }
 
@@ -2236,9 +2249,12 @@ fn refresh_repo_workflows(app: &App) {
 }
 
 /// Run workflows that have a `schedule` when it comes due (checked every
-/// 15 s, at most once a minute each, in the hub's local time). A run that
-/// cannot start (an input with no default, say) is logged.
+/// 15 s, at most once a minute each, in the hub's local time), and start
+/// the triggers (`deck::triggers`). A run that cannot start (an input with
+/// no default, say) is logged. A workflow with `enabled = false` does not
+/// run by itself.
 pub fn start_scheduler(app: Arc<App>) {
+    crate::deck::triggers::start(app.engine.clone(), app.triggers.clone());
     tokio::spawn(async move {
         let mut last: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
         loop {
@@ -2252,6 +2268,9 @@ pub fn start_scheduler(app: Arc<App>) {
             let when = crate::deck::cron::now_local();
             for w in app.settings().workflows.iter() {
                 let Some(sc) = &w.schedule else { continue };
+                if !w.is_enabled() {
+                    continue;
+                }
                 let Ok(c) = crate::deck::cron::Cron::parse(sc) else {
                     continue;
                 };
@@ -2259,15 +2278,33 @@ pub fn start_scheduler(app: Arc<App>) {
                     continue;
                 }
                 last.insert(w.name.clone(), minute);
-                match app.engine.start_with_inputs(&w.name, &Default::default()) {
-                    Ok(id) => eprintln!(
-                        "indra: started workflow '{}' (#{}) on its schedule",
-                        w.name, id
-                    ),
-                    Err(e) => eprintln!(
-                        "indra: workflow '{}' did not start on its schedule: {}",
-                        w.name, e
-                    ),
+                let trig = workflows::TriggerInfo {
+                    kind: "schedule".into(),
+                    source: sc.clone(),
+                    count: 1,
+                    ..Default::default()
+                };
+                match app
+                    .engine
+                    .start_triggered(&w.name, &Default::default(), Some(trig))
+                {
+                    Ok(id) => {
+                        eprintln!(
+                            "indra: started workflow '{}' (#{}) on its schedule",
+                            w.name, id
+                        );
+                        app.triggers.record(&w.name, id);
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "indra: workflow '{}' did not start on its schedule: {}",
+                            w.name, e
+                        );
+                        app.triggers.set_problem(
+                            &w.name,
+                            Some(format!("did not start on its schedule: {}", e)),
+                        );
+                    }
                 }
             }
         }
@@ -2286,6 +2323,10 @@ async fn workflows_list(State(app): State<Arc<App>>) -> Json<Value> {
             v["source"] = json!(w.source.as_ref().map(|p| p.display().to_string()));
             if let Some(sc) = &w.schedule {
                 v["schedule_text"] = json!(crate::deck::cron::describe(sc));
+            }
+            v["enabled"] = json!(w.is_enabled());
+            if w.trigger.is_some() {
+                v["trigger_text"] = json!(crate::deck::triggers::describe(&app.settings(), w));
             }
             v
         })
@@ -3900,7 +3941,7 @@ async fn node_enrol_status(
 
 // ---- settings (the config file) ------------------------------------------------
 
-fn config_access(app: &App) -> ApiResult<&ConfigAccess> {
+pub(crate) fn config_access(app: &App) -> ApiResult<&ConfigAccess> {
     app.config
         .as_ref()
         .ok_or_else(|| not_found("settings cannot be edited from this console"))
@@ -3977,7 +4018,7 @@ fn write_repo_file(f: &std::path::Path, rf: &config::RepoFile) -> ApiResult<()> 
 }
 
 /// Load the settings again (a repository file changed).
-fn reload_settings(app: &App, c: &ConfigAccess) -> ApiResult<()> {
+pub(crate) fn reload_settings(app: &App, c: &ConfigAccess) -> ApiResult<()> {
     let (current, _) = confedit::read(&c.path).map_err(internal)?;
     let settings = check_config(app, c, &current)?;
     app.settings.set(settings);
@@ -4238,7 +4279,7 @@ fn config_payload(app: &App) -> ApiResult<Value> {
 }
 
 /// Load `text` exactly as `indra serve` would, without writing anything.
-fn check_config(app: &App, c: &ConfigAccess, text: &str) -> ApiResult<Settings> {
+pub(crate) fn check_config(app: &App, c: &ConfigAccess, text: &str) -> ApiResult<Settings> {
     // Checked with the organization's settings around it, as it will load.
     let file = config::parse_layered(text).map_err(|e| bad(format!("not saved: {}", e)))?;
     let mut s = config::build_settings(&c.opts, Some(c.path.clone()), &file)
@@ -5055,6 +5096,11 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::deck::api_deps::routes())
         .merge(crate::deck::api_reports::routes())
         .merge(crate::deck::api_checks::routes())
+        // Templates and automations (Viewer to read, Admin to change).
+        .merge(crate::deck::templates::routes())
+        // Webhook triggers: outside /api, so no console token; each
+        // workflow's own secret instead (see the header).
+        .route("/hooks/{name}", post(crate::deck::triggers::hook))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }

@@ -502,6 +502,15 @@ The console can start programs and rewrite prompts, so it is built like a remote
   `triage/`, ...), through `api_util::confined`: `..`, absolute paths, drive letters and symlinks
   that leave either are refused, and reads are size-capped. The SOC page's API (`/api/soc`) shows
   log data, so it needs an operator even to read.
+- **Webhook triggers are the one route outside `/api`.** `POST /hooks/<workflow>` takes no
+  console token or session: it answers only for a workflow with a webhook trigger whose own
+  secret (from the secret store, at least 24 characters, else the hook is not registered) the
+  caller proves, as `X-Indra-Token` or a GitHub `X-Hub-Signature-256` HMAC, compared in constant
+  time. The body is capped at 256 KB, only declared inputs are read from it (checked like a
+  console run), the rest is kept in a file whose path is all an agent gets, runs are capped by
+  `max_per_hour`, and every call is written to the audit log. The loopback Host check and the
+  security headers apply as to every route; to reach it from outside, put a reverse proxy in
+  front that sets `Host` to the loopback address.
 - **No injected markup.** The UI renders every string with `textContent`, under a strict
   `Content-Security-Policy` with nothing third-party. The terminal page alone allows inline
   styles, which xterm.js (vendored, MIT, served by indra) needs; scripts stay `'self'`.
@@ -1197,6 +1206,8 @@ run = "cargo test 2>&1"
 | `INDRA_ITEM` | the item of a `foreach` copy |
 | `INDRA_OUTPUT_<STEP>`, `INDRA_EXIT_<STEP>`, `INDRA_STATUS_<STEP>` | a finished step's output (last 8000 characters), exit code and state (`-` becomes `_`) |
 | `INDRA_TARGET`, `INDRA_NODE`, `INDRA_WORKFLOW`, `INDRA_STEP` | where and what is running |
+| `INDRA_TRIGGER_FILE`, `INDRA_TRIGGER_KIND`, `INDRA_TRIGGER_SOURCE`, `INDRA_TRIGGER_COUNT` | what started it by itself (see Triggers below; kind `manual` when run by hand) |
+| `INDRA_CONFIG` | on the hub, the config file it loaded (`indra siem ...` in a step reads the same data sources) |
 
 A command cannot contain `{input.}`, `{item}` or `{steps.}`; agent prompts can (`{steps.test.output}`
 writes an earlier step's result into the prompt). A node refuses shell steps with
@@ -1212,6 +1223,69 @@ give required ones a default; a run that cannot start is logged.
 name     = "nightly"
 schedule = "0 2 * * 1-5"                 # 02:00 on weekdays
 ```
+
+**Triggers, budget and notify.** A workflow can also start by itself on a new file, on alerts in
+a data source, on a signed HTTP call, or after another workflow; `enabled = false` stops its
+schedule and trigger alike (it still runs by hand).
+
+```toml
+[[workflow]]
+name       = "phishing-inbox"
+budget_usd = 3.0             # across all its agents: told to wrap up at 90%, stopped at 100% (the run fails)
+enabled    = true            # false: its schedule and trigger do not fire
+
+[workflow.trigger]           # at most one of watch, alerts, webhook, after
+watch = "phishing/inbox/*.eml"   # relative to the first target input's default, else the harness's first target
+# alerts  = { source = "wazuh", min_level = 10, every = "5m", query = "", cooldown = "1h" }
+# webhook = "secret:hook-ci"     # POST /hooks/<workflow name>; the secret must be 24+ characters
+# after   = "security-review"    # when that workflow finishes, with the same inputs by name
+# after_on = "success"           # success (default) | failure | always
+max_per_hour = 10            # watch, alerts and webhook: 1 to 60 (default 6)
+
+[workflow.notify]            # one POST when a run finishes
+webhook = "secret:notify-url"    # the secret's value is the URL (https, or http to this machine)
+on      = "failure"              # always (default) | failure | success
+```
+
+- **watch**: listed every 30 seconds; a new file fires once, when its size has not changed
+  between two polls. Files there when the trigger is first seen never fire, and what fired is
+  remembered in the data folder (`triggers/state.json`), so a restart fires nothing again.
+- **alerts**: every `every` (1m to 24h), one read-only search of the source for events at or
+  above `min_level` since the last poll, grouped by rule and host. A group fires at most once
+  per `cooldown` (1m to 7d); its events are written to a JSON file in the data folder
+  (`triggers/<workflow>/`) and one run starts for it.
+- **webhook**: `POST /hooks/<workflow>` with header `X-Indra-Token: <secret>`, or GitHub's
+  `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>`. Body at most 256 KB; a JSON body may
+  carry `{"inputs": {...}}` (declared inputs only, checked like a run from the console). Answers
+  202 `{"id": <run>, "workflow": <name>}`, 401 on a bad secret, 429 over `max_per_hour`.
+- **after**: starts when the named workflow's run ends as wanted, with that run's inputs by name;
+  a required input it does not get and has no default stops it, and the reason is shown.
+- A run started by a trigger sees `{trigger.file}` (watch: the new file; alerts and webhook: the
+  JSON file indra wrote), `{trigger.kind}`, `{trigger.source}` and `{trigger.count}` in prompts
+  and targets, and `INDRA_TRIGGER_*` in shell steps. Text from logs or a request body never goes
+  into a prompt: only the path of the file that holds it.
+- No run is started twice for the same file or alert group while one is going, and
+  `max_per_hour` caps every watch, alerts and webhook firing.
+- The notify body is `{text, workflow, run, status, steps: [{id, status}], started, ended}`
+  (`text` makes it a Slack incoming webhook): names, states and times only, never agent output
+  or log text. A failed POST is noted on the run and logged, never fatal.
+
+The console's **Automations** (`GET /api/automations`) lists every workflow with a schedule or a
+trigger: on or off, the schedule and trigger in words, last fired, next due, fired this hour and
+the last run.
+
+**Templates.** indra ships reusable workflows (nightly security review, SOC shift start,
+phishing inbox, alert triage on high alerts, ...). None runs until you adopt it:
+
+```bash
+indra workflow templates                 # list them (--json for tools)
+indra workflow show phishing-inbox       # print its TOML
+indra workflow add phishing-inbox --target ~/soc [--to config|repo] [--name NAME] [--enable]
+```
+
+Adopting saves a validated copy to `indra.toml` (or `<target>/.indra/workflows/<name>.toml` with
+`--to repo`); a template with a schedule or trigger is saved with `enabled = false` unless you
+pass `--enable`. See `templates/workflows/README.md` to write one.
 
 **If steps.** An If step runs nothing: it checks a condition and answers `yes` or `no`. A step
 after it says which answer it follows with `branch`; the other side is skipped (without failing

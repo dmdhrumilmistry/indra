@@ -206,6 +206,21 @@ pub fn describe(spec: &str) -> String {
     format!("on the schedule \"{}\"", s)
 }
 
+/// The next time (Unix seconds, on a minute) after `after` that the
+/// schedule matches in the hub's local time, within a year.
+pub fn next_due(spec: &str, after: u64) -> Option<u64> {
+    let c = Cron::parse(spec).ok()?;
+    let mut t = (after / 60 + 1) * 60;
+    for _ in 0..(366 * 24 * 60) {
+        let secs = t as i64;
+        if c.matches(&from_utc(secs + local_offset_secs(secs))) {
+            return Some(t);
+        }
+        t += 60;
+    }
+    None
+}
+
 /// Now, in the hub's local time.
 pub fn now_local() -> When {
     let secs = std::time::SystemTime::now()
@@ -335,5 +350,9 @@ mod tests {
         assert_eq!(describe("*/10 * * * *"), "every 10 minutes");
         assert_eq!(describe("0 8 * * 1"), "every Monday at 08:00");
         assert_eq!(describe("@hourly"), "every hour");
+        // The next run of an hourly schedule is within the hour, on a minute.
+        let n = next_due("17 * * * *", 1_794_749_400).unwrap();
+        assert!(n > 1_794_749_400 && n <= 1_794_749_400 + 3600 && n.is_multiple_of(60));
+        assert!(next_due("not a schedule", 0).is_none());
     }
 }

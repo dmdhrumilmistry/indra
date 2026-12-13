@@ -1,0 +1,44 @@
+# Every e-mail dropped into a folder is triaged as a possible phish.
+[template]
+title = "Phishing inbox"
+category = "soc"
+summary = "Watch a folder for reported e-mails (.eml): each new file is analysed statically and gets a verdict (phishing, suspicious or benign), a report, its indicators and a reply draft."
+needs = ["the indra plugin", "indra on the PATH", "a folder reported e-mails are saved in"]
+inputs_hint = "Adopt with --target <the folder that holds phishing/inbox/>. Save reported e-mails as .eml files in phishing/inbox/; the reports go in phishing/. Optionally set siem to source:<name> to check who else got it."
+
+[[workflow]]
+name = "phishing-inbox"
+description = "Triage each new .eml in phishing/inbox/"
+harness = "indra"
+budget_usd = 3.0
+
+[workflow.trigger]
+watch = "phishing/inbox/*.eml"
+max_per_hour = 10
+
+[[workflow.input]]
+name = "target"
+label = "Work folder"
+kind = "target"
+required = true
+help = "The folder that holds phishing/inbox/ (the reports go in phishing/)."
+
+[[workflow.input]]
+name = "siem"
+label = "Data source"
+kind = "text"
+placeholder = "optional: source:wazuh"
+pattern = '(source:[A-Za-z0-9._-]{1,64})?'
+help = "A data source to check who else got the message, written source:<name>."
+
+[[workflow.input]]
+name = "profile"
+label = "Profile"
+kind = "profile"
+
+[[workflow.task]]
+id = "triage"
+target = "{input.target}"
+profile = "{input.profile}"
+skill = "sh-phishing-triage"
+prompt = "{trigger.file} {input.siem}"

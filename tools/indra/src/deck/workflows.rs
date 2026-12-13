@@ -13,7 +13,12 @@
 //!   - queued tasks start while their node has capacity (`max_parallel`,
 //!     counting every agent on that node, not only this workflow's);
 //!   - a failed task is retried up to `retries` more times;
-//!   - cancel stops running agents and cancels everything not yet started.
+//!   - cancel stops running agents and cancels everything not yet started;
+//!   - with `budget_usd`, what its agents spent together is counted: at 90%
+//!     the running agents are told to wrap up, at 100% they are stopped and
+//!     the run fails (each agent is also capped at what is left);
+//!   - when it finishes, `[workflow.notify]` is sent and whoever listens
+//!     (the `after` triggers) hears of it.
 
 use crate::deck::config::{self, TaskCfg, WorkflowCfg};
 use crate::deck::nodes::LOCAL;
@@ -94,6 +99,59 @@ impl TaskRun {
     }
 }
 
+/// What started a run by itself (`deck::triggers`): its kind, where it came
+/// from, and the file that holds what it brought. Never log text itself.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct TriggerInfo {
+    /// watch | alerts | webhook | after | schedule
+    pub kind: String,
+    /// The data source (alerts), the workflow it followed (after),
+    /// "webhook", or the watched folder (watch).
+    pub source: String,
+    /// The new file (watch), or the JSON file indra wrote with the events
+    /// or the request body (alerts, webhook).
+    pub file: String,
+    /// How many events (alerts); 1 otherwise.
+    pub count: u64,
+    /// The file or alert group it is for: one run at a time per key.
+    #[serde(skip)]
+    pub key: String,
+}
+
+impl TriggerInfo {
+    /// What `{trigger.NAME}` becomes; a run started by hand has kind
+    /// "manual" and nothing else.
+    fn fields(t: Option<&TriggerInfo>) -> [(&'static str, String); 4] {
+        match t {
+            Some(t) => [
+                ("file", t.file.clone()),
+                ("kind", t.kind.clone()),
+                ("source", t.source.clone()),
+                ("count", t.count.to_string()),
+            ],
+            None => [
+                ("file", String::new()),
+                ("kind", "manual".into()),
+                ("source", String::new()),
+                ("count", "0".into()),
+            ],
+        }
+    }
+}
+
+/// `{trigger.*}` filled in, in every step's prompt and target.
+pub fn fill_trigger(mut wf: WorkflowCfg, t: Option<&TriggerInfo>) -> WorkflowCfg {
+    let fields = TriggerInfo::fields(t);
+    for task in &mut wf.tasks {
+        for (k, v) in &fields {
+            let key = format!("{{trigger.{}}}", k);
+            task.prompt = task.prompt.replace(&key, v);
+            task.target = task.target.replace(&key, v);
+        }
+    }
+    wf
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WfRun {
     pub id: u64,
@@ -109,6 +167,30 @@ pub struct WfRun {
     /// The stop step that ended it early, if one did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<String>,
+    /// What started it by itself (none: by hand).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<TriggerInfo>,
+    /// The workflow's budget (US$), across all its agents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+    /// What its agents spent so far, as indra counts it.
+    pub spent_usd: f64,
+    /// "wrap-up" (90% spent: agents were told to finish) or "stopped" (100%:
+    /// agents stopped, the run failed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<&'static str>,
+    /// The notify POST: sending | sent | not sent (on = ...) | failed: <why>.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notify: Option<String>,
+    /// The inputs as given (defaults filled in), before they were resolved:
+    /// what an `after` trigger hands on.
+    #[serde(skip)]
+    pub raw_inputs: BTreeMap<String, String>,
+    #[serde(skip)]
+    notify_cfg: Option<config::NotifyCfg>,
+    /// Finished, and its notify POST (if any) is done.
+    #[serde(skip)]
+    pub settled: bool,
 }
 
 /// A step's result, as conditions and later steps see it.
@@ -253,17 +335,39 @@ pub struct Engine {
     next: AtomicU64,
     procs: Arc<Procs>,
     settings: config::Shared,
+    /// Every run that finishes, for the `after` triggers.
+    done: tokio::sync::broadcast::Sender<WfRun>,
+}
+
+/// The message agents get when their workflow has spent 90% of its budget.
+fn wrap_up_text(name: &str, spent: f64, budget: f64) -> String {
+    format!(
+        "The workflow '{}' has spent ${:.2} of its ${:.2} budget. Wrap up now: record what you found, with its evidence, and finish. Start nothing new.",
+        name, spent, budget
+    )
 }
 
 impl Engine {
     pub fn new(procs: Arc<Procs>, settings: config::Shared) -> Arc<Engine> {
+        let (done, _) = tokio::sync::broadcast::channel(64);
         Arc::new(Engine {
             runs: Mutex::new(BTreeMap::new()),
             cancelled: Mutex::new(HashSet::new()),
             next: AtomicU64::new(1),
             procs,
             settings,
+            done,
         })
+    }
+
+    /// Hear of every run that finishes (its final state).
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<WfRun> {
+        self.done.subscribe()
+    }
+
+    /// The settings the engine runs with now.
+    pub fn settings(&self) -> Arc<config::Settings> {
+        self.settings.get()
     }
 
     pub fn list(&self) -> Vec<WfRun> {
@@ -294,12 +398,22 @@ impl Engine {
         known
     }
 
-    /// Start a workflow defined in the config, by name.
     /// Start a configured (or built-in) workflow with its inputs filled in.
     pub fn start_with_inputs(
         self: &Arc<Self>,
         name: &str,
         given: &std::collections::BTreeMap<String, String>,
+    ) -> Result<u64, String> {
+        self.start_triggered(name, given, None)
+    }
+
+    /// Start a workflow by name with its inputs, for a trigger (None: by
+    /// hand): `{trigger.*}` are filled in first, then the inputs.
+    pub fn start_triggered(
+        self: &Arc<Self>,
+        name: &str,
+        given: &std::collections::BTreeMap<String, String>,
+        trig: Option<TriggerInfo>,
     ) -> Result<u64, String> {
         let settings = self.settings.get();
         let wf = settings
@@ -308,11 +422,19 @@ impl Engine {
             .find(|w| w.name == name)
             .cloned()
             .ok_or_else(|| format!("no workflow named '{}'", name))?;
+        let wf = fill_trigger(wf, trig.as_ref());
+        // The inputs as given, with defaults: what an `after` hands on.
+        let mut raw: BTreeMap<String, String> = BTreeMap::new();
+        for i in &wf.inputs {
+            if let Some(v) = given.get(&i.name).cloned().or_else(|| i.default.clone()) {
+                raw.insert(i.name.clone(), v);
+            }
+        }
         if wf.inputs.is_empty() {
             if !given.is_empty() {
                 return Err(format!("workflow '{}' takes no inputs", name));
             }
-            return self.start(wf);
+            return self.start_inner(wf, trig, raw);
         }
         let harness = wf
             .harness
@@ -335,11 +457,21 @@ impl Engine {
                 t.target = base.join(&t.target).display().to_string();
             }
         }
-        self.start(wf)
+        self.start_inner(wf, trig, raw)
     }
 
     /// Start any validated workflow (configured, or an ad-hoc fan-out).
     pub fn start(self: &Arc<Self>, wf: WorkflowCfg) -> Result<u64, String> {
+        let raw = wf.values.clone();
+        self.start_inner(wf, None, raw)
+    }
+
+    fn start_inner(
+        self: &Arc<Self>,
+        wf: WorkflowCfg,
+        trigger: Option<TriggerInfo>,
+        raw_inputs: BTreeMap<String, String>,
+    ) -> Result<u64, String> {
         let settings = self.settings.get();
         let names: Vec<String> = settings.nodes.iter().map(|n| n.name.clone()).collect();
         config::validate_workflow(&wf, &names)?;
@@ -364,6 +496,14 @@ impl Engine {
             tasks: wf.tasks.iter().map(task_run).collect(),
             inputs: wf.values.clone(),
             stopped_by: None,
+            trigger,
+            budget_usd: wf.budget_usd,
+            spent_usd: 0.0,
+            budget: None,
+            notify: None,
+            raw_inputs,
+            notify_cfg: wf.notify.clone(),
+            settled: false,
         };
         let run = Arc::new(Mutex::new(run));
         self.runs.lock().unwrap().insert(id, run.clone());
@@ -375,15 +515,120 @@ impl Engine {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
             }
+            me.finished(&run).await;
         });
         Ok(id)
+    }
+
+    /// A run finished: send its notify POST (a failure is logged, never
+    /// fatal), then tell whoever listens.
+    async fn finished(&self, run: &Arc<Mutex<WfRun>>) {
+        let snap = run.lock().unwrap().clone();
+        if let Some(n) = &snap.notify_cfg {
+            if crate::deck::triggers::notify_wanted(n.on(), snap.status) {
+                run.lock().unwrap().notify = Some("sending".into());
+                let settings = self.settings.get();
+                let res = crate::deck::triggers::notify(&settings, &snap, n).await;
+                let note = match res {
+                    Ok(()) => "sent".to_string(),
+                    Err(e) => {
+                        eprintln!(
+                            "indra: workflow '{}' run #{}: the notify POST failed: {}",
+                            snap.name, snap.id, e
+                        );
+                        format!("failed: {}", e)
+                    }
+                };
+                run.lock().unwrap().notify = Some(note);
+            } else {
+                run.lock().unwrap().notify = Some(format!("not sent (on = {})", n.on()));
+            }
+        }
+        let fin = {
+            let mut r = run.lock().unwrap();
+            r.settled = true;
+            r.clone()
+        };
+        let _ = self.done.send(fin);
+    }
+
+    /// What the agents of a run spent together.
+    fn spent(&self, r: &WfRun) -> f64 {
+        r.tasks
+            .iter()
+            .flat_map(|t| t.procs.iter())
+            .filter_map(|pid| self.procs.get(*pid))
+            .filter_map(|p| p.view().cost_usd)
+            .fold(0.0, |a, b| a + b)
+    }
+
+    /// Hand the wrap-up message to a running agent, wherever it runs.
+    fn steer(&self, p: &Arc<crate::deck::procs::Proc>, text: &str) {
+        let Some(token) = p.opts().steer.clone() else {
+            p.note_system(text.to_string());
+            return;
+        };
+        let node = p.node_name().to_string();
+        if node == LOCAL {
+            match crate::deck::steer::queue(&token, text) {
+                Ok(()) => p.note_steer(text),
+                Err(e) => p.note_system(format!("could not tell it to wrap up: {}", e)),
+            }
+            return;
+        }
+        let Some(link) = self.procs.links().get(&node).filter(|l| l.connected()) else {
+            p.note_system(format!(
+                "{} is not connected over its link, so it could not be told to wrap up; it is stopped at 100%",
+                node
+            ));
+            return;
+        };
+        let (p, text) = (p.clone(), text.to_string());
+        tokio::spawn(async move {
+            let args = serde_json::json!({ "token": token, "text": text });
+            if link.request("steer", args, 15).await.is_ok() {
+                p.note_steer(&text);
+            }
+        });
     }
 
     /// One scheduling pass. Returns true when the run has finished.
     fn tick(&self, id: u64, run: &Arc<Mutex<WfRun>>) -> bool {
         let mut r = run.lock().unwrap();
+        // The budget: at 90% the running agents are told to wrap up, at
+        // 100% they are stopped and the run ends as failed.
+        if let Some(b) = r.budget_usd {
+            let spent = self.spent(&r);
+            r.spent_usd = spent;
+            if spent >= b && r.budget != Some("stopped") {
+                r.budget = Some("stopped");
+                for t in r.tasks.iter().filter(|t| t.state == "running") {
+                    if let Some(p) = t.proc_id.and_then(|pid| self.procs.get(pid)) {
+                        p.note_system(format!(
+                            "stopped: the workflow '{}' spent its budget (${:.2} of ${:.2})",
+                            r.name, spent, b
+                        ));
+                        p.request_stop();
+                    }
+                }
+            } else if spent >= 0.9 * b && r.budget.is_none() {
+                r.budget = Some("wrap-up");
+                let text = wrap_up_text(&r.name, spent, b);
+                for t in r
+                    .tasks
+                    .iter()
+                    .filter(|t| t.state == "running" && t.run.is_none())
+                {
+                    if let Some(p) = t.proc_id.and_then(|pid| self.procs.get(pid)) {
+                        self.steer(&p, &text);
+                    }
+                }
+            }
+        }
+        let over_budget = r.budget == Some("stopped");
         // A stop step ended it: like a cancel, but it finishes as the step says.
-        let cancel = self.cancelled.lock().unwrap().contains(&id) || r.stopped_by.is_some();
+        let cancel =
+            self.cancelled.lock().unwrap().contains(&id) || r.stopped_by.is_some() || over_budget;
         let inputs = r.inputs.clone();
         let snap = snapshot(&r.tasks);
 
@@ -473,6 +718,9 @@ impl Engine {
             {
                 t.state = "cancelled";
                 t.ended = Some(now());
+                if over_budget {
+                    t.error = Some("not started: the workflow spent its budget".into());
+                }
             }
         }
         let snap = snapshot(&r.tasks);
@@ -617,12 +865,22 @@ impl Engine {
         let harness = r.harness.clone();
         let name = r.name.clone();
         let settings = self.settings.get();
+        let trig = r.trigger.clone();
+        let left = r.budget_usd.map(|b| b - r.spent_usd);
         for t in r.tasks.iter_mut().filter(|t| t.state == "queued") {
             if self.procs.running_on(&t.node) >= settings.capacity(&t.node) {
                 continue;
             }
             t.attempts += 1;
-            match self.launch(t, &harness, &snap, &inputs, &name) {
+            let ctx = Ctx {
+                harness: &harness,
+                snap: &snap,
+                inputs: &inputs,
+                workflow: &name,
+                trigger: trig.as_ref(),
+                budget_left: left,
+            };
+            match self.launch(t, &ctx) {
                 Ok(pid) => {
                     t.state = "running";
                     t.proc_id = Some(pid);
@@ -655,6 +913,8 @@ impl Engine {
                 } else {
                     "succeeded"
                 }
+            } else if over_budget {
+                "failed"
             } else if cancel {
                 "cancelled"
             } else if r
@@ -672,14 +932,8 @@ impl Engine {
         false
     }
 
-    fn launch(
-        &self,
-        t: &TaskRun,
-        harness: &str,
-        snap: &HashMap<String, Res>,
-        inputs: &BTreeMap<String, String>,
-        workflow: &str,
-    ) -> Result<u64, String> {
+    fn launch(&self, t: &TaskRun, ctx: &Ctx) -> Result<u64, String> {
+        let (harness, snap, inputs, workflow) = (ctx.harness, ctx.snap, ctx.inputs, ctx.workflow);
         // The settings now, so a node or runner edited in the console applies
         // to tasks that have not started yet.
         let settings = self.settings.get();
@@ -690,11 +944,22 @@ impl Engine {
         env.insert("INDRA_STEP".into(), t.id.clone());
         env.insert("INDRA_NODE".into(), t.node.clone());
         env.insert("INDRA_TARGET".into(), t.target.clone());
+        // The config file this hub loaded, so `indra siem ...` in a step on
+        // this machine reads the same data sources.
+        if t.node == LOCAL {
+            if let Some(p) = &settings.config_path {
+                env.insert("INDRA_CONFIG".into(), p.display().to_string());
+            }
+        }
         if let Some(i) = &t.item {
             env.insert("INDRA_ITEM".into(), env_value(i));
         }
         for (k, v) in inputs {
             env.insert(format!("INDRA_INPUT_{}", env_name(k)), env_value(v));
+        }
+        // What started it: the file's path, never what is in it.
+        for (k, v) in TriggerInfo::fields(ctx.trigger) {
+            env.insert(format!("INDRA_TRIGGER_{}", env_name(k)), env_value(&v));
         }
         for (sid, res) in snap
             .iter()
@@ -783,6 +1048,17 @@ impl Engine {
         for (k, v) in env {
             agent.env.entry(k).or_insert(v);
         }
+        // The workflow's budget: this agent may spend what is left of it,
+        // and can be told to wrap up mid-turn.
+        if let Some(left) = ctx.budget_left {
+            if left <= 0.0 {
+                return Err("not started: the workflow spent its budget".into());
+            }
+            agent.max_budget_usd = Some(agent.max_budget_usd.map_or(left, |m| m.min(left)));
+            agent
+                .steer
+                .get_or_insert_with(crate::deck::steer::new_token);
+        }
         agent.validate()?;
         let (prompt, memory, reflect) = crate::deck::knowledge::prepare(
             &settings,
@@ -833,6 +1109,16 @@ impl Engine {
             )
         }
     }
+}
+
+/// What a step's launch needs to know about its run.
+struct Ctx<'a> {
+    harness: &'a str,
+    snap: &'a HashMap<String, Res>,
+    inputs: &'a BTreeMap<String, String>,
+    workflow: &'a str,
+    trigger: Option<&'a TriggerInfo>,
+    budget_left: Option<f64>,
 }
 
 fn task_run(t: &TaskCfg) -> TaskRun {
@@ -931,6 +1217,7 @@ pub fn fan_out(runner: &str, prompt: &str, targets: &[(String, String)]) -> Work
         description: "Ad-hoc fan-out".into(),
         harness: None,
         tasks,
+        ..Default::default()
     }
 }
 
@@ -970,6 +1257,7 @@ mod tests {
             description: String::new(),
             harness: None,
             tasks,
+            ..Default::default()
         }
     }
 

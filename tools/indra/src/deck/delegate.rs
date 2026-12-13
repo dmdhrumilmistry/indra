@@ -343,6 +343,7 @@ pub fn to_workflow(d: &Delegation, plan: &Plan, settings: &Settings) -> Workflow
         description: d.task.chars().take(200).collect(),
         harness: Some(d.harness.clone()),
         tasks,
+        ..Default::default()
     }
 }
 
