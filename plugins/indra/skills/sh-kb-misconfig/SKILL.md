@@ -15,6 +15,132 @@ Kubernetes manifests and Helm charts, Terraform, CloudFormation, Pulumi, Ansible
 production overlay: `settings/prod.py`, `application-prod.yml`, `values-prod.yaml`, `*.tfvars`, `.env.production`.
 A dev-only setting in a dev file is not a finding; the same setting in a shared base file or the prod overlay is.
 
+## Procedure (do these in order)
+
+A setting is a finding only for the value that is **in effect in production**. For every hit write
+three things: the setting, its effective value (including the default when the key is missing), and
+which environment the file belongs to. Close each one as `found`, `clean` or `inconclusive`.
+
+1. **List the configuration surfaces.** Run:
+
+   ```bash
+   find . \( -name "settings*.py" -o -name "config*.py" -o -name "application*.yml" -o -name "application*.properties" -o -name "appsettings*.json" -o -name "*.tf" -o -name "*.tfvars" -o -name "Dockerfile*" -o -name "docker-compose*.yml" -o -name "values*.yaml" -o -name "nginx*.conf" -o -name ".env*" \) -not -path "*/node_modules/*" -not -path "*/.git/*"
+   ```
+
+   Mark each file `prod`, `dev/test` or `shared`. Use the file name, the deploy scripts, the CI
+   pipeline and Helm or Kustomize overlays as proof, and write the proof down.
+2. **Sweep the application settings.** Run (Graft form: `graft grep "<same pattern>" --json`):
+
+   ```bash
+   grep -rnEi "debug *[=:] *(true|1|on)|allow_?origins?|AllowAnyOrigin|Access-Control-Allow|allow_credentials|supports_credentials|ALLOWED_HOSTS|SESSION_COOKIE|cookie.*(secure|httponly|samesite)|csrf.*(disable|exempt|false)|verify *= *False|rejectUnauthorized|exposure\.include|autoindex|X-Frame-Options|Content-Security-Policy|Strict-Transport-Security" --exclude-dir=node_modules --exclude-dir=.git .
+   ```
+
+3. **Sweep the infrastructure code.** Run:
+
+   ```bash
+   grep -rnE "0\.0\.0\.0/0|::/0|privileged: *true|hostPath|hostNetwork: *true|runAsUser: *0|allowPrivilegeEscalation: *true|publicly_accessible *= *true|public-read|acl *= *\"public|\"Action\": *\"\*\"|actions *= *\[\"\*\"\]|\"Resource\": *\"\*\"|encrypted *= *false|storage_encrypted *= *false|USER +root|--no-verify" --exclude-dir=node_modules --exclude-dir=.git .
+   ```
+
+4. **Resolve the effective value of each hit.** Read how the value is set: a literal, an environment
+   lookup with a default (`os.environ.get("DEBUG", "True")` is on unless someone turns it off), a
+   module variable with a default, an overlay that replaces it. Write the value production gets.
+5. **CORS: read the decision code, not only the setting.** Find where `Access-Control-Allow-Origin`
+   is set. Write: is it `*`, a fixed list, or copied from the request `Origin` (reflected, or matched
+   by `startswith`/`endswith`/a loose regex)? Is `Allow-Credentials` true? Then find how the API
+   authenticates: a cookie (find its `SameSite` value) or an `Authorization` header.
+6. **Exposure: put the pieces together.** For each debug page, admin console, actuator, metrics or
+   database port you found, check three things: does a route, ingress or load balancer reach it, does
+   a security group or network policy allow it from outside, and is there authentication in front?
+   All three open: candidate. One closed: note which one protects it.
+7. **Missing settings (the missing-check step).** Compare with the framework's baseline list in the
+   sections below. A missing key takes the framework default: look the default up in that list before
+   you call it a finding. For session cookies check `Secure`, `HttpOnly` and `SameSite`.
+8. **Environments (second order).** Compare the base file with each overlay. A safe production
+   overlay can sit on an unsafe base that another environment or a new service inherits; an unsafe
+   overlay can undo a safe base. Module defaults (`variables.tf`) count as the value when the caller
+   passes nothing.
+9. **Siblings and variants.** The same resource block is usually copied: grep the resource type or the
+   setting name across all services, modules and environments, and log each one.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| What the configuration shows | Outcome |
+|---|---|
+| `Access-Control-Allow-Origin` reflects the request origin (or a loose match) with `Allow-Credentials: true`, on an API that authenticates by cookie with `SameSite=None` | `candidate`, confidence 80+ |
+| The same, with a cookie that is `SameSite=Lax` or `Strict`, or whose `SameSite` you could not find | `candidate`, confidence 50 to 79 (sibling subdomains still qualify); say what you found |
+| Debug mode, an interactive debugger, or an unauthenticated admin, actuator or metrics endpoint, effective in `prod` and reachable (step 6: all three open) | `candidate`, confidence 80+ |
+| The same, but the effective production value or the network path could not be confirmed | `candidate`, confidence 50 to 79, or `inconclusive: production value of <setting> not found` |
+| Storage, database or cache that is public (`public-read`, `publicly_accessible = true`, `0.0.0.0/0` on a database, cache, SSH or admin port) | `candidate`, confidence 80+ |
+| IAM or role policy with `Action: *` or `Resource: *` attached to a workload that takes untrusted input | `candidate`, confidence 80+ |
+| Container that is privileged, runs as root, mounts the host or the container socket | `candidate`, confidence 50 to 79 (80+ when the workload is reachable from outside) |
+| Session cookie without `Secure` or `HttpOnly`; TLS verification switched off in shipped code; default credentials in a shipped config | `candidate`, confidence 80+ |
+| Missing hardening headers only (CSP, HSTS, frame options), with no direct exploit shown | `candidate`, confidence 80+, severity low |
+| The setting is in a `dev/test` file and production overrides it; you can cite the override | `clean`; cite it |
+| `*` origin on a public, read-only endpoint with no credentials; `0.0.0.0/0` on ports 80 or 443 of a public web tier; an intentionally public static bucket | `clean`; note "intended" |
+| A management endpoint bound to localhost or a private network with authentication in front | `clean`; name what protects it |
+| Otherwise | `inconclusive: <which effective value or network path you could not establish>` |
+
+## Worked example
+
+`app/__init__.py`, lines 18 to 24. There is no `*` anywhere, so a check for wildcard origins passes it.
+
+```python
+18  @app.after_request
+19  def add_cors(resp):
+20      origin = request.headers.get("Origin")
+21      if origin:
+22          resp.headers["Access-Control-Allow-Origin"] = origin
+23          resp.headers["Access-Control-Allow-Credentials"] = "true"
+24      return resp
+```
+
+Step 4: registered on the application for every response; no environment switch; file is `shared`.
+Step 5: origin is reflected; credentials true; the API uses the session cookie, and
+`app/config.py:9` sets `SESSION_COOKIE_SAMESITE = "None"`.
+
+| Hop | Where | What happens |
+|---|---|---|
+| 1 | app/__init__.py:20 | `Origin` read from the request |
+| 2 | app/__init__.py:22 | copied into `Access-Control-Allow-Origin`, no list |
+| 3 | app/__init__.py:23 | `Access-Control-Allow-Credentials: true` for every origin |
+| 4 | app/config.py:9 | session cookie is `SameSite=None`, so it is sent cross-site |
+
+Decision table: row 1, `candidate`, confidence 80+. Any site can read a logged-in user's API
+responses: severity `high`. The finding line:
+
+```json
+{"id": "SH-MISCONFIG-001", "class": "misconfig", "title": "CORS reflects any Origin with credentials allowed on a cookie-authenticated API", "severity": "high", "cwe": ["CWE-942"], "owasp": ["A05:2021-Security Misconfiguration"], "file": "app/__init__.py", "line": 22, "source": "app/__init__.py:20 request.headers.get(\"Origin\") - set by whichever site makes the browser request", "sink": "app/__init__.py:22 Access-Control-Allow-Origin set to that value, with Allow-Credentials true on line 23", "data_flow": [{"file": "app/__init__.py", "line": 20, "note": "Origin header read from the request"}, {"file": "app/__init__.py", "line": 22, "note": "copied into Access-Control-Allow-Origin with no comparison against a list"}, {"file": "app/__init__.py", "line": 23, "note": "Access-Control-Allow-Credentials set to true for every origin"}, {"file": "app/config.py", "line": 9, "note": "SESSION_COOKIE_SAMESITE = \"None\": the session cookie is sent on cross-site requests"}], "why_it_matters": "Any web site a logged-in user visits can call the API with the user's session cookie and read the responses, for example account data.", "payload": "From https://attacker.example: fetch(\"https://app.example/api/me\", {credentials: \"include\"}).then(r => r.text())", "mitigation": "Set Access-Control-Allow-Origin only when the Origin is in a fixed allowlist from configuration (exact match), add Vary: Origin, and send Allow-Credentials only for those origins.", "evidence": "app/__init__.py:22\nresp.headers[\"Access-Control-Allow-Origin\"] = origin\napp/__init__.py:23\nresp.headers[\"Access-Control-Allow-Credentials\"] = \"true\"\nNot checked: a reverse proxy that might rewrite these headers.", "confidence": 85, "status": "candidate"}
+```
+
+The safe near-twin sets the same two headers. An exact-match allowlist makes it clean:
+
+```python
+20      origin = request.headers.get("Origin")
+21      if origin in current_app.config["CORS_ALLOWED_ORIGINS"]:
+22          resp.headers["Access-Control-Allow-Origin"] = origin
+23          resp.headers["Access-Control-Allow-Credentials"] = "true"
+24          resp.headers["Vary"] = "Origin"
+```
+
+```
+## [misconfig] app/__init__.py - 2026-01-15T13:25:00Z
+- technique: grep Access-Control-Allow; read the origin decision code and the cookie settings
+- scope: app/__init__.py add_cors (all responses), app/config.py cookie settings
+- result: clean
+- notes: origin is echoed only when it is in the fixed list CORS_ALLOWED_ORIGINS (exact match, app/__init__.py:21), with Vary: Origin (:24); the list in app/config.py:14 holds two https origins of the same product
+```
+
+## Severity for this class
+
+| What the setting exposes | Severity |
+|---|---|
+| An unauthenticated debugger, admin or management endpoint reachable from outside; a public bucket or database with sensitive data; wildcard IAM on a workload reachable from outside | critical |
+| Credentialed CORS reflection on a cookie API; default credentials on a reachable service; TLS verification off for calls that carry credentials; a privileged container reachable from outside | high |
+| Session cookie without `Secure` or `HttpOnly`; verbose errors or stack traces to clients; unencrypted storage with sensitive data; privileged or root container with no outside path | medium |
+| Missing hardening headers, directory listing of non-sensitive files, version banners | low or info |
+
 ## Sources (what controls the setting)
 Config files and environment variables, command-line flags in Dockerfile `CMD` and manifests, IaC variables and
 defaults, Helm `values.yaml` defaults, framework defaults when a setting is absent, and sample configs that
@@ -69,21 +195,6 @@ operators copy verbatim. Sample files (`config.example.*`) matter when the docs 
 - **Other**: Ansible and shell provisioning with `chmod 777`, world-writable paths, `0777` modes in code
   (CWE-732), SSH `PermitRootLogin yes` and `PasswordAuthentication yes`, default database bind to all interfaces.
 
-## Detection recipe
-1. Inventory config surfaces: framework settings, proxy configs, IaC, manifests, Dockerfiles, env samples.
-   Identify which are production (deploy scripts, CI, Helm environment overlays, README deployment steps).
-2. For each framework, check the secure-baseline list above against the **effective** value, including the
-   default when the key is missing and environment overrides (`os.environ.get("DEBUG", "True")` defaults to on).
-3. Quick sweep: `rg -n -i "debug\s*[=:]\s*(true|1)|allow_origins|AllowAnyOrigin|Access-Control-Allow"` then
-   `rg -n "0\.0\.0\.0/0|privileged:\s*true|hostPath|publicly_accessible|public-read|autoindex|exposure\.include"`.
-4. For CORS, read the origin-decision code, not just the setting: is the origin reflected, compared exactly,
-   and is `Allow-Credentials` set together with it? Is the endpoint authenticated by cookie?
-5. For IaC, read each resource for network exposure, identity scope, encryption, logging and backup, and see
-   whether a module hides the insecure default (module `variables.tf` defaults).
-6. Cross-check: an exposed endpoint is only critical if reachable and unauthenticated; confirm routing, ingress,
-   security group and auth middleware together.
-7. Compare environments: a safe prod overlay can hide an insecure base, and the reverse.
-
 ## PoC templates (illustrative, authorized review only)
 - CORS: `curl -s -I -H 'Origin: https://evil.example' https://target/api/me` and look for the origin echoed in
   `Access-Control-Allow-Origin` plus `Access-Control-Allow-Credentials: true`; also try `Origin: null`.
@@ -113,14 +224,12 @@ operators copy verbatim. Sample files (`config.example.*`) matter when the docs 
 - Internal-only management endpoints bound to localhost or a private network with authentication in front.
 - Missing low-value headers alone (`Server`, `X-Powered-By`) are informational, not findings.
 
-## CWE / OWASP / severity
+## CWE / OWASP
 CWE-16 (configuration), CWE-942 (permissive cross-domain policy with untrusted domains), CWE-1004 (cookie without
 HttpOnly), CWE-614 (cookie without Secure), CWE-732 (incorrect permission assignment), CWE-489 (active debug
 code), CWE-209 (error message with sensitive information), CWE-250 (unnecessary privileges), CWE-548 (directory
-listing), CWE-1021 (clickjacking). OWASP A05:2021 Security Misconfiguration. Severity: **critical** for
-unauthenticated admin or debugger exposure, public sensitive buckets, wildcard IAM on reachable workloads;
-**high** for credentialed CORS reflection or default credentials on reachable services; **medium** for weak
-cookie flags on session cookies and verbose errors; **low** for missing hardening headers.
+listing), CWE-1021 (clickjacking). OWASP A05:2021 Security Misconfiguration. Severity: use the table in
+"Severity for this class" above.
 
 ## Chaining hints
 Credentialed CORS reflection -> cross-site read of authenticated data -> account data theft; debug page -> code execution;

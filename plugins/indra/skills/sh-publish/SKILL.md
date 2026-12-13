@@ -5,94 +5,103 @@ argument-hint: "[jira|github|confluence|notion] [run dir, default: the latest ru
 allowed-tools: Read, Bash
 ---
 
-# indra - Publish findings
+# Publish findings
 
-Findings that only live in `.security-harness/` get forgotten. This skill puts them where the
-team works, without duplicating tickets on every re-run and without leaking anything that
-should stay on the machine.
+You put a review's findings where the team works: one ticket or page per finding, no duplicates on a
+re-run, nothing secret. **You create nothing until the user says yes to the exact list.**
 
-## Rules (read first)
+## Quick start
 
-- **Ask before creating anything.** Show the destination (project, repo, space or page) and
-  the list of titles, and wait for an explicit yes. Creating tickets is visible to other
-  people and hard to undo.
-- **Publish only what the plan contains.** Never add `evidence`, `payload`, `poc` or
-  `data_flow` from the run, never paste code from the target, and never include secret
-  values, tokens, internal hostnames or customer data. `indra publish plan` already leaves these
-  out and refuses to run if one leaked into a finding's text: fix that finding's text in
-  `verified.jsonl` (or skip it), never work around the refusal.
-- **De-duplicate by fingerprint.** Every record ends with `indra-fingerprint: <id>`. Search the
-  destination for that exact line first. If it exists, add a comment that the finding was seen
-  again (with the run id) instead of creating a duplicate.
-- **Use the user's own access.** Authentication belongs to the MCP server the user connected;
-  never ask for, store or print tokens.
-- **Stay in scope.** Don't close, reassign or edit unrelated issues or pages.
-
-## Step 1 - Check the destination is connected
-
-The tools come from the destination's official MCP server. If its tools are not available in
-this session, tell the user how to add it, then stop:
-
-| Destination | Add it to Claude Code | Then |
-|---|---|---|
-| Jira, Confluence | `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp` (see [Atlassian's setup guide](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/)) | run `/mcp` and sign in |
-| Notion | `claude mcp add --transport http notion https://mcp.notion.com/mcp` | run `/mcp` and sign in |
-| GitHub | `claude mcp add --transport http github https://api.githubcopilot.com/mcp/ -H "Authorization: Bearer <a fine-grained token with Issues: write>"` | `claude mcp list` shows it connected |
-
-Add `--scope user` to make a server available in every project. Endpoints change; if one
-fails, check the provider's current documentation.
-
-## Step 2 - Build the plan
-
-```bash
-RUN="<TARGET>/.security-harness/$(cat <TARGET>/.security-harness/latest)"
-indra publish plan "$RUN" --to jira
-#   --to jira|github|confluence|notion
-#   --min-severity medium     (default; info|low|medium|high|critical)
-#   --status verified         (default; add needs-runtime to include those)
-#   --max 25                  (default; the plan reports how many were held back)
+```
+file the findings in Jira project SEC
+open GitHub issues for the high and critical findings
+put the latest review in Confluence under the Security space
 ```
 
-The plan is JSON: `records[]` (one per finding: `title`, `body_markdown`, `labels`,
-`severity`, `fingerprint`, `dedupe_query`, and for Jira a `priority`), and for Confluence and
-Notion also a `page` (one page per run, with its own `indra-run:` marker).
+You show the destination and the titles, wait for a yes, then create or update the items and list their
+links.
 
-## Step 3 - Confirm, then create
+## Steps
 
-Show the user: the destination, the number of records (and any held back), and the titles.
-After an explicit yes:
+1. **Pick the destination** from the user's words: `jira`, `github`, `confluence` or `notion`. Not
+   stated: ask once which of the four.
+2. **Check its tools are connected.** Look at the tools you have for that product's MCP server. Not
+   there: show the row of table A, and stop.
+3. **Build the plan:**
 
-- **Jira:** for each record, search the project for `dedupe_query` (JQL `text ~ "<fingerprint>"`).
-  Found: comment "Seen again in <run>". Not found: create an issue with the record's `title`,
-  `body_markdown` as the description, `jira.issue_type`, `jira.priority` and `labels`.
-- **GitHub:** search the repo's issues for `dedupe_query`. Found: comment. Not found: create an
-  issue with `title`, `body_markdown` and `labels` (create missing labels only if the user
-  agreed to new labels).
-- **Confluence:** search the space for the page's `dedupe_query`. Found: update that page.
-  Not found: create the page under the parent the user named.
-- **Notion:** search for the page's `dedupe_query`. Found: update it. Not found: create the
-  page under the parent page or database the user named.
+   ```bash
+   RUN="<target>/.security-harness/$(cat <target>/.security-harness/latest)"     # or the run dir given
+   indra publish plan "$RUN" --to <jira|github|confluence|notion> --min-severity medium
+   ```
 
-## Step 4 - Remember where it went
+   Other options: `--status verified` (default; add `needs-runtime` to include those), `--max 25`
+   (default; the plan says how many were held back). The output is JSON: `records[]` with `title`,
+   `body_markdown`, `labels`, `severity`, `fingerprint`, `dedupe_query` (Jira also `priority`); for
+   Confluence and Notion also one `page` per run.
+   If the command refuses because a finding's text holds a secret: do not work around it. Tell the
+   user which finding, and continue without it only if they agree.
+4. **Show the user and wait.** Print: the destination (project, repository, space or parent page: ask
+   for it if not given), the number of records, the number held back, and every title. Then ask:
+   "Create these? (yes / no)". Anything other than a clear yes: stop.
+5. **For each record, search before creating.** Table B gives the search and the action. Use only
+   fields from the plan. Never add `evidence`, `payload`, `poc`, `data_flow`, code from the target,
+   hostnames or customer data.
+6. **Remember the link** (skip when the run is not in memory):
 
-For each created or updated item, record the link in indra memory so the next run knows the
-finding is tracked:
+   ```bash
+   indra mem --vault "<target>/.security-harness/memory" append "fp-<fingerprint>" -- "- tracked in: <url>"
+   ```
 
-```bash
-indra mem --vault "<TARGET>/.security-harness/memory" append "fp-<fingerprint>" -- "- tracked in: <url>"
-```
+7. **Report three lists with links:** created, updated or commented, skipped (with the reason).
 
-(`fp-<fingerprint>` is the alias the sh-memory recorder gives each finding; skip this step if
-the run was not recorded in memory.)
+## Decision tables
 
-Finish with a short list: created, commented or updated, and skipped, each with its link.
+### A. Connecting a destination (the user runs this, then `/mcp` to sign in)
 
-## Obsidian and other Markdown tools
+| Destination | Command |
+|---|---|
+| Jira, Confluence | `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp` |
+| Notion | `claude mcp add --transport http notion https://mcp.notion.com/mcp` |
+| GitHub | `claude mcp add --transport http github https://api.githubcopilot.com/mcp/ -H "Authorization: Bearer <a fine-grained token with Issues: write>"` |
 
-No publishing step is needed: an indra memory vault *is* an Obsidian vault. Open
-`<TARGET>/.security-harness/memory` (or the global vault, `indra mem where`) as a vault in
-Obsidian. To bring an existing Obsidian vault, Notion export or GitHub wiki into indra memory,
-use `indra mem import <folder>` (see the sh-memory skill).
+Endpoints change: if one fails, point the user to the provider's current documentation. Never ask for,
+store or print a token yourself.
+
+### B. Search, then create or update
+
+| Destination | Search for | Found | Not found |
+|---|---|---|---|
+| Jira | the record's `dedupe_query` in the project (JQL `text ~ "<fingerprint>"`) | Add a comment: "Seen again in <run id>" | Create an issue: `title`, `body_markdown` as description, `jira.issue_type`, `jira.priority`, `labels` |
+| GitHub | `dedupe_query` in the repository's issues | Add a comment: "Seen again in <run id>" | Create an issue: `title`, `body_markdown`, `labels` (only labels that exist, unless the user agreed to new ones) |
+| Confluence | the page's `dedupe_query` in the space | Update that page | Create the page under the parent the user named |
+| Notion | the page's `dedupe_query` | Update that page | Create the page under the parent page or database the user named |
+
+Every record's body ends with the line `indra-fingerprint: <id>`. That line is what the search finds.
+Keep it unchanged.
+
+## Never
+
+- Never create or change anything before the explicit yes of step 4.
+- Never close, reassign or edit issues or pages that are not in the plan.
+- Never publish more than the plan holds.
+
+## Check your work
+
+- `indra publish plan "$RUN" --to <destination>` exited 0.
+- The number of items created plus updated plus skipped equals the number of records shown in step 4.
+- Every created item has a link in your final list.
+
+## If something fails
+
+| Symptom | Do |
+|---|---|
+| `verified.jsonl` missing or `latest` missing | There is no finished review: say so and suggest `sh-security-review` |
+| The plan has 0 records | Nothing at or above the severity: say so; offer `--min-severity low` |
+| A create call fails (permission, unknown project) | Stop creating; list what was created so far and the error text |
+| The search tool is not available for the destination | Do not create blind: tell the user duplicates cannot be ruled out and ask whether to go on |
+
+An indra memory vault is already an Obsidian vault: open `<target>/.security-harness/memory` in Obsidian,
+no publishing step needed.
 
 ## Contract (for sh-autopilot and other callers)
 

@@ -14,6 +14,121 @@ victim's session/origin: session theft, action-on-behalf, credential capture, wo
   "blind" stored XSS rendered only in back-office tools, log viewers, support consoles, exports and HTML emails.
 - **DOM**: client JS writes attacker data into a dangerous DOM sink without encoding (server never sees it).
 
+## Procedure (do these in order)
+
+Work through every step. Write each hit into your work list as `file:line`, and close each one as
+`found`, `clean` or `inconclusive` before you finish.
+
+1. **Find the raw output sinks.** Run (Graft form: `graft grep "<same pattern>" --json`):
+
+   ```bash
+   grep -rnE "innerHTML|outerHTML|dangerouslySetInnerHTML|v-html|@html|\| *safe|mark_safe|Markup\(|html_safe|raw\(|Html\.Raw|template\.(HTML|JS|URL)|document\.write|insertAdjacentHTML|th:utext|\{!!|bypassSecurityTrust|srcdoc|render_template_string|autoescape" <source and template folders>
+   ```
+
+2. **Find links and scripts built from data.** Run:
+
+   ```bash
+   grep -rnE "(href|src|action|formaction)=[\"']?(\{\{|\{|<%=|[$]\{)|location\.(href|assign|replace)|window\.open\(|eval\(|setTimeout\([\"'\`]|new Function\(" <source and template folders>
+   ```
+
+3. **Name the value and the context of each hit.** Write the variable that is output and one context:
+   `HTML body`, `quoted attribute`, `unquoted attribute`, `URL attribute` (`href`, `src`), `script
+   block`, `event handler`, `CSS`. The context decides which encoder would be right.
+4. **Trace the value back** to a request value, a stored value, or a DOM source (`location`,
+   `document.referrer`, `window.name`, `postMessage` data, a fetched API field). One hop per assignment.
+   A constant, a number or an enum: close as `clean`.
+5. **Look for the encoder or sanitizer on the way** and check it fits the context from step 3:
+   HTML-encoding fits `HTML body` and `quoted attribute` only; a `URL attribute` needs a scheme
+   allowlist (`http`, `https`) after parsing; a `script block` needs JSON encoding with `<` escaped.
+   Check that nothing joins more text to the value after the sanitizer ran.
+6. **Second order (stored).** When the value is stored, find every place it is rendered:
+   `grep -rn "<field name>" <template and component folders>`. Each view is its own work item: the
+   owner's page, other users' pages, the admin screen, e-mails, PDF and HTML exports.
+7. **Missing check on messages.** For each `addEventListener("message"`, check that the handler
+   compares `event.origin` with a fixed origin before using `event.data`. No check: candidate.
+8. **Siblings and variants.** Grep the same helper, component or filter, and open the sibling views of
+   the same field. Log each one.
+9. **Log.** One `attempts.md` block per file covered, naming the encoder or the auto-escaping that
+   makes a clean one clean.
+
+## Finding or not (decision table)
+
+Take the first row that matches.
+
+| What the code shows | Outcome |
+|---|---|
+| A request, stored or DOM-source value reaches a raw sink from step 1 with no encoder or sanitizer | `candidate`, confidence 80+ |
+| The value is encoded, but for another context (HTML-encoded inside a script block, an unquoted attribute or an `href`) | `candidate`, confidence 80+; name the context |
+| A link attribute takes the value with no scheme allowlist, or with a prefix test only | `candidate`, confidence 80+ (`javascript:` URL) |
+| A sanitizer runs, then more user text is joined or the string is parsed again; or its configuration allows scripts (`ADD_TAGS`, unknown protocols) | `candidate`, confidence 50 to 79 |
+| The only guard is a blocklist of `<script>` or a single pass of tag stripping | `candidate`, confidence 80+ |
+| A stored value reaches a raw sink in a view you found, but you could not find who can write it | `candidate`, confidence under 50, or `inconclusive: writer of <field> not found` |
+| Output goes through the framework's auto-escaping with no raw sink (`{{ value }}` in Jinja, Django, Blade, Razor; `{value}` in React; Angular interpolation) | `clean`; note "auto-escaped" |
+| The value is a number, boolean, enum or server constant | `clean`; name the type |
+| A sanitizer or encoder that fits the context is the last step before the sink (DOMPurify, `bleach.clean`, a JSON encoder for scripts) | `clean`; name it and its line |
+| The response is not HTML (`application/json`, or text with `nosniff`) and no client sink renders it | `clean` |
+| Only the user's own input in their own session (self-XSS) | `candidate`, confidence 50 to 79, severity low; say "self-XSS" |
+| Otherwise | `inconclusive: <what you could not read>` |
+
+## Worked example
+
+`app/search.py`, lines 21 to 26, with `templates/search.html` line 4. Autoescaping is on and the
+template has no `|safe`, so a template-only check calls it clean.
+
+```python
+21  @bp.route("/search")
+22  def search():
+23      q = request.args.get("q", "")
+24      results = find_products(q)
+25      banner = Markup("Results for <b>%s</b>" % q)
+26      return render_template("search.html", banner=banner, results=results)
+```
+
+```html
+ 4  <p class="banner">{{ banner }}</p>
+```
+
+Step 3: value `banner`, context `HTML body`.
+
+| Hop | Where | What happens to the value |
+|---|---|---|
+| 1 | app/search.py:23 | `q` read from the query string |
+| 2 | app/search.py:25 | `q` formatted into the HTML text first, then the result is wrapped in `Markup` |
+| 3 | app/search.py:26 | `banner` passed to the template |
+| 4 | templates/search.html:4 | `{{ banner }}` is not escaped, because `Markup` values are trusted |
+
+Decision table: a request value reaches a raw sink (`Markup(`) with no encoder: row 1, `candidate`,
+confidence 80+. Reflected, needs a crafted link, no login: severity `medium`. The finding line:
+
+```json
+{"id": "SH-XSS-001", "class": "xss", "title": "Reflected XSS in GET /search: q formatted into HTML before Markup()", "severity": "medium", "cwe": ["CWE-79"], "owasp": ["A03:2021-Injection"], "file": "app/search.py", "line": 25, "source": "app/search.py:23 request.args.get(\"q\") - query parameter, no login needed", "sink": "templates/search.html:4 {{ banner }} - rendered without escaping because banner is Markup", "data_flow": [{"file": "app/search.py", "line": 23, "note": "q read from the query string"}, {"file": "app/search.py", "line": 25, "note": "q put into the HTML string with % first, then the whole string wrapped in Markup (marked safe)"}, {"file": "app/search.py", "line": 26, "note": "banner passed to the template"}, {"file": "templates/search.html", "line": 4, "note": "{{ banner }} output as is: autoescape skips Markup values; context is HTML body"}], "why_it_matters": "A crafted link makes the search page run the attacker's script in the victim's session on this origin.", "payload": "/search?q=<img src=x onerror=alert(document.domain)>", "mitigation": "Apply the format to the Markup object so the argument is escaped: Markup(\"Results for <b>%s</b>\") % q, or pass q to the template and write the markup there.", "evidence": "app/search.py:25\nbanner = Markup(\"Results for <b>%s</b>\" % q)\ntemplates/search.html:4\n<p class=\"banner\">{{ banner }}</p>\nNot checked: the Content-Security-Policy header, if any.", "confidence": 90, "status": "candidate"}
+```
+
+The safe near-twin differs by one parenthesis. `%` applied to a `Markup` object escapes its
+arguments, so this is clean although the same pattern matches:
+
+```python
+25      banner = Markup("Results for <b>%s</b>") % q
+```
+
+```
+## [xss] app/search.py - 2026-01-15T11:05:00Z
+- technique: grep Markup( and | safe; traced banner in search()
+- scope: app/search.py search (GET /search), templates/search.html
+- result: clean
+- notes: Markup("...") % q escapes q (the format is applied to the Markup object, app/search.py:25); template uses {{ banner }} with autoescape on; no other raw sink in the template
+```
+
+## Severity for this class
+
+| Where the script runs | Severity |
+|---|---|
+| Stored, and an administrator or support screen renders it | critical |
+| Stored, rendered to other logged-in users | high |
+| Reflected or DOM-based, victim must open a crafted link | medium |
+| The same, on a page that can perform sensitive actions with one request (no re-authentication) | high |
+| Self-XSS only, or blocked by a strict Content-Security-Policy that you read | low |
+
 ## Sources
 Request params/body/headers/cookies/URL fragment (`location.hash`/`search`/`pathname`), `window.name`,
 `postMessage` (handlers lacking an `event.origin` check), stored values (profile, comments, filenames,
@@ -36,16 +151,6 @@ was attacker-influenced, uploaded files served inline (SVG, HTML, XML).
   enabled (`marked`, `markdown-it` with `html: true`) whose output is not sanitized.
 - **Attribute/JS context**: input into an inline event handler, `<script>` block (JSON inlined without
   escaping `<`/`</script>`), `href="javascript:"`, `style`, unquoted attribute values.
-
-## Detection recipe
-1. `graft grep "innerHTML|outerHTML|dangerouslySetInnerHTML|v-html|@html|\| ?safe|mark_safe|html_safe|raw\(|Html\.Raw|template\.(HTML|JS|URL)|document\.write|insertAdjacentHTML|th:utext|\{!!|bypassSecurityTrust|srcdoc" --json`.
-2. Trace each sink back to an untrusted source (server: entry point; DOM: `location`/`postMessage`/stored API data).
-3. Determine the **output context** (HTML body / attribute / JS / URL / CSS) - encoding must match context;
-   a value HTML-encoded but placed in a JS or URL context is still vulnerable.
-4. For stored data, find **every** place the value is rendered (other users' views, admin pages, emails, PDF/HTML
-   exports); safe in one view does not mean safe in all.
-5. For links built from data (`href`, `src`, `action`, redirects), check scheme allowlisting (`http`/`https`
-   after parsing), not a prefix test.
 
 ## Payloads / PoC
 - Probe: `<script>alert(1)</script>`, `"><img src=x onerror=alert(1)>`, `'-alert(1)-'` (JS string context),
@@ -81,9 +186,8 @@ was attacker-influenced, uploaded files served inline (SVG, HTML, XML).
   loosened with `ADD_TAGS`/`ADD_ATTR`/`ALLOW_UNKNOWN_PROTOCOLS`, scheme checks that miss case, whitespace or
   control characters (`java\tscript:`), sanitizing on write but rendering in a different context.
 
-## CWE / OWASP / severity
-CWE-79. OWASP A03:2021-Injection. Stored XSS in an authenticated app -> **high**; reflected needing a click
--> **medium/high**; DOM XSS per reachability. Admin-context stored XSS -> **critical**.
+## CWE / OWASP
+CWE-79. OWASP A03:2021-Injection. Severity: use the table in "Severity for this class" above.
 
 ## Chaining hints
 Stored XSS -> steal admin session -> reach admin features -> RCE/config change; XSS + CSRF-token theft ->

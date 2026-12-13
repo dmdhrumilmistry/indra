@@ -62,7 +62,7 @@ heading: ## Timeline
 nonempty: ## Queries
 line: ^Overall verdict: (benign|suspicious|malicious)$
 table: ## Timeline
-forbid: TODO|FILL:|<[a-z _-]+>
+forbid: TODO|FILL:
 min-words: 120
 ```
 ````

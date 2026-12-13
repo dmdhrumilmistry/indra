@@ -153,7 +153,10 @@ Keep it strictly valid JSON: the console renders it and the orchestrator parses 
 
 ### `threat-model.md`
 
-The readable version, in this order:
+The readable version. Use exactly these six level-2 headings, in this order: `## Summary`,
+`## Data flow diagram`, `## Trust boundaries`, `## Threats`, `## Design gaps`, `## Hunt plan`
+(`indra skills check sh-threat-model threat-model.md` looks for them). A section with nothing to
+show keeps its heading and says `None.`
 
 1. **Summary**: the system in two sentences and the top three risks.
 2. **Data flow diagram**: a Mermaid `flowchart LR` with one `subgraph` per trust zone, so each
