@@ -9,8 +9,11 @@ slug = "index"
 title = "Getting started"
 description = "Install indra for Claude Code, Gemini CLI, Codex or opencode, and run your first review."
 [[page.source]]
-file = "README.md"
-sections = ["Install", "Usage"]
+file = "docs/install.md"
+sections = ["Install"]
+[[page.source]]
+file = "docs/usage.md"
+sections = ["Usage"]
 
 [[page]]
 group = "Start"
@@ -18,8 +21,16 @@ slug = "how-it-works"
 title = "How it works"
 description = "The review pipeline stage by stage, what the plugin contains, and how to add a vulnerability class."
 [[page.source]]
-file = "README.md"
+file = "docs/how-it-works.md"
 sections = ["How it works", "What's inside", "Extending"]
+
+[[page]]
+group = "Start"
+slug = "uninstall"
+title = "Uninstall"
+description = "Remove the plugin or extension, the indra binary, and the files it wrote."
+[[page.source]]
+file = "docs/uninstall.md"
 
 [[page]]
 group = "Reviews"
@@ -27,7 +38,7 @@ slug = "pr-review"
 title = "Pull request review"
 description = "Review one pull request, post inline comments, and re-review incrementally."
 [[page.source]]
-file = "README.md"
+file = "docs/pr-review.md"
 sections = ["Pull request review"]
 
 [[page]]
@@ -208,7 +219,7 @@ slug = "kb-updates"
 title = "Knowledge-base updates"
 description = "The scheduled workflows that keep the vulnerability knowledge bases current."
 [[page.source]]
-file = "README.md"
+file = "docs/knowledge-base-updates.md"
 sections = ["Automated knowledge-base updates"]
 
 [[page]]
@@ -221,25 +232,25 @@ file = "docs/DISTRIBUTION.md"
 
 # Headings that are not on any page but are linked to: where they live now.
 [[alias]]
-file = "README.md"
+file = "docs/cli-overview.md"
 heading = "indra-memory-and-agent-console"
 page = "cli"
 id = ""
 
 [[alias]]
-file = "README.md"
+file = "docs/cli-overview.md"
 heading = "long-term-memory-indra-mem"
 page = "memory"
 id = ""
 
 [[alias]]
-file = "README.md"
+file = "docs/cli-overview.md"
 heading = "agent-console-indra-serve"
 page = "console"
 id = ""
 
 [[alias]]
-file = "README.md"
+file = "docs/cli-overview.md"
 heading = "agents-on-many-machines-indra-nodes-indra-run"
 page = "orchestration"
 id = ""
