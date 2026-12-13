@@ -230,10 +230,12 @@ pub fn md5_hex(data: &[u8]) -> String {
         msg.push(0);
     }
     msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let m: Vec<u32> = chunk
-            .chunks_exact(4)
-            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
             .collect();
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {
@@ -431,12 +433,14 @@ pub fn decode_charset(b: &[u8], charset: &str) -> (String, bool) {
                 }
             }
             let units: Vec<u16> = data
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| {
                     if be {
-                        u16::from_be_bytes([p[0], p[1]])
+                        u16::from_be_bytes(*p)
                     } else {
-                        u16::from_le_bytes([p[0], p[1]])
+                        u16::from_le_bytes(*p)
                     }
                 })
                 .collect();
