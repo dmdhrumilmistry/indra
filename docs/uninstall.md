@@ -86,7 +86,7 @@ Reviews and the other skills write inside the codebase they work on. These are y
 | `autopilot/` | `sh-autopilot` runs (state, ledger, reports) |
 | `graft/`, and the `graft` entry in `.mcp.json` | the Graft code graph that recon builds |
 | `detections/`, `triage/`, `incidents/`, `playbooks/`, `hunts/`, `purple/`, `hardening/`, `fixes/` | the blue-team and fix skills |
-| `dependencies/`, `advisories/`, `phishing/`, `disclosures/`, `authz/` | the dependency, CVE, phishing, disclosure and access-control skills |
+| `dependencies/`, `advisories/`, `phishing/`, `disclosures/`, `authz/`, `redteam/` | the dependency, CVE, phishing, disclosure, access-control and agent red-team skills |
 | `.indra/` | workflows saved from the console, and a project memory vault if you made one |
 
 A review also adds a `.security-harness/` line to the target's `.gitignore`.

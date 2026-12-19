@@ -13,7 +13,7 @@
   var STAGE_LABEL = { setup: "Setup", recon: "Recon", threat: "Threat model", hunt: "Hunt", chain: "Chain", verify: "Verify", report: "Report" };
   var STATUS_CLS = { ok: "ok", warnings: "warn", errors: "bad", "not-run": "idle" };
   var IMPORT_CAP = 20 * 1048576, IMPORT_FILES = 20, PER_STAGE = 8;
-  var REPORT_TOPS = "triage/, hunts/, incidents/, playbooks/, hardening/, fixes/, purple/, detections/, dependencies/, advisories/, phishing/, disclosures/, authz/, autopilot/ and a run's reports/";
+  var REPORT_TOPS = "triage/, hunts/, incidents/, playbooks/, hardening/, fixes/, purple/, detections/, dependencies/, advisories/, phishing/, disclosures/, authz/, redteam/, autopilot/ and a run's reports/";
 
   function plural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
   function runHref(key) { return "#/run/" + encodeURIComponent(key); }

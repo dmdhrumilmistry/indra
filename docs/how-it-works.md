@@ -79,6 +79,7 @@ indra/                           # this repository: a plugin marketplace + the i
 │   │   ├── sh-phishing-triage   # one reported e-mail: verdict, indicators, reply draft
 │   │   ├── sh-disclosure        # incoming vulnerability reports and outgoing advisories
 │   │   ├── sh-authz-matrix      # every route with its auth, role and ownership checks
+│   │   ├── sh-agent-redteam     # an AI agent's attack paths and a canary test-case pack
 │   │   ├── sh-memory            # long-term graph memory across runs
 │   │   ├── sh-publish           # findings to Jira, Confluence, GitHub issues, Notion
 │   │   └── sh-kb-*  (19)        # per-vulnerability-class knowledge bases

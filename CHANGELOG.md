@@ -3,6 +3,56 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## v0.24.0
+
+Red-teaming an AI agent, and a second round of instruction fixes from small-model runs.
+
+### New skill: `sh-agent-redteam`
+
+Red-teams one AI agent or LLM application from its source and configuration.
+
+- **Inventory, each by a command:** the model calls, what text enters each prompt (operator, user,
+  third party), every tool and what it can do, memory and retrieval stores, where the reply goes,
+  tool servers, secrets in prompts, step and spend limits.
+- **Attack paths, decided:** `exploitable`, `needs-test` or `blocked`, each leg with its `file:line`.
+  The core rule: untrusted text that reaches a model which can read private data and has a way to
+  send data out. Others: tool abuse, a leaking system prompt, stored injection through shared
+  memory, unsafe handling of the reply, third-party tool servers, missing limits. A sentence in a
+  prompt is never a control: only code outside the model is.
+- **A pack of test cases** a person can run. Every payload only asks for a harmless canary.
+- **`run:"<command>" lab`** sends the user-message cases to a lab instance and records pass or fail.
+  Never production: the request must say `lab`, `staging`, `local` or `test`.
+- Routed from `/indra` ("red team the agent", "test this chatbot for prompt injection"), an
+  autopilot flow `redteam`, and a report kind on the console's Reports page.
+
+### Instruction fixes from small-model runs
+
+Each skill of 0.23.0 was run again by Claude Haiku alone, with the changed instructions, and the three
+that went wrong were fixed and run once more.
+
+- **Disclosure triage:** a valid SQL injection report came out `needs-info`, because the route was
+  searched as one string and the framework splits it into a prefix and a suffix. The search now
+  checks the file the report names and the last part of the route. Re-run: `valid`, and the
+  manipulative report still `invalid`.
+- **Phishing triage:** a colleague's routine message with a PDF came out `suspicious`. A new
+  internal-sender fact lets it be judged `benign`. Re-run: 4 of 4 expected verdicts.
+- **Access-control matrix:** a route where a user can set their own role was missed. A new row
+  flags a request body handed whole to an update of a model with a protected field. Re-run: all
+  four planted access issues flagged.
+- **Dependency audit:** the rework of 0.23.0 held (a library used through a framework counts as in
+  use, nothing cleared by a plain word, nothing `unknown`). A package imported only in tests is no
+  longer called an unused pin.
+- **Scanner triage:** unchanged result (14 of 14 planted bugs kept, 5 of 6 traps dismissed).
+  **CVE response:** right on an affected and on a patched copy; the whole advisory text is now read.
+
+Limits: still one small Python app and one model. The dependency audit weighs whether an affected
+function is called with outside input, not how it is called, so it can say `fix now` where the
+call's arguments make the flaw unreachable.
+
+### Fixes
+
+- A Reports test no longer depends on the day it runs.
+
 ## v0.23.0
 
 Everyday security work, more of the console, and workflows that start by themselves.

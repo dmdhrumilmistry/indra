@@ -1,6 +1,6 @@
 ---
 name: sh-autopilot
-description: "Autopilot for the indra security harness: takes any security request (or none), picks the right flow, and runs the existing skills in order, end to end, checking each step with a command and keeping a ledger so it can resume. Flows: everything (review, attack surface, dependency audit, fix, retest, detection coverage, rules, hardening, memory), review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple, scanner (triage SARIF results), deps (dependency audit), cve (are we affected by an advisory), phishing (one reported .eml), disclosure (an incoming vulnerability report, or an advisory draft), authz (access-control matrix). Static analysis only; never deploys a rule, never acts on a SIEM, never takes a response action, never pushes. Use when the user says 'do everything', 'run it all', 'autopilot', 'end to end', 'secure this repo', 'full security pass', 'handle this alert', 'start my shift', 'triage these scanner results', 'audit the dependencies', 'are we affected by CVE-...', 'check this e-mail', or makes any security request without naming a skill."
+description: "Autopilot for the indra security harness: takes any security request (or none), picks the right flow, and runs the existing skills in order, end to end, checking each step with a command and keeping a ledger so it can resume. Flows: everything (review, attack surface, dependency audit, fix, retest, detection coverage, rules, hardening, memory), review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple, scanner (triage SARIF results), deps (dependency audit), cve (are we affected by an advisory), phishing (one reported .eml), disclosure (an incoming vulnerability report, or an advisory draft), authz (access-control matrix), redteam (red-team an AI agent or LLM application: attack paths and a test-case pack). Static analysis only; never deploys a rule, never acts on a SIEM, never takes a response action, never pushes. Use when the user says 'do everything', 'run it all', 'autopilot', 'end to end', 'secure this repo', 'full security pass', 'handle this alert', 'start my shift', 'triage these scanner results', 'audit the dependencies', 'are we affected by CVE-...', 'check this e-mail', 'red team the agent', or makes any security request without naming a skill."
 argument-hint: "[request in plain words] [target path] [source:<siem name>] [config:<indra.toml path>] [flow:<name>] [resume] [dry-run] [ask:never|gates|always]"
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Skill, Task, Agent
 ---
@@ -60,7 +60,7 @@ helper functions and the checks. The flow tables in `references/flows.md` are ma
    - The output folders the skills document under "Writes", inside the work folder: `.security-harness/`
      (run folders, `latest`, `memory/`, `pr-*`), `detections/`, `triage/`, `incidents/`, `playbooks/`,
      `hunts/`, `purple/`, `hardening/`, `fixes/`, `dependencies/`, `advisories/`, `phishing/`, `disclosures/`,
-     `authz/`. Some skills make a marker file `.indra-start` there; the done-when check removes it.
+     `authz/`, `redteam/`. Some skills make a marker file `.indra-start` there; the done-when check removes it.
    - One line `.security-harness/` appended to the target's `.gitignore` (`sh-security-review` Stage 0
      step 9, `sh-threat-model` step 1).
    - The graft wiring `sh-security-review` Stage 0 step 4 does in the target: `.mcp.json`,
@@ -238,8 +238,9 @@ cat > "$AD/state.json" <<'EOF'
  "pr":"","fix_ok":false,"fix_branch":"","verdict":"","alert_time":"","purple_ok":false,
  "triage_file":"","incident_dir":"","hunt_file":"","purple_dir":"","pr_dir":"","flows_md":"",
  "scan_result":"","deps_file":"","deps_result":"","cve_file":"","cve_result":"","phish_file":"","disc_file":"","disc_result":"","authz_file":"",
+ "redteam_file":"","redteam_result":"",
  "counts":{"verified":0,"fixable":0,"fixed":0,"gaps":0,"rules_drafted":0,"incidents":0,"indicators_swept":0,
-           "imported":0,"packages":0,"deps_fix_now":0,"authz_gaps":0},
+           "imported":0,"packages":0,"deps_fix_now":0,"authz_gaps":0,"redteam_exploitable":0,"redteam_needs_test":0},
  "lists":{"fixable_ids":"","fixed_ids":"","wanted":"","gaps":"","new_rules":""},
  "consecutive_failures":0}
 EOF
@@ -353,24 +354,25 @@ single weak words late (`cve`, `deps`, `phishing`), so "write a detection rule f
 | 5 | `phishing` | `eml`, `phishing e-mail`, `phishing email`, `suspicious e-mail`, `suspicious email`, `reported e-mail`, `reported email` |
 | 6 | `disclosure` | `vulnerability report`, `bug bounty`, `bounty`, `researcher`, `responsible disclosure`, `coordinated disclosure`, `vulnerability disclosure`, `write an advisory`, `write the advisory`, `draft an advisory`, `draft the advisory`, `write a security advisory`, `draft a security advisory`, `write the security advisory`, `draft the security advisory` |
 | 7 | `authz` | `access-control matrix`, `access control matrix`, `authorization matrix`, `permission matrix`, `permissions matrix`, `authz`, `who can call what`, `missing auth`, `missing authentication`, `authorization review` |
-| 8 | `deps` | `dependabot`, `dependency audit`, `dependency alerts`, `dependency vulnerabilities`, `vulnerable dependencies`, `vulnerable dependency`, `outdated dependencies`, `outdated dependency`, `audit dependencies`, `audit the dependencies`, `audit our dependencies`, `sca alerts`, `upgrade plan`, `scan deps` |
-| 9 | `cve` | `are we affected`, `affected by`, `are we vulnerable to`, `vendor advisory`, `vendor-advisory`, `triage <a CVE or GHSA id>`, `investigate <a CVE or GHSA id>` |
-| 10 | `alert` | `alert`, `alerts`, `triage`, `investigate`, `what happened on` |
-| 11 | `shift` | `shift`, `handover`, `hand-over`, `morning`, `soc` |
-| 12 | `hunt` | `hunt`, `hunting`, `threat hunt`, `threat hunting` |
-| 13 | `purple` | `purple`, `purple team`, `validate detections`, `validate our detections`, `simulate`, `simulation` |
-| 14 | `coverage` | `coverage`, `att&ck`, `attack matrix`, `navigator`, `not detecting`, `detection gaps` |
-| 15 | `rules` | `detection rule`, `detection rules`, `sigma`, `write a rule`, `siem rule`, `detection engineering` |
-| 16 | `harden` | `harden`, `hardening`, `what to fix first`, `what do we fix first`, `remediation plan`, `secure configuration` |
-| 17 | `retest` | `retest`, `re-test`, `is it fixed`, `still exploitable`, `still there`, `confirm the fix` |
-| 18 | `cve` | `<a CVE or GHSA id>`, `cve`, `ghsa`, `advisory`, `advisories` |
-| 19 | `deps` | `dependencies`, `sbom`, `cves` |
-| 20 | `phishing` | `phishing`, `phish` |
-| 21 | `fix` | `fix`, `fixes`, `remediate`, `patch`, `patching` |
-| 22 | `threat-model` | `threat model`, `threat-model`, `threat modeling`, `threat modelling`, `stride`, `data flow diagram`, `trust boundaries` |
-| 23 | `review` | `review`, `audit`, `pentest`, `pen test`, `penetration test`, `find vulnerabilities`, `vulnerability`, `vulnerabilities`, `scan`, `security review`, `sqli`, `xss`, `ssrf`, `idor`, `csrf`, `rce` |
-| 24 | `everything` | `everything`, `all`, `autopilot`, `end to end`, `end-to-end`, `secure`, `full security`, `security pass`, `run it all`, `do it all`, `do everything`, `defend`, an empty request |
-| 25 | no match | ask gate G5 |
+| 8 | `redteam` | `red team`, `red-team`, `redteam`, `red teaming`, `red-teaming`, `prompt injection test`, `prompt injection tests`, `prompt injection testing`, `test the agent for prompt injection`, `test for prompt injection`, `jailbreak`, `jailbreaks`, `jailbreak test`, `agent security test` |
+| 9 | `deps` | `dependabot`, `dependency audit`, `dependency alerts`, `dependency vulnerabilities`, `vulnerable dependencies`, `vulnerable dependency`, `outdated dependencies`, `outdated dependency`, `audit dependencies`, `audit the dependencies`, `audit our dependencies`, `sca alerts`, `upgrade plan`, `scan deps` |
+| 10 | `cve` | `are we affected`, `affected by`, `are we vulnerable to`, `vendor advisory`, `vendor-advisory`, `triage <a CVE or GHSA id>`, `investigate <a CVE or GHSA id>` |
+| 11 | `alert` | `alert`, `alerts`, `triage`, `investigate`, `what happened on` |
+| 12 | `shift` | `shift`, `handover`, `hand-over`, `morning`, `soc` |
+| 13 | `hunt` | `hunt`, `hunting`, `threat hunt`, `threat hunting` |
+| 14 | `purple` | `purple`, `purple team`, `validate detections`, `validate our detections`, `simulate`, `simulation` |
+| 15 | `coverage` | `coverage`, `att&ck`, `attack matrix`, `navigator`, `not detecting`, `detection gaps` |
+| 16 | `rules` | `detection rule`, `detection rules`, `sigma`, `write a rule`, `siem rule`, `detection engineering` |
+| 17 | `harden` | `harden`, `hardening`, `what to fix first`, `what do we fix first`, `remediation plan`, `secure configuration` |
+| 18 | `retest` | `retest`, `re-test`, `is it fixed`, `still exploitable`, `still there`, `confirm the fix` |
+| 19 | `cve` | `<a CVE or GHSA id>`, `cve`, `ghsa`, `advisory`, `advisories` |
+| 20 | `deps` | `dependencies`, `sbom`, `cves` |
+| 21 | `phishing` | `phishing`, `phish` |
+| 22 | `fix` | `fix`, `fixes`, `remediate`, `patch`, `patching` |
+| 23 | `threat-model` | `threat model`, `threat-model`, `threat modeling`, `threat modelling`, `stride`, `data flow diagram`, `trust boundaries` |
+| 24 | `review` | `review`, `audit`, `pentest`, `pen test`, `penetration test`, `find vulnerabilities`, `vulnerability`, `vulnerabilities`, `scan`, `security review`, `sqli`, `xss`, `ssrf`, `idor`, `csrf`, `rce` |
+| 25 | `everything` | `everything`, `all`, `autopilot`, `end to end`, `end-to-end`, `secure`, `full security`, `security pass`, `run it all`, `do it all`, `do everything`, `defend`, an empty request |
+| 26 | no match | ask gate G5 |
 
 If it printed a name, store it with `set_flow <name> keyword`. If it printed `flow=[]` (no match): when `ask` is `gates` or
 `always`, ask gate G5 and turn the answer into the flow with `g5_flow <digit>` (no digit: `everything`) and store it with
@@ -390,7 +392,7 @@ source, a verified finding and so on carry that test in their run-only-if names,
 
 | Test | What happens |
 |---|---|
-| `has_source` is false and flow is one of `everything`, `review`, `threat-model`, `fix`, `retest`, `harden`, `authz` | STOP: `no source files found in <work_dir>`. End |
+| `has_source` is false and flow is one of `everything`, `review`, `threat-model`, `fix`, `retest`, `harden`, `authz`, `redteam` | STOP: `no source files found in <work_dir>`. End |
 | `has_source` is false and flow is `scanner` or `disclosure` | STOP: `no source files found in <work_dir>: give the folder of the code as the target and name the file in the request, ...`. End |
 | `indra` is false and flow is one of `pr`, `retest`, `coverage`, `rules`, `shift`, `alert`, `incident`, `hunt`, `scanner`, `deps`, `cve`, `phishing` | STOP: `this flow needs the indra binary; install it (<plugin_root>/references/tooling-setup.md)`. End |
 | `jq` is false and flow is one of `shift`, `alert`, `incident`, `hunt`, `phishing` | STOP: `this flow needs jq; install jq`. End |
@@ -415,7 +417,7 @@ source, a verified finding and so on carry that test in their run-only-if names,
 | `gh` is false and flow is `pr` | STOP: `gh is missing or not logged in; run gh auth login`. End |
 | otherwise | nothing |
 
-Works without indra: `review`, `threat-model`, `fix`, `harden`, `disclosure`, `authz`, a reduced `everything`, `purple` (plan
+Works without indra: `review`, `threat-model`, `fix`, `harden`, `disclosure`, `authz`, `redteam`, a reduced `everything`, `purple` (plan
 only). Every other flow needs indra.
 
 ## 5. Step 2 - Run the flow
@@ -482,7 +484,7 @@ cases where you need one by hand. In a table cell a pipe is written `\|`; type i
 - `everything`: E3b (`r_deps_list`) counts the packages with `indra deps list`; E3c (`sh-dependency-audit`) runs only when that
   count is above 0 (condition `HAS_PKGS`), and both are skipped when this indra has no `deps` command. `sh-authz-matrix` is not
   a row of `everything`: run `flow:authz` for it, then a review with `classes:access-control` to confirm its gaps.
-- The six single-skill flows (`scanner`, `deps`, `cve`, `phishing`, `disclosure`, `authz`) have no gate. What a human does
+- The seven single-skill flows (`scanner`, `deps`, `cve`, `phishing`, `disclosure`, `authz`, `redteam`) have no gate. What a human does
   next (start the incident flow, fix the real findings, send the reply) is printed as exact commands in the report under
   "needs a human" and "how to continue"; the agent sends, blocks and upgrades nothing.
 - `scanner`: SC0 (`r_scan_inputs`) lists the SARIF files (named in the request, else `*.sarif` and `*.sarif.json` under the work
@@ -557,7 +559,7 @@ the branch `indra/fixes-<run-id>`) and puts `G1=1 (asked)` or `G1=1 (default)` i
 | G2 | row PU2 (`ask` is `gates` or `always`), only inside an engagement | `An engagement is active. The plan is in <purple dir>/plan.md; read it first. Answering 2 records you as its approver. Run its test cases against the engagement scope now? Each case is one benign, reversible action and every action is logged. 1) No, plan only 2) Yes, run the plan` | 1, 2 | 1 |
 | G3 | rows A6 or HU3 (`ask` is `gates` or `always`), only when the verdict is `malicious` (alert) or `confirmed` (hunt) | `The verdict is <malicious or confirmed>. Start the incident flow (scope, timeline, indicators, a response plan for humans)? The agent takes no response action. 1) Yes 2) No, stop with the triage report` | 1, 2 | 1. The incident flow only writes advice for humans and takes no response action, so starting it without a question (`ask:never`) is within the rules |
 | G4 | row E0 or RV0 (`ask` is `gates` or `always`), when `review.recent` is true | `A security review of this code finished less than 24 hours ago (<review_run_id>). 1) Reuse it 2) Run a new full review` | 1, 2 | 1 |
-| G5 | Step 1 only (no row), when no keyword matched and `ask` is `gates` or `always` | `I could not tell what you want. Which flow? 1) everything 2) review 3) pr 4) threat-model 5) fix 6) retest 7) harden 8) shift 9) alert 10) incident 11) hunt 12) purple 13) coverage 14) rules 15) scanner 16) deps 17) cve 18) phishing 19) disclosure 20) authz` | 1 to 20 (the flow name in that position) | 1 (`everything`) |
+| G5 | Step 1 only (no row), when no keyword matched and `ask` is `gates` or `always` | `I could not tell what you want. Which flow? 1) everything 2) review 3) pr 4) threat-model 5) fix 6) retest 7) harden 8) shift 9) alert 10) incident 11) hunt 12) purple 13) coverage 14) rules 15) scanner 16) deps 17) cve 18) phishing 19) disclosure 20) authz 21) redteam` | 1 to 21 (the flow name in that position) | 1 (`everything`) |
 
 ## 8. Budgets and stop conditions
 
@@ -592,7 +594,7 @@ write_report
 from the ledger, the counts, `git diff --stat`, the branch, the skipped and failed rows with their notes, the "needs a human"
 list from the state, the "how to continue" commands, and its two summary sentences, which it writes itself in fixed patterns:
 "The <flow> flow finished <n> of <m> rows; <s> skipped; <k> failed: <ids>." (n counts the done rows and this report row, m
-the rows of the flow) and "Result: <parts>." (verified findings, fixed, rule drafts, coverage gaps, incidents, verdict, and for the six single-skill
+the rows of the flow) and "Result: <parts>." (verified findings, fixed, rule drafts, coverage gaps, incidents, verdict, and for the seven single-skill
 flows the result line of the skill's own report, printed by `flow_results`; "the flow found nothing to report" when there is
 none). In the normal case no `FILL:` line is left. If one is left anyway, replace it by one
 plain sentence or delete it (Edit tool on `$AD/REPORT.md`). Never write a status, a count or a list by hand. Then the done-when check:

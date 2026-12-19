@@ -240,6 +240,14 @@ See [Ideas from ARTEX](artex-comparison.md) for the reasoning and the order.
 - [ ] The review check does not validate the threat model against the code (it checks the shape of
       `threat-model.json`, not whether the boundaries and controls are right)
 
+## Agent red team (0.24.0)
+
+- [x] Skill `sh-agent-redteam`: inventory, decided attack paths, canary test cases, optional run
+      against a lab instance; routed from `/indra`, autopilot flow `redteam`, Reports kind
+- [x] Second round of small-model runs of the six everyday skills, with fixes and re-runs
+- [ ] The red-team skill has been run on one fixture only (a Python support-desk agent)
+- [ ] The autopilot flow does not run the lab cases: that needs `run:` from a person
+
 ## Everyday security work, console pages, automations (0.23.0)
 
 - [x] Skills `sh-scanner-triage`, `sh-dependency-audit`, `sh-cve-response`, `sh-phishing-triage`,

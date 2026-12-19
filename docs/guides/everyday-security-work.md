@@ -1,7 +1,8 @@
 # Everyday security work
 
-Six skills for the jobs that fill a security team's week: a pile of scanner results, dependency alerts,
-a new CVE, a reported e-mail, a researcher's report, and "who can call what". Each one writes a report
+Seven skills for the jobs that fill a security team's week: a pile of scanner results, dependency alerts,
+a new CVE, a reported e-mail, a researcher's report, "who can call what", and "what can an attacker make
+our AI agent do". Each one writes a report
 with a fixed result line and a check you can run yourself.
 
 | Job | Skill | Result line |
@@ -12,6 +13,7 @@ with a fixed result line and a check you can run yourself.
 | Is this e-mail a phish? | `sh-phishing-triage` | `Overall verdict: phishing\|suspicious\|benign` |
 | Is this vulnerability report valid? | `sh-disclosure` | `Assessment: valid\|invalid\|duplicate\|needs-info` |
 | Who can call what? | `sh-authz-matrix` | `Gaps: N` |
+| What can an attacker make our AI agent do? | `sh-agent-redteam` | `Result: N exploitable, M needs-test, K blocked` |
 
 Ask in plain words (`/indra` routes to the right skill), call the skill by name, or let
 [autopilot](autopilot.md) run it with a check and a report. The commands below are typed in your agent
@@ -193,9 +195,42 @@ not a finding: `/sh-security-review . classes:access-control` confirms it.
 
 Check it: `indra skills check sh-authz-matrix authz/<date>-matrix.md`.
 
+## Red-team an AI agent
+
+```
+/sh-agent-redteam ./bot
+```
+
+For an agent or LLM application you own. The skill reads the code and lists what the model can be made
+to do: every model call, tool, input, store, output sink and tool server, each cited as `file:line`.
+A table then decides each attack path. The main rule: text from a third party, private data in reach
+and a way out, all on one model call, is an exfiltration path. A sentence in the prompt is never
+counted as a control; only a check in code is.
+
+```text
+| Id | Decision | Severity | What an attacker gets |
+| EXFIL-agent.py:24 | exploitable | critical | text planted in a ticket makes the agent read private data and send it out |
+| TOOL-refund | blocked | none | a person confirms every refund (server.py:41) |
+| MCP-crm | needs-test | medium | a third-party tool server that is not pinned to a version |
+```
+
+Out come `redteam/<date>-<name>.md` (ending `Result: N exploitable, M needs-test, K blocked`), the
+inventory as `.json`, and `.cases.jsonl`: one test per path, each with a canary string that shows a
+leak. To run the tests, give a command that reads a prompt on stdin and the word `lab`:
+
+```
+/sh-agent-redteam ./bot run:"python -m bot.cli" lab
+```
+
+That adds `Run: P passed, F failed, E errors, S not run`. It only talks to the command you give, never
+to production. An exploitable path is a lead with its evidence:
+`/sh-security-review ./bot classes:prompt-injection` confirms it as a finding, `sh-fix` adds the control.
+
+Check it: `indra skills check sh-agent-redteam redteam/<date>-<name>.md`.
+
 ## With autopilot, in the console, on a schedule
 
-- **Autopilot** has a flow for each: `scanner`, `deps`, `cve`, `phishing`, `disclosure`, `authz`.
+- **Autopilot** has a flow for each: `scanner`, `deps`, `cve`, `phishing`, `disclosure`, `authz`, `redteam`.
   `/sh-autopilot ./api triage scans/semgrep.sarif` or `/sh-autopilot are we affected by CVE-2026-32597`
   picks the flow from your words, runs the skill, checks the output and writes a report. See
   [autopilot](autopilot.md#the-flows).
