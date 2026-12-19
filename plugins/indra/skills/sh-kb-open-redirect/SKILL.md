@@ -166,6 +166,12 @@ bypass or OAuth `redirect_uri` hop, which raises its severity.
   value used, after any decoding.
 - Redirect is only to a path on the same origin, fixed prefix, and the user value goes after the prefix as a
   single path segment or a query parameter (not a host, not a path that can start with `/` or `\`).
+- Validation is sound only if it compares parsed components (scheme, canonical host, effective port) and the
+  code then redirects to that same validated string. Flag these as bypassable: prefix/suffix/`contains` host
+  matching, accepting userinfo (`https://good.com@evil.com`), and transforming or re-decoding the URL after the
+  check. Flag a validator that uses a different URL parser than the redirect API or the browser.
+- Handler keeps running after the redirect is issued (no `return`/`exit`/`die` after `header("Location: ...")`):
+  the rest of the action still executes, which matters for auth-gated pages in PHP.
 - Real evidence of a finding: user-controlled input reaches a navigation or `Location` and you can show the
   concrete string that the validator (if any) accepts and the browser follows to another origin. A same-site
   redirect, or one that needs a post-auth session the attacker cannot arrange, is lower severity. Report
@@ -203,3 +209,5 @@ phishing credibility. Frequently the first hop in takeover chains.
 Avoid user-controlled redirect targets; if needed, allowlist exact destination hosts or force
 same-origin/relative paths (reject `//`, `/\`, absolute URLs, and non-http schemes) after canonicalization;
 for OAuth, exact-match `redirect_uri` against pre-registered values; show an interstitial for external links.
+Prefer mapping a short id or name to a server-side target over accepting any URL (guard the id space against
+enumeration), reject userinfo, and for forwards authorize the final target, not only the entry route.
