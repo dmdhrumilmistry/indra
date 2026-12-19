@@ -50,7 +50,7 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
    - Without: read `<plugin_root>/agents/sh-verifier.md` in full once, then do its steps 1 to 8
      yourself for each id of the batch.
 
-   Three things differ from a normal review:
+   These things differ from a normal review:
    a. An imported result has no trace. Build it: fill the trace table of
       `<plugin_root>/agents/sh-hunter.md` (step 4, part b) from an entry point to the cited line, and write the
       hops into `data_flow` as `{"file": "...", "line": N, "note": "..."}`.
@@ -64,6 +64,11 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
       the severity it was imported with.
    e. A result of class `secrets`: the imported `evidence` may hold the value. Your record replaces
       it with the masked form (last row of the list under table A); never repeat the value.
+   f. `poc` is one string of text (the four labelled parts in one string, 40 characters or more),
+      never a JSON object. The rationale of a kept record names no other record's id.
+   g. A weak primitive whose misuse is not shown (a token from a non-secret random source, an old
+      hash) with no line that shows how its output is attacked: `needs-runtime`, and the rationale
+      says what would have to be shown. Score it as if it works.
    Check: `python3 "$R/triage-helper.py" next` counts the batch as done.
 5. **Repeat steps 3 and 4** until the helper prints `0 to do`. Never give a result a verdict you did
    not check. Out of time: table B.
@@ -71,7 +76,8 @@ folder this file is in, or `${CLAUDE_PLUGIN_ROOT}`). `R` is the run directory.
    same `file`, lines within 3, same sink (two tools reporting one line is the usual case). Keep one;
    append the others again, to the newest `$R/verdicts-<nn>.jsonl`, with `status: "false-positive"`
    and a rationale that starts `duplicate of <kept id>:`. The kept record is never a
-   `false-positive` itself.
+   `false-positive` itself. A group in which every record was already refuted in step 4 has no kept
+   record: leave each with its own rationale and add no `duplicate of` marker.
    Then count: `python3 "$R/triage-helper.py" status` prints the records per status and lists every
    id with its status. Compare the list with your decisions, id by id: a record whose status is not
    what you decided (a script or a copied line that wrote `verified` everywhere is the usual cause)

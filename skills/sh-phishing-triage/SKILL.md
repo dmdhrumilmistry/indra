@@ -87,8 +87,10 @@ Do them in order. Keep every command you run: the report lists them.
    `.example`, `.invalid`, `.local`, `example.com`, `192.0.2.x`, `198.51.100.x`, `203.0.113.x`,
    `10.x`, `192.168.x`) is NOT in the file: that is expected, do not add it by hand. In the
    report's Indicators part write what the file holds, then one line
-   `Left out as private or reserved: <n> values` when the command's input had more values than
-   the file. The recipients, the mail servers and the text a link shows are left out on purpose:
+   `Left out as private or reserved: <n> values`, where n = the lines of the command's input
+   (`wc -l`) minus the indicators the command reported, only when n is above 0. A link is kept or
+   dropped by its own host, an address by its own domain: the same reserved name may be kept in
+   one and dropped in the other; write what the file holds. The recipients, the mail servers and the text a link shows are left out on purpose:
    they are not the attacker's.
 5. **Scope** (with a `source:` argument, or when `indra siem list` shows exactly one source).
 
@@ -110,6 +112,10 @@ Do them in order. Keep every command you run: the report lists them.
    - KNOWN-SENDER: `yes` when the sweep of step 5 shows hits for the sender's address or domain
      with FIRST SEEN more than 24 hours before the message's Date. `no` when it has no hits, or
      hits only from the Date on. `not shown` when no sweep was run.
+   - INTERNAL (a colleague's message; it has no place in the report's facts line, write it in
+     your notes and in the row text): `yes` when OWN-GATEWAY is `yes`, AUTH-PASS is `yes`, and the
+     `recorded-by:` value ends with `.` plus the `from-domain:` value (`mx1.corp.example.com`
+     ends with `.corp.example.com`) or equals it. Otherwise `no`.
 7. **Decide the verdict** with table B: the first row that fits. Note the row number.
 8. **Pick the actions:** every row of table D for your verdict. Fill "Applies to" with the real
    values, defanged.
@@ -153,7 +159,7 @@ another word of the same display name (`Microsoft Outlook` sent from `microsoft.
 | 9 | an AUTH-FAIL signal | `suspicious` | medium |
 | 10 | `reply-to-differs` and ASK `yes` (possible business e-mail compromise) | `suspicious` | medium |
 | 11 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, OWN-LINKS `yes`, ASK `no`, `attachments: 0`, and no LURE, MALWARE or IDENTITY signal | `benign` | high |
-| 12 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, KNOWN-SENDER `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
+| 12 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, KNOWN-SENDER `yes` or INTERNAL `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
 | 13 | otherwise | `suspicious` | low |
 
 Row 13: after the row text write `(what is missing: <items>)`, the items taken from this list, each
@@ -193,8 +199,8 @@ with `none (Scope not checked)` in "Applies to".
 | Verdict | Action | Applies to | Blast radius | Undo |
 |---|---|---|---|---|
 | phishing | Quarantine or remove the message in every mailbox that got it (search by Message-ID) | Message-ID, sender | recipients lose this one message | release it from quarantine |
-| phishing | Block the sender address, unless it is at a To or Cc domain (a spoofed colleague: the address is real). Block the whole domain only when you can show it is not a shared mail provider (the domain is not one of gmail, googlemail, outlook, hotmail, live, yahoo, icloud, proton, gmx, aol, zoho, mail.com); when you cannot tell, block the address only and write `UNKNOWN: whether to block the whole domain` | sender | its mail is rejected for everyone | remove the block entry |
-| phishing | Block the host of each link target at the web proxy or DNS filter: the address after `->` in the Links part, never the text shown before it (a real site used as bait). For a shared service (file sharing, URL shortener, CDN) block the full URL only | link targets | everyone loses that host | remove the block entry |
+| phishing | Block the sender address, unless it is at a To or Cc domain (a spoofed colleague: the address is real). Also block the whole domain when its name is not one of the shared mail providers (gmail, googlemail, outlook, hotmail, live, yahoo, icloud, proton, gmx, aol, zoho, mail.com, with any ending); for a shared provider block the address only and write `UNKNOWN: whether to block the whole domain` | sender | its mail is rejected for everyone | remove the block entry |
+| phishing | Block the host of each link target at the web proxy or DNS filter: the address after `->` in the Links part, never the text shown before it (a real site used as bait). For a shared service (file sharing, URL shortener, CDN) block the full URL only; a bare IP address is not a shared service: block it | link targets | everyone loses that host | remove the block entry |
 | phishing | Add the attachment hashes to the endpoint block list and search endpoints for them | SHA-256 values | the file cannot run anywhere | remove the hash |
 | phishing | For each user whose machine contacted a link host (Scope): reset the password, end the sessions, review sign-ins since the first contact | users from Scope | the user is signed out | none: a reset cannot be undone |
 | suspicious | Hold one copy in quarantine, tell the reporter not to click, open or reply, and have an analyst answer "What would change this" | this message | one mailbox | release it |
