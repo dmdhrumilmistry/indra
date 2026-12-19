@@ -40,7 +40,8 @@ sh-disclosure advisory SH-SQLI-001 run:.security-harness/run-20260105-101500
    of the Claim table in the template with the report's own words. A field the report does not
    give is `not stated`.
 3. **Find the code.** Two ways, do both.
-   a. A file the report names: `ls <that path>`, and when that fails
+   a. A file the report names (a path that ends in a file extension such as `.py`; a route is
+      not a file; the report names none: skip to b): `ls '<that path>'`, and when that fails
       `find . -name '<its file name>' -not -path './.git/*'`. A file that exists IS the code: open
       it with `cat -n`.
    b. With the Write tool create `disclosures/<date>-<slug>/.search.txt`: up to five lines, each a
@@ -77,7 +78,8 @@ sh-disclosure advisory SH-SQLI-001 run:.security-harness/run-20260105-101500
    - W (who controls the input): `anyone`, `signed-in user`, `admin or operator only`,
      `nobody <where it is set>` (the verifier's four labels, word for word).
    - G (guards on every path to the effect): `none`, `holds <file:line>`, `fails <why>`,
-     `exists, not fully tested`.
+     `exists, not fully tested`. A guard is a check that removes the danger at this sink; a
+     sign-in requirement only decides W, it is not a guard.
    Judge the code, not the claim: when the code is vulnerable at that place but the report names
    the wrong parameter or effect, correct it under "Claim against code" and carry on.
    When the report names a version or commit, read that version too:

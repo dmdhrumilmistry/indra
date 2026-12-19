@@ -82,8 +82,9 @@ next to it).
 5. **Four questions, each answered by a command.**
    - Q0 loaded without an import: only when Q1 below has 0 hits. Run the three checks of table F.
      Any one says yes: the package is in use (write which check and its parent or `file:line`).
-   - Q1 imported: the search of table B for this ecosystem, outside tests. For a transitive package
-     (`direct` false, or Q0 found a parent) ask Q1 about the parent.
+   - Q1 imported: the search of table B for this ecosystem, outside tests. For a package whose parent
+     is known (`direct` false, or Q0 found a parent) ask Q1 about the parent too: a hit for the
+     parent means "in use". The report's Direct column still shows the audit's value.
    - Q2 affected part used: for EACH name of step 4, `GF "<the search text of table E>" "<target>" | NT`.
      A hit for any name counts. Skip when `not named`. Many names: one loop is fine,
      `for n in name1 name2; do echo "$n: $(GF "$n" "<target>" | NT | wc -l)"; done`.
@@ -149,7 +150,7 @@ may be searched, and why row 3 needs the advisory's own condition phrase.
 | a CamelCase name with two or more capitals and no space: `PyJWKClient`, `FullLoader` | yes | the name |
 | a plain word or phrase, capitals or not: PEM, JWK, netrc, redirect, session cookie, public key, proxy, header names such as Proxy-Authorization | NO | nothing: `not named` |
 | a single letter or maths notation (`O(N)`, `H(x)`), a word in capitals only (HMAC, SHA256, HS256, TMPDIR), the package's own name | NO | nothing |
-| a name of the language or its standard library (`print`, `len`, `str.format`, `json.loads`, `re.compile`, `urllib.request.urlopen`, `ValueError`) | NO | nothing |
+| a name of the language or its standard library (`print`, `len`, `str.format`, `json.loads`, `re.compile`, `urllib.request.urlopen`, `ValueError`), a method of a built-in type (`str.format_map`) | NO | nothing |
 | a version, a file name of the package itself or of the user (`.netrc`, `setup.py`), an option shown as `key=value`, anything that does not start with a letter or `_` (a regular expression such as `.+?`) | NO | nothing |
 
 ### F. Q0: loaded without an import (run all three when Q1 has 0 hits)

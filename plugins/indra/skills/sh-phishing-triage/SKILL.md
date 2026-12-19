@@ -87,10 +87,11 @@ Do them in order. Keep every command you run: the report lists them.
    `.example`, `.invalid`, `.local`, `example.com`, `192.0.2.x`, `198.51.100.x`, `203.0.113.x`,
    `10.x`, `192.168.x`) is NOT in the file: that is expected, do not add it by hand. In the
    report's Indicators part write what the file holds, then one line
-   `Left out as private or reserved: <n> values`, where n = the lines of the command's input
-   (`wc -l`) minus the indicators the command reported, only when n is above 0. A link is kept or
-   dropped by its own host, an address by its own domain: the same reserved name may be kept in
-   one and dropped in the other; write what the file holds. The recipients, the mail servers and the text a link shows are left out on purpose:
+   `Left out as private or reserved: <n> values` only when n is above 0. n = the lines of the
+   same command run once more without `--public-only` and with `| grep -c .` in place of the
+   `> file` part, minus `grep -c . phishing/<date>-<slug>.iocs.txt`. A link is kept or dropped by
+   its own host, an address by its own domain: write what the file holds.
+   The recipients, the mail servers and the text a link shows are left out on purpose:
    they are not the attacker's.
 5. **Scope** (with a `source:` argument, or when `indra siem list` shows exactly one source).
 
@@ -159,7 +160,7 @@ another word of the same display name (`Microsoft Outlook` sent from `microsoft.
 | 9 | an AUTH-FAIL signal | `suspicious` | medium |
 | 10 | `reply-to-differs` and ASK `yes` (possible business e-mail compromise) | `suspicious` | medium |
 | 11 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, OWN-LINKS `yes`, ASK `no`, `attachments: 0`, and no LURE, MALWARE or IDENTITY signal | `benign` | high |
-| 12 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, KNOWN-SENDER `yes` or INTERNAL `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal | `benign` | medium |
+| 12 | AUTH-PASS `yes`, OWN-GATEWAY `yes`, KNOWN-SENDER `yes` or INTERNAL `yes`, ASK `no`, and no LURE, MALWARE or IDENTITY signal (an attachment is allowed here: write `the attachment was not inspected` under "Not checked") | `benign` | medium |
 | 13 | otherwise | `suspicious` | low |
 
 Row 13: after the row text write `(what is missing: <items>)`, the items taken from this list, each
