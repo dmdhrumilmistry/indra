@@ -124,7 +124,7 @@ Three things to try:
 
 Per target, every report the skills write: `triage/`, `hunts/`, `incidents/`, `playbooks/`,
 `hardening/`, `fixes/`, `purple/`, `detections/coverage/`, `dependencies/`, `advisories/`,
-`phishing/`, `disclosures/`, `authz/`, and the `REPORT.md` and `HANDOVER.md` of autopilot runs. The
+`phishing/`, `disclosures/`, `authz/`, `redteam/` (agent red team), and the `REPORT.md` and `HANDOVER.md` of autopilot runs. The
 reports of a security review run stay under `.security-harness/run-*/reports/`: open those on the
 Results page.
 

@@ -73,6 +73,7 @@ const REPORT_TOPS: &[&str] = &[
     "phishing",
     "disclosures",
     "authz",
+    "redteam",
     "autopilot",
 ];
 

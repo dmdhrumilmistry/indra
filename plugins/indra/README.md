@@ -124,11 +124,12 @@ the map, and `since:<ref>` reviews only what changed, so repeat reviews cost far
 - `sh-phishing-triage`: static triage of a saved `.eml` (`indra ioc email`): headers, authentication results, links, attachments, a verdict from a decision table, the indicators, and drafts for the reply. It opens no link and sends nothing.
 - `sh-disclosure`: triages a vulnerability report from a researcher against the code (valid, invalid, duplicate or needs-info) with a reply draft, or writes a security advisory for a fixed finding.
 - `sh-authz-matrix`: one row per route: authentication, role, object ownership, state change, and the gap, each with the `file:line` that shows it. The gaps feed the access-control hunt.
+- `sh-agent-redteam`: red-teams an AI agent or LLM application from its code: an inventory (model calls, tools, inputs, stores, sinks, tool servers), each attack path decided by a table as `exploitable`, `needs-test` or `blocked` with the `file:line` behind it, the control to add, and a pack of canary test cases. With `run:"<command>" lab` it runs the cases against a lab copy and counts the leaks. It sends nothing anywhere else.
 
 ## Fix and autopilot
 
 - `sh-fix`: turns verified findings into root-cause fixes with a regression test for each, on a branch. It never commits to the default branch and never pushes.
-- `sh-autopilot`: takes any security request, picks a flow (everything, review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple, scanner, deps, cve, phishing, disclosure, authz) and runs the other skills in order, with a check after each step, a ledger, `resume` and `dry-run`. See the [autopilot guide](../../docs/guides/autopilot.md).
+- `sh-autopilot`: takes any security request, picks a flow (everything, review, pr, threat-model, fix, retest, harden, shift, alert, incident, rules, coverage, hunt, purple, scanner, deps, cve, phishing, disclosure, authz, redteam) and runs the other skills in order, with a check after each step, a ledger, `resume` and `dry-run`. See the [autopilot guide](../../docs/guides/autopilot.md).
 
 Every skill ends with a Contract block (call with, needs, writes, done when, never, then). The autopilot does not read these blocks while it runs: the done-when checks in its flow data were written from them.
 

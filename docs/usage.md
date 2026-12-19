@@ -49,6 +49,7 @@ Six skills for the recurring jobs, each with a fixed result line:
 /sh-phishing-triage inbox/invoice.eml        # phishing, suspicious or benign, with the evidence
 /sh-disclosure triage inbox/report.txt       # is a researcher's report valid; a reply draft
 /sh-authz-matrix ./api                       # every route with its auth, role and ownership checks
+/sh-agent-redteam ./bot                      # red-team an AI agent: attack paths and a test-case pack
 ```
 
 A worked run of each is in [Everyday security work](guides/everyday-security-work.md). The console has

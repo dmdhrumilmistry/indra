@@ -39,30 +39,47 @@ sh-disclosure advisory SH-SQLI-001 run:.security-harness/run-20260105-101500
 2. **Put the claim in the fixed form.** Read the report with the Read tool. Fill the eight fields
    of the Claim table in the template with the report's own words. A field the report does not
    give is `not stated`.
-3. **Find the code.** With the Write tool create `disclosures/<date>-<slug>/.search.txt`: up to
-   three lines, each a literal string from the claim: the route path; the parameter name; one
-   distinctive identifier (a file name, function name or command the report names: take the
-   longest). Leave out a string shorter than 4 characters (a parameter called `q` or `id` matches
-   everywhere): search the route and the identifier instead. Then, with `<report folder>` = the
-   folder of the report file (its name only, such as `reports-in`):
+3. **Find the code.** Two ways, do both.
+   a. A file the report names (a path that ends in a file extension such as `.py`; a route is
+      not a file; the report names none: skip to b): `ls '<that path>'`, and when that fails
+      `find . -name '<its file name>' -not -path './.git/*'`. A file that exists IS the code: open
+      it with `cat -n`.
+   b. With the Write tool create `disclosures/<date>-<slug>/.search.txt`: up to five lines, each a
+      literal string from the claim:
+      - the route path as the report gives it, and on a line of its own the LAST part of the route
+        with its slash (`/invoices/search` gives `/search`; `/reports/<id>/thumbnail` gives
+        `/thumbnail`). Frameworks join a prefix and a suffix, so the whole path is often nowhere
+        in the code;
+      - the parameter name;
+      - one or two distinctive identifiers (a function name or command the report names: take the
+        longest). Not a file path: a path is checked in (a).
+      Leave out a string shorter than 4 characters (a parameter called `q` or `id` matches
+      everywhere). Then, with `<report folder>` = the folder of the report file (its name only,
+      such as `reports-in`):
 
    ```bash
    grep -rnF --exclude-dir={.git,node_modules,vendor,dist,build,.security-harness,disclosures,advisories,"<report folder>"} -f disclosures/<date>-<slug>/.search.txt .
    ```
 
    A hit inside a report, a README or a test is the text of a claim, not the code: skip it.
-   Open the handler the code hits lead to. Every `file:line` you write comes from `grep -n` or `cat -n` of one
-   file. No hit for any of the three strings: the code is `not found` (table A row 5).
+   Open the handler the code hits lead to (a route suffix with several hits: take the one in the
+   file the report names, else the one whose file sets the route's first part as a prefix). Every
+   `file:line` you write comes from `grep -n` or `cat -n` of one file. The code is `not found`
+   (table A row 5) only when (a) found no file AND (b) has no code hit for any string.
 4. **Verify from the code** (the method of `agents/sh-verifier.md` in this plugin, steps 1 to 6; its
    step 5 tests each guard with the seven bypass rows of `agents/sh-hunter.md` step 4, in the same
    folder: read that step too).
-   Fill the hop table of the template from the entry point to the claimed effect, then answer:
+   Fill the hop table of the template from the entry point to the claimed effect, then answer.
+   When step 3 found no code: the hop table has the one row `| none | code not found | - |`, and the four answers
+   are `PATH: not found`, `R: unknown`, `W: unknown`, `G: unknown`; "Claim against code" is
+   `not compared: code not found`.
    - PATH: `rebuilt` (you read every hop), `broken at <file:line>`, or `not found`.
    - R (reachable from a registered entry point): `yes <entry point>`, `no`, `unknown`.
    - W (who controls the input): `anyone`, `signed-in user`, `admin or operator only`,
      `nobody <where it is set>` (the verifier's four labels, word for word).
    - G (guards on every path to the effect): `none`, `holds <file:line>`, `fails <why>`,
-     `exists, not fully tested`.
+     `exists, not fully tested`. A guard is a check that removes the danger at this sink; a
+     sign-in requirement only decides W, it is not a guard.
    Judge the code, not the claim: when the code is vulnerable at that place but the report names
    the wrong parameter or effect, correct it under "Claim against code" and carry on.
    When the report names a version or commit, read that version too:
@@ -208,7 +225,7 @@ Severity: {{band, score and vector | not scored}}
 | {{1, or none}} | {{file:line, or code not found}} | {{...}} |
 
 - PATH: {{...}}. R: {{...}}. W: {{...}}. G: {{...}}.
-- Claim against code: {{matches | differs: the real source, sink or effect}}
+- Claim against code: {{matches | differs: the real source, sink or effect | not compared: code not found}}
 
 ## Proof
 {{valid: Preconditions, Request, Effect, Expected result, written from the code. invalid: the guard or broken hop with file:line and the reported step that fails. duplicate: the earlier record. needs-info: Not established yet.}}

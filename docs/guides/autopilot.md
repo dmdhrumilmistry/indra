@@ -52,10 +52,10 @@ runs `everything`.
 ## The flows
 
 The first row that matches your words (whole words, any case) wins, in this order: `pr` (also a PR URL or a
-number after `pr`), `incident`, `scanner`, `phishing`, `disclosure`, `authz`, `deps`, `cve`, `alert`,
+number after `pr`), `incident`, `scanner`, `phishing`, `disclosure`, `authz`, `redteam`, `deps`, `cve`, `alert`,
 `shift`, `hunt`, `purple`, `coverage`, `rules`, `harden`, `retest`, `fix`, `threat-model`, `review`,
-`everything`. A `flow:<name>` always wins. The six flows from `scanner` to `cve` match only on words that
-can mean nothing else (`sarif`, `semgrep`, `.eml`, `bug bounty`, `who can call what`, `dependabot`,
+`everything`. A `flow:<name>` always wins. The seven flows from `scanner` to `cve` match only on words that
+can mean nothing else (`sarif`, `semgrep`, `.eml`, `bug bounty`, `who can call what`, `red team`, `dependabot`,
 `are we affected`), so `triage the alerts` still picks `alert`.
 
 | Flow | Say something like | What it runs |
@@ -79,6 +79,7 @@ can mean nothing else (`sarif`, `semgrep`, `.eml`, `bug bounty`, `who can call w
 | `phishing` | `check this e-mail: inbox/invoice.eml` | `sh-phishing-triage` for the `.eml` file named in the request |
 | `disclosure` | `triage this vulnerability report: inbox/report.txt`, `write the advisory for SH-SQLI-001` | `sh-disclosure triage` or `advisory` |
 | `authz` | `who can call what`, `access-control matrix` | `sh-authz-matrix` |
+| `redteam` | `red team the agent`, `prompt injection test`, `jailbreak test` | `sh-agent-redteam` on the code of the agent. No prompt is sent to a model: the lab run is only done when you call the skill with `run:"<command>" lab` |
 | `purple` | `validate our detections` | `sh-purple-team` writes a plan. Inside an engagement and after gate G2 it runs the plan, drafts rules for what was missed, then hardening. Without an engagement: plan only |
 
 ### The rows of each flow
@@ -260,7 +261,7 @@ source are skipped.
 | PU5 | `sh-hardening <target> from:engagement` | plan run | skip |
 | PU6 | Final report | always | stop |
 
-**The six single-skill flows.** Each runs one skill, checks its output with the skill's own
+**The seven single-skill flows.** Each runs one skill, checks its output with the skill's own
 `output-check` rules, copies its result line into the report, and retries the skill once on a failed
 check:
 
@@ -272,6 +273,7 @@ check:
 | `phishing` | PH1 `sh-phishing-triage`, PH2 report | `phishing/<date>-<slug>.md` ends with `Overall verdict:` |
 | `disclosure` | DS1 `sh-disclosure`, DS2 report | `assessment.md` and `reply.md`, or `advisory.md` |
 | `authz` | AZ1 `sh-authz-matrix`, AZ2 report | `authz/<date>-matrix.md` has `Gaps: N` |
+| `redteam` | RT1 `sh-agent-redteam`, RT2 report | `redteam/<date>-<name>.md` has `Result: N exploitable, M needs-test, K blocked`, with its `.json` and `.cases.jsonl` |
 
 `everything` also lists the packages and runs the dependency audit (rows E3b and E3c) when the folder
 has a lock file or manifest. A worked run of each skill is in
@@ -287,8 +289,8 @@ flow cannot run it stops with one line, before any row runs and with the words `
 |---|---|
 | the `indra` binary | `pr`, `retest`, `coverage`, `rules`, `shift`, `alert`, `incident`, `hunt`, `scanner`, `deps`, `cve`, `phishing`. Without it, `everything` runs only the review, fix and hardening rows, and `purple` only plans. `review`, `threat-model`, `fix` and `harden` do not need it |
 | `jq` | `shift`, `alert`, `incident`, `hunt`, `phishing` stop without it. See [What needs jq](#what-needs-jq) |
-| `python3` | `scanner`, `cve` |
-| source files or a manifest in the folder | `everything`, `review`, `threat-model`, `fix`, `retest`, `harden`, `authz`, `scanner`, `disclosure` |
+| `python3` | `scanner`, `cve`, `redteam` |
+| source files or a manifest in the folder | `everything`, `review`, `threat-model`, `fix`, `retest`, `harden`, `authz`, `redteam`, `scanner`, `disclosure` |
 | a file or id in the request | `scanner` (a SARIF file, named or found in the folder), `cve` (a CVE or GHSA id, or an advisory file), `phishing` (an `.eml` file), `disclosure` (a report file, or a finding id for `advisory`) |
 | a configured, reachable SIEM source | `shift` and `hunt` stop without one. `alert` stops too, unless the request names a file (the file is then triaged as the alert) |
 | `gh`, logged in | `pr` |

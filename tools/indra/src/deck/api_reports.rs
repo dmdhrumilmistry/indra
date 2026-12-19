@@ -121,6 +121,8 @@ pub(crate) enum Norm {
     Assessment,
     /// `Gaps: 0` ok, more warn.
     Gaps,
+    /// `N exploitable, M needs-test, K blocked`: exploitable bad, needs-test warn.
+    Redteam,
     /// An incident's `Severity:`.
     Severity,
     /// `- Wanted: W. Covered: C. Parent only: P. Missing: M.`
@@ -309,6 +311,15 @@ pub(crate) const KINDS: &[KindDef] = &[
         norm: Norm::Gaps,
     },
     KindDef {
+        id: "redteam",
+        name: "Agent red team",
+        pat: Pat::Flat("redteam", ".md"),
+        skill: "sh-agent-redteam",
+        block: Some(""),
+        result: &["Result:", "Run:"],
+        norm: Norm::Redteam,
+    },
+    KindDef {
         id: "autopilot",
         name: "Autopilot report",
         pat: Pat::Named("autopilot", "REPORT.md"),
@@ -373,6 +384,7 @@ fn side_candidates(rel: &str, k: &KindDef) -> Vec<String> {
     match k.id {
         // `<date>-audit.json`, `<date>-matrix.json`: the same findings as data.
         "deps" | "authz" => vec![format!("{}.json", stem)],
+        "redteam" => vec![format!("{}.json", stem), format!("{}.cases.jsonl", stem)],
         "phishing" => vec![format!("{}.iocs.txt", stem)],
         "coverage" => stem
             .strip_suffix("-coverage")
@@ -419,6 +431,9 @@ fn owner_of_side(rel: &str) -> Option<String> {
         owners.push(format!("{}-coverage.md", b));
     }
     if let Some(b) = rel.strip_suffix(".json") {
+        owners.push(format!("{}.md", b));
+    }
+    if let Some(b) = rel.strip_suffix(".cases.jsonl") {
         owners.push(format!("{}.md", b));
     }
     match name {
@@ -574,6 +589,20 @@ pub(crate) fn verdict(k: &KindDef, lines: &[String], text: &str) -> Option<(Stri
                 ("no gaps".to_string(), "ok")
             } else {
                 (plural(n, "gap", "gaps"), "warn")
+            }
+        }
+        Norm::Redteam => {
+            static RT: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"^(\d+) exploitable, (\d+) needs-test, (\d+) blocked").expect("regex")
+            });
+            let c = RT.captures(v("Result:")?)?;
+            let n = |i: usize| c[i].parse::<u64>().unwrap_or(0);
+            if n(1) > 0 {
+                (format!("{} exploitable", n(1)), "bad")
+            } else if n(2) > 0 {
+                (format!("{} needs-test", n(2)), "warn")
+            } else {
+                ("no open paths".to_string(), "ok")
             }
         }
         Norm::Severity => {
@@ -1230,6 +1259,15 @@ mod tests {
         );
         f("authz/2026-12-01-matrix.json", "{}");
         f(
+            "redteam/2026-12-06-deskbot.md",
+            "# Agent red team: deskbot\n\nResult: 2 exploitable, 1 needs-test, 3 blocked\nRun: 4 passed, 0 failed, 0 errors, 1 not run\n",
+        );
+        f("redteam/2026-12-06-deskbot.json", "{}");
+        f(
+            "redteam/2026-12-06-deskbot.cases.jsonl",
+            "{\"id\": \"T1\"}\n",
+        );
+        f(
             "autopilot/20261130-101010-shift/REPORT.md",
             "# Autopilot report\n\nResult: 3 incidents triaged; verdict suspicious.\n",
         );
@@ -1404,6 +1442,7 @@ mod tests {
             "phishing",
             "disclosures",
             "authz",
+            "redteam",
             "autopilot",
         ] {
             assert!(top_folders().contains(&top), "{top}");
@@ -1433,6 +1472,8 @@ mod tests {
         assert_eq!(k("phishing/.email-a.md"), None);
         assert_eq!(k("disclosures/a/assessment.md"), Some("disclosure"));
         assert_eq!(k("disclosures/a/reply.md"), Some("reply"));
+        assert_eq!(k("redteam/2026-12-06-x.md"), Some("redteam"));
+        assert_eq!(k("redteam/2026-12-06-x.cases.jsonl"), None);
         assert_eq!(k("autopilot/r/REPORT.md"), Some("autopilot"));
         assert_eq!(k("autopilot/r/HANDOVER.md"), Some("handover"));
         assert_eq!(k("autopilot/r/steps.md"), None);
@@ -1462,6 +1503,14 @@ mod tests {
         assert_eq!(
             owner_of_side("authz/2026-x-matrix.json").as_deref(),
             Some("authz/2026-x-matrix.md")
+        );
+        assert_eq!(
+            owner_of_side("redteam/2026-x-a.cases.jsonl").as_deref(),
+            Some("redteam/2026-x-a.md")
+        );
+        assert_eq!(
+            owner_of_side("redteam/2026-x-a.json").as_deref(),
+            Some("redteam/2026-x-a.md")
         );
         assert_eq!(owner_of_side("phishing/.email-a.json"), None);
         assert_eq!(owner_of_side("triage/a.md"), None);
@@ -1557,6 +1606,20 @@ mod tests {
         assert_eq!(vd("authz", "Gaps: 0\n"), s("no gaps", "ok"));
         assert_eq!(vd("authz", "Gaps: 3\n"), s("3 gaps", "warn"));
         assert_eq!(vd("authz", "Gaps: many\n"), None);
+        let rt = |r: &str| vd("redteam", &format!("Result: {r}\n"));
+        assert_eq!(
+            rt("2 exploitable, 1 needs-test, 3 blocked"),
+            s("2 exploitable", "bad")
+        );
+        assert_eq!(
+            rt("0 exploitable, 4 needs-test, 0 blocked"),
+            s("4 needs-test", "warn")
+        );
+        assert_eq!(
+            rt("0 exploitable, 0 needs-test, 5 blocked"),
+            s("no open paths", "ok")
+        );
+        assert_eq!(vd("redteam", "Run: 1 passed\n"), None);
         assert_eq!(vd("disclosure", "Assessment: valid\n"), s("valid", "bad"));
         assert_eq!(
             vd("disclosure", "Assessment: invalid\n"),
@@ -1733,6 +1796,26 @@ mod tests {
             by("authz/2026-12-01-matrix.md")["verdict"]["word"],
             "no gaps"
         );
+        let rt = by("redteam/2026-12-06-deskbot.md");
+        assert_eq!(rt["kind"], "redteam");
+        assert_eq!(
+            rt["verdict"],
+            json!({"word": "2 exploitable", "tone": "bad"})
+        );
+        assert_eq!(
+            rt["result"],
+            json!([
+                "Result: 2 exploitable, 1 needs-test, 3 blocked",
+                "Run: 4 passed, 0 failed, 0 errors, 1 not run"
+            ])
+        );
+        assert_eq!(
+            rt["side"],
+            json!([
+                "redteam/2026-12-06-deskbot.json",
+                "redteam/2026-12-06-deskbot.cases.jsonl"
+            ])
+        );
         let kinds = v["kinds"].as_array().unwrap();
         assert_eq!(kinds.len(), KINDS.len());
         assert_eq!(
@@ -1820,6 +1903,8 @@ mod tests {
             ("disclosures/2026-12-02-r1/reply.md", "markdown"),
             ("incidents/2026-12-09-breach/iocs.txt", "text"),
             ("dependencies/2026-12-04-audit.json", "json"),
+            ("redteam/2026-12-06-deskbot.json", "json"),
+            ("redteam/2026-12-06-deskbot.cases.jsonl", "text"),
         ] {
             let (s, v) = get_json(
                 &fx.app,
@@ -1962,7 +2047,7 @@ mod tests {
         }
         // Too large for the list to check, checked in full when opened.
         let big = format!("{}{}", TRIAGE_PASS, "word ".repeat((HEAD_CAP as usize) / 4));
-        w(&fx.target.join("triage").join("2026-12-14-big.md"), &big);
+        w(&fx.target.join("triage").join("2099-12-14-big.md"), &big);
         let (s, v) = get_json(&fx.app, "/api/reports?h=t&target=0").await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["reports"].as_array().unwrap().len(), LIST_MAX);
@@ -1978,11 +2063,11 @@ mod tests {
             LIST_MAX + 6
         );
         // The newest are kept: the old hunts are the ones cut.
-        assert_eq!(v["reports"][0]["path"], "triage/2026-12-14-big.md");
+        assert_eq!(v["reports"][0]["path"], "triage/2099-12-14-big.md");
         assert_eq!(v["reports"][0]["check"]["state"], "too-large");
         let (s, v) = get_json(
             &fx.app,
-            "/api/reports/file?h=t&target=0&path=triage%2F2026-12-14-big.md",
+            "/api/reports/file?h=t&target=0&path=triage%2F2099-12-14-big.md",
         )
         .await;
         assert_eq!(s, StatusCode::OK);
@@ -1993,24 +2078,24 @@ mod tests {
         );
         // Over the read cap: refused with 413.
         let huge = "x".repeat(api_util::READ_CAP as usize + 1);
-        w(&fx.target.join("triage").join("2026-12-14-huge.md"), &huge);
+        w(&fx.target.join("triage").join("2099-12-14-huge.md"), &huge);
         let (s, _) = get_json(
             &fx.app,
-            "/api/reports/file?h=t&target=0&path=triage%2F2026-12-14-huge.md",
+            "/api/reports/file?h=t&target=0&path=triage%2F2099-12-14-huge.md",
         )
         .await;
         assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
         w(
-            &fx.target.join("phishing").join("2026-12-14-big.iocs.txt"),
+            &fx.target.join("phishing").join("2099-12-14-big.iocs.txt"),
             &"y".repeat(SIDE_CAP as usize + 1),
         );
         w(
-            &fx.target.join("phishing").join("2026-12-14-big.md"),
+            &fx.target.join("phishing").join("2099-12-14-big.md"),
             TRIAGE_PASS,
         );
         let (s, _) = get_json(
             &fx.app,
-            "/api/reports/side?h=t&target=0&path=phishing%2F2026-12-14-big.iocs.txt",
+            "/api/reports/side?h=t&target=0&path=phishing%2F2099-12-14-big.iocs.txt",
         )
         .await;
         assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);

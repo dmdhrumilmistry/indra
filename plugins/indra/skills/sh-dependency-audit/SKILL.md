@@ -74,14 +74,17 @@ next to it).
    Then look for a **condition phrase**: a sentence of the advisory that says the application must do
    something for the flaw to apply, built on one of these: `when using`, `when calling`,
    `applications that`, `only if`, `only when`, `only affects`, `users of`, `if you use`,
-   `is enabled`, `is set to`, `is configured`, `opt-in`, `not affected unless`. Copy the sentence.
+   `is enabled`, `is set to`, `is configured`, `opt-in`, `not affected unless`, `only been observed`,
+   `only affect`, `only occurs`, `only happens`, `only surfaces`, `must hold`. Copy the sentence.
+   Match the phrases without regard to capitals.
    A sentence that holds the word `default` ("enabled by default", "(the default)") is NOT a
    condition phrase: the application does nothing to turn it on. None: write `no condition phrase`.
 5. **Four questions, each answered by a command.**
    - Q0 loaded without an import: only when Q1 below has 0 hits. Run the three checks of table F.
      Any one says yes: the package is in use (write which check and its parent or `file:line`).
-   - Q1 imported: the search of table B for this ecosystem, outside tests. For a transitive package
-     (`direct` false, or Q0 found a parent) ask Q1 about the parent.
+   - Q1 imported: the search of table B for this ecosystem, outside tests. For a package whose parent
+     is known (`direct` false, or Q0 found a parent) ask Q1 about the parent too: a hit for the
+     parent means "in use". The report's Direct column still shows the audit's value.
    - Q2 affected part used: for EACH name of step 4, `GF "<the search text of table E>" "<target>" | NT`.
      A hit for any name counts. Skip when `not named`. Many names: one loop is fine,
      `for n in name1 name2; do echo "$n: $(GF "$n" "<target>" | NT | wc -l)"; done`.
@@ -94,7 +97,7 @@ next to it).
    package. Target version = the lowest version that is at or above every "lowest entry of `fixed`
    above the installed version" of that package's fix-now and schedule items; kind and risk from
    table D; where and how from table C. Order: packages with a `fix now` item first, then by highest
-   severity. An `unknown` item is not planned; if its package has a row anyway, add its id to that
+   severity; a tie keeps the audit's order. An `unknown` item is not planned; if its package has a row anyway, add its id to that
    row's "Closes" when the row's version is at or above its fixed version.
 8. **Write `dependencies/<date>-audit.json`** (shape below), then **`dependencies/<date>-audit.md`**
    from the template. The four numbers of `Result:` are counted from the JSON's `items`.
@@ -120,8 +123,8 @@ treat it as direct, and still run Q0 when Q1 has 0 hits.
 
 | # | What the commands show | Decision | Evidence to write |
 |---|---|---|---|
-| 1 | `dev` is true or the manifest is for development, tests or the build only, and Q1 has no hit outside tests | `not affected` | "dev only": the manifest `file:line` (`grep -n`), the Q1 command, 0 hits |
-| 2 | Q1 has 0 hits, table B says 0 hits is proof for this ecosystem, and all three checks of Q0 say no | `not affected` | "never loaded": the manifest `file:line`, the Q1 command with 0 hits, the three Q0 results. Add to the Summary: "unused pin, can be removed" |
+| 1 | Q1 has no hit outside tests, AND one of: `dev` is true; the manifest is for development, tests or the build only; the Q1 command run again without the `NT` filter has a hit (the package is imported, in tests only) | `not affected` | "dev only" or "used in tests only": the manifest `file:line` (`grep -n`), the Q1 command with and without `NT` and both hit counts. Never write "unused pin" for it |
+| 2 | Q1 has 0 hits with and without `NT`, table B says 0 hits is proof for this ecosystem, and all three checks of Q0 say no | `not affected` | "never loaded": the manifest `file:line`, the Q1 command with 0 hits, the three Q0 results. Add to the Summary: "unused pin, can be removed" |
 | 3 | In use, the affected part is named, Q2 has 0 hits outside tests, AND step 4 found a condition phrase that names that part | `not affected` | "affected part unused": one import `file:line`, the Q2 commands with 0 hits, the condition phrase in quotes |
 | 4 | In use, Q2 has a hit, and Q3 is yes at one or more call sites | `fix now` | the call site `file:line` and the line where the outside value enters |
 | 5 | In use, Q2 has a hit, and at every call site the value is a constant or set by the server (cite where) | `schedule` | each call site and where its value is set |
@@ -147,8 +150,8 @@ may be searched, and why row 3 needs the advisory's own condition phrase.
 | a CamelCase name with two or more capitals and no space: `PyJWKClient`, `FullLoader` | yes | the name |
 | a plain word or phrase, capitals or not: PEM, JWK, netrc, redirect, session cookie, public key, proxy, header names such as Proxy-Authorization | NO | nothing: `not named` |
 | a single letter or maths notation (`O(N)`, `H(x)`), a word in capitals only (HMAC, SHA256, HS256, TMPDIR), the package's own name | NO | nothing |
-| a name of the language or its standard library (`print`, `len`, `str.format`, `json.loads`, `re.compile`, `urllib.request.urlopen`, `ValueError`) | NO | nothing |
-| a version, a file name of the package itself, an option shown as `key=value` | NO | nothing |
+| a name of the language or its standard library (`print`, `len`, `str.format`, `json.loads`, `re.compile`, `urllib.request.urlopen`, `ValueError`), a method of a built-in type (`str.format_map`) | NO | nothing |
+| a version, a file name of the package itself or of the user (`.netrc`, `setup.py`), an option shown as `key=value`, anything that does not start with a letter or `_` (a regular expression such as `.+?`) | NO | nothing |
 
 ### F. Q0: loaded without an import (run all three when Q1 has 0 hits)
 
@@ -229,7 +232,7 @@ Read a changelog only when the user allows network access; otherwise write "chan
 ```
 
 `direct` and `dev`: copy the audit's value; write `null` where the audit has `null` (in the report's
-"Direct" column write `not stated` for `null`). `affected_part`:
+"Direct" column write `not stated` for `null`). `manifest`: the file name as the audit gives it, no line number. `affected_part`:
 the names joined with `, `, or `not named`. `condition`: the phrase, or `none`. `upgrade`: the values of the
 package's plan row for EVERY item of that package, whatever its decision; `null` for an item whose
 package has no plan row.

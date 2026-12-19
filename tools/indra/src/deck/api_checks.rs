@@ -64,6 +64,7 @@ pub const REPORT_FOLDERS: &[&str] = &[
     "phishing",
     "disclosures",
     "authz",
+    "redteam",
     "autopilot",
     ".security-harness",
 ];
