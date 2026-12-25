@@ -171,6 +171,16 @@ resource (profile edit exempt means email change may be too) and the GET twin of
 - `SameSite=Lax` is not a full defense: same-site attackers (sibling subdomain, XSS elsewhere on the site), `GET`
   mutations via top-level navigation, and the brief Lax+POST allowance Chrome gives cookies with no explicit
   `SameSite` still apply. Report with reduced severity, and say which condition is needed.
+- Weak token and origin checks that are NOT a clean (treat like row 4): naive double-submit (cookie value
+  compared with a form/header value, no HMAC bound to the session; defeated by cookie injection from a sibling
+  subdomain); `Origin`/`Referer` check that passes when the header is missing, matches by prefix or substring
+  (`example.org.attacker.com`), or allowlists the literal `null` origin; target origin derived from
+  `X-Forwarded-Host` without a trusted proxy stripping it.
+- Fetch Metadata filtering (reject non-safe methods when `Sec-Fetch-Site` is `cross-site`) is a valid defense
+  only if requests lacking the header fall back to a token or `Origin` check; allowing everything without
+  the header leaves legacy browsers exposed.
+- Login CSRF: a login form with no pre-session token lets an attacker sign the victim into the attacker's
+  account; confirm the session is regenerated after login.
 - Real evidence of a finding: cookie-authenticated state change, no validated token or `Origin`/`Referer` check
   (or one with a bypass), a cookie policy that sends it cross-site, and no preflight requirement. Impact must be
   stated (what the forged request changes).
@@ -201,5 +211,7 @@ attacker OAuth/app -> persistence; often combined with `access-control` to hit p
 
 ## Mitigation
 Enable framework CSRF protection on all state-changing routes (don't blanket-exempt); require a
-synchronizer or double-submit token; set session cookies `SameSite=Lax`/`Strict` + `Secure`; prefer
+synchronizer or signed double-submit token (HMAC over the session id with a server secret, read from a header or
+form field, `__Host-` cookie prefix; avoid naive double-submit); add Fetch Metadata (`Sec-Fetch-Site`) rejection of
+cross-site non-safe requests as a layer, with a token fallback for browsers that omit it; set session cookies `SameSite=Lax`/`Strict` + `Secure`; prefer
 non-ambient auth for APIs; require a custom header for JSON APIs and lock down CORS.
