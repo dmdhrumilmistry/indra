@@ -129,6 +129,10 @@ counts as signed-in. This is the hunter's first severity; the verifier sets the 
   external hosts (`raise_on_open_redirects`, default with `load_defaults 7.0`) unless `allow_other_host: true`.
   **Laravel**: `redirect($request->input('next'))`, `redirect()->away($user)`, `Redirect::to($user)`.
   **FastAPI/Starlette**: `RedirectResponse(url=user)`. **Nest**: `@Redirect()` with a returned `{url: user}`.
+- **PHP without `exit`/`die`**: `header("Location: ...")` followed by more code keeps executing the handler after
+  the redirect is sent (the redirect itself is not the only bug; check what runs next). **Server-side forwards**:
+  Java `getRequestDispatcher(user).forward()`, Spring `"forward:" + user`: the target is not re-authorized, so a
+  user-controlled forward can reach admin or internal handlers (see `access-control`).
 - **Non-header redirects**: `<meta http-equiv="refresh" content="0;url=USER">`, `Refresh:` header, client-side
   `router.push(user)`/`navigate(user)`, `window.open(user)`, `document.location`, `<a href={user}>` on a "continue"
   page, `target` fields in JSON that the front end follows, JS reading `URLSearchParams`/`location.hash` then
@@ -159,6 +163,9 @@ bypass or OAuth `redirect_uri` hop, which raises its severity.
 - Target is forced relative (leading single `/` **and** not `//`/`/\`) after normalization, or resolved
   against the app origin and re-checked.
 - Destination validated against a strict host allowlist (exact host match, not substring/`endsWith`).
+- An external allowlist is only sound when it compares parsed components (scheme, canonical host, effective
+  port, constrained path), rejects userinfo (`https://good.com@evil.com`), and redirects to the exact validated URL,
+  not a re-built or further-decoded one. Prefix/suffix/substring matches are a finding.
 - Redirect target is server-chosen (not user input) or an opaque id mapped to a known URL.
 - Framework guard in place and not bypassed: Django `url_has_allowed_host_and_scheme` (formerly
   `is_safe_url`) with `allowed_hosts` set, Rails 7 default `raise_on_open_redirects`, ASP.NET `LocalRedirect` /
@@ -203,3 +210,5 @@ phishing credibility. Frequently the first hop in takeover chains.
 Avoid user-controlled redirect targets; if needed, allowlist exact destination hosts or force
 same-origin/relative paths (reject `//`, `/\`, absolute URLs, and non-http schemes) after canonicalization;
 for OAuth, exact-match `redirect_uri` against pre-registered values; show an interstitial for external links.
+Prefer mapping a short id or token to a server-side destination over accepting URLs, and authorize every forward
+target for the requesting user.
