@@ -1,5 +1,9 @@
 # Plan and delegate
 
+> **In short:** A strong model makes the plan, cheaper models do the work, and another one checks it. You read the plan first.
+>
+> **Try it:** in the console open **Run an agent** and click the **Plan and delegate** tab.
+
 Let a strong model do the thinking and cheaper models do the typing. In **Plan and delegate**,
 one agent (the **planner**) reads the code and writes a plan of small, self-contained steps;
 each step then runs as its own agent on a cheaper **worker** model; an optional **reviewer**
@@ -69,7 +73,7 @@ inside one Claude Code session, see [Local models with Ollama](local-models.md).
 
 ## Run one
 
-**Launch > Plan and delegate**: describe the task, pick the node and directory, and a team (or
+**Run an agent > Plan and delegate**: describe the task, pick the node and directory, and a team (or
 pick the four roles there). **Plan it** starts the planner; its page shows it reading the code.
 
 When the plan is ready (and unless the team runs it straight away) the plan's page shows the

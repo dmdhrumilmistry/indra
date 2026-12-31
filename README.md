@@ -2,101 +2,87 @@
   <img src="assets/banner.svg" alt="indra: security agents, graph memory, and an agent console" width="100%">
 </p>
 
-**indra** is a security harness for AI coding agents (Claude Code, Codex, Gemini CLI, opencode), and
-one small binary that runs and watches them.
+**indra is a team of AI security helpers for your code.** You say what you want in plain words. They find
+problems, double-check them, and tell you how to fix them. You watch it all in your browser.
 
-- **Review code.** A team of agents maps a codebase, hunts 19 classes of vulnerability, verifies each
-  finding with a proof of concept, and reports to Markdown, JSON, SARIF and HTML.
-- **Defend.** Skills for Sigma detection rules as code, log triage, threat hunting, incident response,
-  detection coverage, hardening plans and fixes.
-- **Everyday work.** Triage scanner results, audit dependencies, respond to a CVE, triage a reported
-  e-mail or a researcher's report, map who can call what.
-- **Run it all.** The `indra` binary: a web console for agents and security work, workflows that start
-  by themselves, read-only SIEM access and graph memory.
+It works with Claude Code, Codex, Gemini CLI and opencode.
 
-[Website](https://dmdhrumilmistry.github.io/indra/) &middot; [Docs](https://dmdhrumilmistry.github.io/indra/docs/) &middot; [Changelog](CHANGELOG.md)
+<p align="center"><a href="docs/start.md"><b>New here? Start with this page: it goes step by step.</b></a></p>
 
-## Install
+<p align="center">
+  <img src="assets/screenshots/run.png" alt="A finished review in the console: its stages and the problems it found" width="820">
+</p>
 
-**The skills**, for your agent:
+## Get going in 3 steps
 
-| Agent | Command |
-|---|---|
-| Claude Code | `/plugin marketplace add dmdhrumilmistry/indra` then `/plugin install indra@indra` |
-| Gemini CLI | `gemini extensions install https://github.com/dmdhrumilmistry/indra` |
-| Codex, opencode, others | clone this repository, then `indra skills install --to agents` |
+**1. Give your agent the skills.** In Claude Code, type:
 
-**The `indra` binary** (one file; optional for reviews, needed for the console, memory and SIEM tools):
+```
+/plugin marketplace add dmdhrumilmistry/indra
+/plugin install indra@indra
+```
+
+**2. Install the indra program.** In a terminal, paste one line:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.sh | sh    # Linux, macOS
+curl -fsSL https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.sh | sh    # Mac, Linux
 irm https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.ps1 | iex        # Windows (PowerShell)
-cargo install --locked indra                                                              # with Rust
 ```
 
-Update it with `indra update`. More: [docs/install.md](docs/install.md).
-
-## Use
-
-Ask in plain words. `/indra` picks the right skill:
+**3. Go to your code and ask.** Type this in Claude Code:
 
 ```
-/indra full security review of ./api
-/indra find SQLi and IDOR in src/
-/indra threat model this service
-review https://github.com/acme/api/pull/128
+/indra check this project for security problems
 ```
 
-Or hand the whole job to the autopilot, which runs the skills in order and checks each step:
+Or do it with the mouse: run `indra serve --open` in your project's folder and click **Run an agent**.
 
-```
-/sh-autopilot secure this repo
-/sh-autopilot start my shift source:<siem name>
-/sh-autopilot handle this alert: <what fired, on which host>
-/sh-autopilot secure this repo dry-run        # print the steps, run nothing
-```
+Codex, Gemini CLI or another agent? See [Install](docs/install.md).
 
-Call one skill by name when you know which you want (`/sh-security-review .`, `/sh-detection-rules`,
-`/sh-log-triage`, `/sh-fix`). Open the console to launch and watch agents with `indra serve --open`.
+## What can it do?
 
-A review writes its results to `<target>/.security-harness/<run-id>/reports/`. More: [docs/usage.md](docs/usage.md).
+| I want to... | Type this in your agent | Or click in the console |
+|---|---|---|
+| Let indra pick the steps | `/sh-autopilot secure this repo` | **Security > Autopilot** |
+| Check my code | `/sh-security-review .` | **Run an agent** |
+| Check a pull request | `/sh-pr-review <link> --dry-run` | **Workflows > pr-review** |
+| Fix what it found | `/sh-fix` | **Workflows > fix-and-retest** |
+| Find packages with known holes | `/sh-dependency-audit .` | **Security > Dependencies** |
+| Sort scanner results from false alarms | `/sh-scanner-triage scans/ .` | **Security > Checks** |
+| Check a strange e-mail | `/sh-phishing-triage mail.eml` | **Security > SOC > E-mail** |
+| See what happened in my logs | `/sh-log-triage` | **Security > SOC** |
+| Test my own AI agent | `/sh-agent-redteam ./bot` | **Security > Autopilot** |
+| Run work every night | | **Workflows > Templates** |
+| Run agents on other computers | | **More > Machines** |
 
-## Remove
+That is a small part. [Everything indra can do](docs/features.md) is on one page.
 
-| What | How |
+## Is it safe?
+
+- It reads your code. It changes code only when you ask it to fix something, and it does not push.
+- It only **reads** your logs. It never blocks, deletes or changes anything there.
+- It does not touch live systems, unless you set up an [engagement](docs/guides/engagements.md) with written
+  permission.
+- Only check code you own or have permission to check.
+
+A review uses your AI plan or API credit. [Spend less](docs/usage.md#spend-less) shows how to keep it small.
+
+## Read more
+
+| I want to... | Read |
 |---|---|
-| Claude Code plugin | `/plugin uninstall indra@indra` then `/plugin marketplace remove indra` |
-| Gemini CLI extension | `gemini extensions uninstall indra` |
-| Copied skills | delete `indra` and `sh-*` from `~/.agents/skills` (there is no uninstall command) |
-| The binary | `indra node leave` (if it joined a hub), `indra completions --uninstall`, then delete `~/.local/bin/indra` (Windows: `%LOCALAPPDATA%\Programs\indra`) |
-| Its data | `~/.local/share/indra`, `~/.config/indra`, `~/.cache/indra` (other systems: see the link below) |
-| In your repositories | `.security-harness/`, `autopilot/` and the report folders the skills you used wrote (see the link below) |
+| Do my first check, step by step | [Start here](docs/start.md) |
+| See every feature | [What can indra do?](docs/features.md) |
+| Know what each button does | [A tour of the console](docs/console-tour.md) |
+| Look up a command | [Commands](docs/cli-overview.md) |
+| Look up a word | [Words explained](docs/glossary.md) |
+| Fix a problem with indra | [When something goes wrong](docs/troubleshooting.md) |
+| Remove indra | [Uninstall](docs/uninstall.md) |
+| See how it works inside | [How it works](docs/how-it-works.md) |
+| Help build indra | [Writing skills](docs/guides/writing-skills.md), [Architecture](docs/architecture.md), [AGENTS.md](AGENTS.md) |
 
-Every path and step: [docs/uninstall.md](docs/uninstall.md).
-
-## Details
-
-| Topic | Read |
-|---|---|
-| Install for every agent and platform | [docs/install.md](docs/install.md) |
-| Arguments, models and cost, output | [docs/usage.md](docs/usage.md) |
-| Autopilot: flows, gates, resume | [docs/guides/autopilot.md](docs/guides/autopilot.md) |
-| The pipeline, what is inside, adding a class | [docs/how-it-works.md](docs/how-it-works.md) |
-| Pull request review | [docs/pr-review.md](docs/pr-review.md) |
-| Blue team: detections, triage, hunting, incidents | [docs/guides/blue-team.md](docs/guides/blue-team.md) |
-| Scanner triage, dependencies, CVEs, phishing, disclosure, access control | [docs/guides/everyday-security-work.md](docs/guides/everyday-security-work.md) |
-| The console's Security pages | [docs/guides/console-security-pages.md](docs/guides/console-security-pages.md) |
-| Workflows: triggers, webhooks, templates | [docs/guides/workflows-and-automations.md](docs/guides/workflows-and-automations.md) |
-| The `indra` CLI and console | [docs/cli-overview.md](docs/cli-overview.md), [tools/indra/README.md](tools/indra/README.md) |
-| Writing and testing skills, repeating the benchmark | [docs/guides/writing-skills.md](docs/guides/writing-skills.md) |
-| Knowledge bases and their updates | [docs/guides/knowledge-base.md](docs/guides/knowledge-base.md), [docs/knowledge-base-updates.md](docs/knowledge-base-updates.md) |
-| Packaging, architecture, what is next | [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md), [docs/architecture.md](docs/architecture.md), [docs/checklist.md](docs/checklist.md) |
-
-## Scope
-
-Reviews are static analysis of code you own or are authorized to test. Live testing happens only inside
-an [engagement](docs/guides/engagements.md) with a written scope, a time window and an authorization.
-The blue-team skills are read-only: they never deploy a rule, change a SIEM or take a response action.
+All of it is also on the [website](https://dmdhrumilmistry.github.io/indra/docs/). What is new is in the
+[changelog](CHANGELOG.md).
 
 ## License
 

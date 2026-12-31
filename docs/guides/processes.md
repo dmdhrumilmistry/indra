@@ -1,5 +1,9 @@
 # Handling agent processes
 
+> **In short:** How to start agents, watch them, answer them and stop them.
+>
+> **Try it:** in the console open **Run an agent**, say what to do, and press **Run**.
+
 Every agent that indra starts, from the console's **Run an agent** page, a workflow, a fan-out or a
 pivot, is a *process*: one run of one runner (`claude`, `codex`, `gemini` or your own) in one
 target directory on one node. This guide covers starting, watching, stopping and cleaning up

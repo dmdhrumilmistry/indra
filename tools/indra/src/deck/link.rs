@@ -424,34 +424,6 @@ struct Pending {
 }
 
 /// Codes are typed by people: ignore case and stray spaces.
-#[cfg(test)]
-mod code_tests {
-    use super::*;
-
-    #[test]
-    fn join_codes_work_once_in_any_case_and_names_come_from_hosts() {
-        let l = Links::default();
-        let c = l.join_code();
-        assert_eq!(l.take_join(&c.to_lowercase()), Some(None));
-        assert!(l.finish_join(&format!(" {} ", c.to_lowercase()), "box", Value::Null));
-        assert!(!l.finish_join(&c, "other", Value::Null), "used once");
-        assert_eq!(l.take_join(&c), None);
-        assert_eq!(l.code_status(&c).unwrap()["joined"], "box");
-        // A code tied to a name works for that name only, through redeem.
-        let b = l.enrol_code("box");
-        assert!(!l.redeem("other", &b));
-        assert!(l.redeem("box", &b));
-        assert!(!l.redeem("box", &b));
-        assert_eq!(
-            name_from_host("Dhrumil's MacBook-Pro.local"),
-            "dhrumil-s-macbook-pro"
-        );
-        assert_eq!(name_from_host("DESKTOP-7QK2"), "desktop-7qk2");
-        assert_eq!(name_from_host("..."), "node");
-        assert!(name_from_host(&"x".repeat(90)).len() <= 40);
-    }
-}
-
 fn normal_code(c: &str) -> String {
     c.trim().to_ascii_uppercase()
 }
@@ -1451,4 +1423,32 @@ async fn node_frame(
         _ => {}
     }
     None
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+
+    #[test]
+    fn join_codes_work_once_in_any_case_and_names_come_from_hosts() {
+        let l = Links::default();
+        let c = l.join_code();
+        assert_eq!(l.take_join(&c.to_lowercase()), Some(None));
+        assert!(l.finish_join(&format!(" {} ", c.to_lowercase()), "box", Value::Null));
+        assert!(!l.finish_join(&c, "other", Value::Null), "used once");
+        assert_eq!(l.take_join(&c), None);
+        assert_eq!(l.code_status(&c).unwrap()["joined"], "box");
+        // A code tied to a name works for that name only, through redeem.
+        let b = l.enrol_code("box");
+        assert!(!l.redeem("other", &b));
+        assert!(l.redeem("box", &b));
+        assert!(!l.redeem("box", &b));
+        assert_eq!(
+            name_from_host("Dhrumil's MacBook-Pro.local"),
+            "dhrumil-s-macbook-pro"
+        );
+        assert_eq!(name_from_host("DESKTOP-7QK2"), "desktop-7qk2");
+        assert_eq!(name_from_host("..."), "node");
+        assert!(name_from_host(&"x".repeat(90)).len() <= 40);
+    }
 }

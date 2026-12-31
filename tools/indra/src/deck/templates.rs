@@ -210,14 +210,14 @@ pub fn parse(id: &str, text: &'static str) -> Result<Template, String> {
         )));
     }
     // Checked as `indra serve` would, once its steps get their defaults.
-    let mut x = config::expand_workflow(&w, &[], &[]).map_err(&at)?;
+    let mut x = config::expand_workflow(&w, &[], &[]).map_err(at)?;
     for t in &mut x.tasks {
         if t.target.trim().is_empty() {
             t.target = ".".into();
         }
     }
-    config::validate_workflow(&x, &[]).map_err(&at)?;
-    config::validate_inputs(&x).map_err(&at)?;
+    config::validate_workflow(&x, &[]).map_err(at)?;
+    config::validate_inputs(&x).map_err(at)?;
     Ok(Template {
         id: id.to_string(),
         meta: f.template,

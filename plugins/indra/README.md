@@ -54,8 +54,8 @@ nothing changes. Ask `what do we know about SSRF here` to query it directly.
 
 `sh-pr-review` reviews one pull request instead of a whole codebase. Run it on your own
 machine, on any PR you can read. It posts findings as inline comments on the PR and sets
-a `security/pr-review` commit status that branch protection can enforce, and it always
-asks before posting anything.
+a `security/pr-review` commit status that branch protection can enforce. Add `--dry-run`
+to see the review first and post nothing.
 
 ```
 review https://github.com/acme/api/pull/128   # any repo, cloned to a temp dir

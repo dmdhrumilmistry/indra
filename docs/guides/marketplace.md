@@ -1,5 +1,9 @@
 # Marketplace: plugins, skills and harnesses
 
+> **In short:** Get skills and plugins that other people made. Only install from people you trust.
+>
+> **Try it:** in the console open **More > Marketplace**.
+
 The console's **Marketplace** page browses Claude Code plugin marketplaces and skill
 repositories, and installs what they hold for Claude Code, Codex or an indra harness. Three are
 built in; add any other.

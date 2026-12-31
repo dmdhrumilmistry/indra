@@ -1,5 +1,9 @@
 # The console's security pages
 
+> **In short:** Six pages for daily security work, all by clicking.
+>
+> **Try it:** run `indra serve --open`, open the **Security** menu and pick **Autopilot**.
+
 The **Security** menu of the console (`indra serve --open`) holds six pages. Each one does in the
 browser what a command or a skill does in the terminal, by calling the same code, so the two always
 agree.
@@ -173,7 +177,7 @@ Three things to try:
    **Skills** shows the lint result of every skill and its output rules; **Check a report** applies a
    skill's rules to a report file under the target.
 
-<p align="center"><img src="../../assets/screenshots/checks-run-panel.png" alt="The Checks panel on a run page: two CVSS scores that disagree with their vectors" width="760"></p>
+<p align="center"><img src="../../assets/screenshots/checks-run-panel.png" alt="The Checks panel on a run page: two errors in the Verify stage" width="760"></p>
 
 ## Workflows: templates and automations
 

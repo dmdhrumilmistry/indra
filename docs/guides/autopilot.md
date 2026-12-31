@@ -1,5 +1,9 @@
 # Autopilot: one request, the right skills, in order
 
+> **In short:** Say what you want in one sentence. Autopilot picks the steps, runs them in order and writes a report.
+>
+> **Try it:** type `/sh-autopilot secure this repo dry-run`. It shows the steps and runs none of them.
+
 `sh-autopilot` is one skill that takes any security request and runs the other indra skills for you. It
 picks a flow, runs the skills in order, checks each step with a command, and keeps a ledger so a stopped
 run can resume. Use it when you do not want to pick the skills yourself, or when you want a whole

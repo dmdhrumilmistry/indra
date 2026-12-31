@@ -1,124 +1,139 @@
-# Usage
+# Check your code
 
-How to ask for a review, a threat model or the whole sequence, how to control models and cost, and what a run writes.
+How to look for security problems, fix them, and keep the cost down. Type the lines that start with `/` in
+Claude Code (or your agent), inside your project's folder.
 
-## Usage
+## Check everything
 
-Ask `/indra` in plain language:
+```
+/sh-security-review .
+```
+
+The dot means "this folder". You can also ask in plain words:
 
 ```
 /indra full security review of ./api
-/indra find SQLi and IDOR in src/
-/indra just map this codebase        # recon only
-/indra threat model this service     # trust boundaries and STRIDE threats
-/indra re-review what changed since v1.2
 ```
 
-Or call the pipeline directly:
+Prefer clicking? In the console, open **Run an agent**, choose **Full security review** and press **Run**.
 
-```
-/sh-security-review . classes:sqli,access-control,ssrf depth:deep
-/sh-security-review . stage:report       # regenerate reports for the latest run
-/sh-security-review . since:main         # only what changed since main (reuses the map and threat model)
-/sh-threat-model .                       # a threat model on its own
-/sh-threat-model . design:docs/payments.md   # threat-model a design before it is built
-```
+## Check only some things
 
-### Autopilot
-
-Not sure which skill to use, or want the whole sequence? Give `sh-autopilot` a request in plain words.
-It picks a flow, runs the other skills in order with a check after each step, and writes a report:
-
-```
-/sh-autopilot secure this repo
-/sh-autopilot start my shift source:wazuh-prod
-/sh-autopilot secure this repo dry-run   # print the steps, run nothing
-```
-
-It never pushes, deploys a rule or takes a response action. See the [autopilot guide](guides/autopilot.md).
-Other skills write a report to a file and check it with `indra skills check <skill> <file>`.
-
-### Everyday security work
-
-Six skills for the recurring jobs, each with a fixed result line:
-
-```
-/sh-scanner-triage scans/ ./api              # which scanner results (SARIF) are real
-/sh-dependency-audit ./api                   # which dependency alerts matter, and the upgrade plan
-/sh-cve-response CVE-2026-32597 ./api        # are we affected, is it exploited here, what now
-/sh-phishing-triage inbox/invoice.eml        # phishing, suspicious or benign, with the evidence
-/sh-disclosure triage inbox/report.txt       # is a researcher's report valid; a reply draft
-/sh-authz-matrix ./api                       # every route with its auth, role and ownership checks
-/sh-agent-redteam ./bot                      # red-team an AI agent: attack paths and a test-case pack
-```
-
-A worked run of each is in [Everyday security work](guides/everyday-security-work.md). The console has
-the same work under its **Security** menu ([guide](guides/console-security-pages.md)), and
-[workflow templates](guides/workflows-and-automations.md) run it on a schedule, a new file or a webhook.
-
-### Threat model and trust boundaries
-
-Before hunting, `sh-threat-modeler` models the system from recon: actors, assets, components and data
-flows, the **trust boundaries** they cross (internet to API, user to admin, tenant to tenant, app to
-database, app to OS, app to third parties, LLM output to action) with the controls found at each
-(`file:line`), and **STRIDE threats** on every crossing, each with a likelihood, impact, risk and status
-(`open`, `mitigated`, `accepted`, `design`). It writes `threat-model.md` (with a Mermaid data flow
-diagram), `threat-model.json` (shown on the run's page in the console) and a short focus brief per
-class. Hunters then work the open threats only; findings link back to the threats they realise, and the
-report lists open threats no finding covered and the design gaps. Run it alone with `/sh-threat-model`,
-on a design document with `design:<file>`, or on a change with `since:<ref>`.
-
-### Model & cost control
-
-Each stage runs on a model matched to its cognitive load, so tokens are spent where discovery quality
-actually depends on them and saved on mechanical work. **This is the default - no arguments needed.**
-
-| Stage | Default model |
+| I want to... | Type |
 |---|---|
-| recon | `sonnet` |
-| threat | `sonnet` |
-| hunt (per class) | `haiku` for pattern classes (secrets, crypto, open-redirect, csrf, misconfig) · `sonnet` for source→sink tracing (sqli, xss, ssrf, injection, path-traversal, xxe, file-upload, auth, ci-cd) · `opus` for deep-logic classes (access-control, race-conditions, deserialization, prompt-injection, business-logic) |
-| chain | `opus` |
-| verify | `opus` (the precision gate - kept strong) |
-| report | `haiku` |
+| Look for some kinds of problem | `/sh-security-review . classes:sqli,access-control` |
+| Check only what changed since `main` | `/sh-security-review . since:main` |
+| Only make a map of the code | `/sh-security-review . stage:recon` |
+| Look harder | `/sh-security-review . depth:deep` |
+| Make the report again | `/sh-security-review . stage:report` |
+| Check one pull request, without posting | `/sh-pr-review <link to the PR> --dry-run` |
 
-Override with the `models:` argument (passed through the router too):
+The names you can use after `classes:` are in [How it works](how-it-works.md#whats-inside).
+Pull requests have [their own page](pr-review.md).
+
+## Read the result
+
+Everything is saved in your project, in `.security-harness/`, one folder per run. Open the `reports/` folder
+inside it:
+
+| File | What it is for |
+|---|---|
+| `README.md` | People. Start with this one |
+| `report.html`, `report.pdf` | The same report, to open in a browser or send to someone |
+| `results.sarif` | Tools such as GitHub code scanning |
+| `findings.json` | Your own scripts |
+
+Each problem in the report says where it is, how someone could use it, how sure indra is, how bad it is, and
+how to fix it. In the console, open **Results** to see the same thing.
+
+## Fix what was found
 
 ```
-/sh-security-review .                         # default tiered map above
-/sh-security-review . models:max              # every stage + hunter on opus (max quality, max cost)
-/sh-security-review . models:cheap            # aggressive downshift (trades some verify precision)
-/sh-security-review . models:verify=opus,hunt=sonnet          # per-stage overrides
-/sh-security-review . models:report=sonnet,hunt.pattern=sonnet  # per-hunter-tier override
+/sh-fix                         # fix the verified problems
+/sh-fix finding:SH-SQLI-001     # fix one of them
 ```
 
-Stages: `setup, recon, threat, hunt, chain, verify, report`. Models: `opus, sonnet, haiku, inherit`. For `hunt`,
-a bare model flattens all hunters to it; `hunt.pattern` / `hunt.trace` / `hunt.logic` target one tier.
+`sh-fix` works on a new branch. It writes a test for each fix. It does not commit or push, so **you** look
+at the change first.
 
-Other token savers are built in:
+Then check that the problem is gone:
 
-- **Recon is reused** when the code has not changed since the last run (`reuse:off` to map afresh).
-- **Only open threats are hunted.** Classes whose every threat is mitigated are skipped, and each hunter
-  starts from a short focus brief instead of the whole recon (`threats:off` to hunt everything).
-- **Incremental reviews:** `since:<ref>` models and hunts only what changed.
-- Hunters query the Graft graph and read around each hit instead of whole files, skip probes already in
-  the attempts ledger, and agents pass each other file paths, never file contents.
-- `findings.json`/SARIF are generated by a deterministic script rather than the model.
+```
+/sh-retest finding:SH-SQLI-001
+```
 
-### Output
+The answer is **reproducible** (still there), **fixed**, or **cannot confirm**.
 
-Everything lands under `<target>/.security-harness/<run-id>/`:
+## Let Autopilot do all of it
 
-- `recon.md`, `codebase-map.json` - the map (stack, SBOM, CVEs, attack surface).
-- `findings.jsonl` → `chains.md` → `verified.jsonl` - the working state (see `references/state-files.md`).
-- `hits-<class>.txt` - every search hit a hunter looked at, one line each with its outcome.
-- `reports/` - `README.md`, `findings.json`, `results.sarif`, `report.html`, `report.pdf` (+ `report.docx`).
-  Duplicates and false positives are listed as refuted; `info` records and the hunters' hardening notes are
-  in the appendix.
+```
+/sh-autopilot secure this repo dry-run     # show the steps, do nothing
+/sh-autopilot secure this repo             # do them
+```
 
-After every stage the review runs `indra review check <run-dir> --stage <stage>` and fixes what it
-reports, at most three rounds. You can run it yourself on a finished run: `indra review check
-<target>/.security-harness/<run-id>`. See [How it works](how-it-works.md#checks).
+Autopilot checks the code, asks before it fixes anything, and checks the fixes. It never pushes. See the
+[Autopilot guide](guides/autopilot.md).
 
-Each published finding carries a payload, a PoC, the verification verdict, CWE/OWASP ids, CVSS, and a
-code-level mitigation.
+## Think about threats first
+
+A threat model lists what could go wrong, before you hunt for bugs. You can make one from code, or from a
+design you have not built yet:
+
+```
+/sh-threat-model .
+/sh-threat-model . design:docs/payments.md
+```
+
+It writes `threat-model.md`, with a picture of how data moves through your system. A full review makes one
+too.
+
+## Spend less
+
+| Do this | Why it helps |
+|---|---|
+| `since:main` | Checks only what changed |
+| `classes:sqli,secrets` | Looks for fewer kinds of problem |
+| `models:cheap` | Uses smaller models. It may be wrong more often |
+| Run it again on the same code | It reuses the map it already made |
+
+## Choose the models
+
+You do not have to: each step already uses a model that fits it.
+
+| Step | Model |
+|---|---|
+| Map the code, model threats | `sonnet` |
+| Hunt for simple patterns: secrets, crypto, open redirect, CSRF, misconfiguration | `haiku` |
+| Hunt by following data: SQLi, XSS, SSRF, injection, path traversal, XXE, file upload, auth, CI/CD | `sonnet` |
+| Hunt for logic mistakes: access control, race conditions, deserialization, prompt injection, business logic | `opus` |
+| Combine problems, double-check them | `opus` |
+| Write the report | `haiku` |
+
+To change it, add `models:`:
+
+```
+/sh-security-review . models:max                          # opus for everything: best and most expensive
+/sh-security-review . models:cheap                        # smaller models
+/sh-security-review . models:verify=opus,hunt=sonnet      # choose per step
+/sh-security-review . models:hunt.pattern=sonnet          # choose for one kind of hunt
+```
+
+The steps are `setup`, `recon`, `threat`, `hunt`, `chain`, `verify` and `report`. The hunts are
+`hunt.pattern`, `hunt.trace` and `hunt.logic`. The models are `opus`, `sonnet`, `haiku` and `inherit` (the
+one your agent is using).
+
+## More options
+
+| Option | What it does |
+|---|---|
+| `reuse:off` | Makes a new map even if the code did not change |
+| `threats:off` | Skips the threat model and hunts for everything |
+| `memory:off` | Does not read or write memory |
+
+To check the files of a finished run yourself:
+
+```bash
+indra review check .security-harness/<run-id>
+```
+
+What happens inside a review, step by step, is in [How it works](how-it-works.md).

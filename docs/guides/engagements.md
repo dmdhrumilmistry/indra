@@ -1,5 +1,9 @@
 # Engagements
 
+> **In short:** A safe way to test a **live** system. You need written permission. You list what may be tested and until when, and indra checks and logs every step.
+>
+> **Try it:** in the console open **Engagements** and click **+ New engagement**.
+
 An **engagement** is a test of live systems that stays inside a written scope. It records:
 
 - **who authorized it**, and the reference (a signed statement of work, a ticket, an email);

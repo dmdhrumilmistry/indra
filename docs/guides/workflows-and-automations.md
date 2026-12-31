@@ -1,5 +1,9 @@
 # Workflows and automations
 
+> **In short:** Let work start by itself: every night, when a file arrives, or when an alert fires.
+>
+> **Try it:** in the console open **Workflows > Templates** and pick one. It stays off until you turn it on.
+
 A workflow is a graph of steps (agents, skills, shell commands) saved as plain TOML. This guide is
 about workflows that **start by themselves**: on a schedule, on a new file, on alerts, on a signed
 HTTP call or after another workflow, and about the templates that give you one in a minute.

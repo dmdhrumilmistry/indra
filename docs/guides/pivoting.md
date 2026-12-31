@@ -1,11 +1,15 @@
 # Pivoting agents
 
+> **In short:** An agent is going the wrong way? Give it a new direction. It keeps what it already learned.
+>
+> **Try it:** open the agent in **Sessions** and use **Pivot**.
+
 Agents drift: they chase the wrong lead, finish half the job, or the question changes while they
 work. **Pivot** gives a running or finished agent a new instruction without throwing away what
 it already did. The original process is kept (and by default stopped); a new one starts and
 records where it came from.
 
-![The pivot panel on a process page](../../assets/screenshots/pivot.png)
+<p align="center"><img src="../../assets/screenshots/pivot.png" alt="The Pivot this agent panel: the new direction, then Continue its session or Start fresh" width="340"></p>
 
 ## Two ways to pivot
 

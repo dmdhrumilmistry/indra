@@ -429,6 +429,131 @@ pub fn needed(method: &str, path: &str) -> Role {
     Role::Operator
 }
 
+// ---- `indra user` ------------------------------------------------------------
+
+#[derive(clap::Args, Debug)]
+pub struct UserArgs {
+    /// Config file (its data folder holds the users)
+    #[arg(long, value_name = "FILE", global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: UserCmd,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum UserCmd {
+    /// Add a user (asks for the password; the first user is always an admin)
+    Add {
+        name: String,
+        /// viewer, operator or admin
+        #[arg(long, default_value = "operator")]
+        role: String,
+    },
+    /// List users and their roles
+    List,
+    /// Set a user's password (asks for it)
+    Passwd { name: String },
+    /// Change a user's role
+    Role { name: String, role: String },
+    /// Remove a user
+    Rm { name: String },
+}
+
+/// A password from the terminal without echo, twice; or one line of stdin
+/// when it is not a terminal (scripts).
+fn read_password(confirm: bool) -> std::result::Result<String, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        let mut l = String::new();
+        stdin.lock().read_line(&mut l).map_err(|e| e.to_string())?;
+        return Ok(l.trim_end_matches(['\r', '\n']).to_string());
+    }
+    let ask = |prompt: &str| -> std::result::Result<String, String> {
+        eprint!("{}", prompt);
+        let _ = std::io::stderr().flush();
+        #[cfg(unix)]
+        let saved = unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut t) == 0 {
+                let old = t;
+                t.c_lflag &= !libc::ECHO;
+                libc::tcsetattr(0, libc::TCSANOW, &t);
+                Some(old)
+            } else {
+                None
+            }
+        };
+        let mut l = String::new();
+        let r = stdin.lock().read_line(&mut l);
+        #[cfg(unix)]
+        if let Some(old) = saved {
+            unsafe {
+                libc::tcsetattr(0, libc::TCSANOW, &old);
+            }
+        }
+        eprintln!();
+        r.map_err(|e| e.to_string())?;
+        Ok(l.trim_end_matches(['\r', '\n']).to_string())
+    };
+    let p = ask("Password: ")?;
+    if confirm && ask("Again: ")? != p {
+        return Err("the two passwords differ".into());
+    }
+    Ok(p)
+}
+
+pub fn run(a: UserArgs) -> std::result::Result<std::process::ExitCode, String> {
+    let s = crate::deck::config::load(crate::deck::config::LoadOptions {
+        config: a.config,
+        targets: vec![],
+        bind: None,
+        read_only: true,
+        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
+    })?;
+    let u = Users::open(&s.data_dir);
+    match a.cmd {
+        UserCmd::Add { name, role } => {
+            let role = Role::parse(&role)?;
+            let first = !u.any();
+            let p = read_password(true)?;
+            u.add(&name, role, &p)?;
+            println!(
+                "added {} ({}){}",
+                name,
+                if first { "admin" } else { role.as_str() },
+                if first {
+                    ": the console now asks people to sign in (restart a running `indra serve` to show its sign-in URL)"
+                } else {
+                    ""
+                }
+            );
+        }
+        UserCmd::List => {
+            if !u.any() {
+                println!("no users: the console's access token is the key (`indra user add NAME` to add one)");
+            }
+            for (n, r, _) in u.list() {
+                println!("{:<24} {}", n, r.as_str());
+            }
+        }
+        UserCmd::Passwd { name } => {
+            let p = read_password(true)?;
+            u.set_password(&name, &p)?;
+            println!("password set for {} (their sessions ended)", name);
+        }
+        UserCmd::Role { name, role } => {
+            u.set_role(&name, Role::parse(&role)?)?;
+            println!("{} is now {}", name, role);
+        }
+        UserCmd::Rm { name } => {
+            u.remove(&name)?;
+            println!("removed {}", name);
+        }
+    }
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,129 +704,4 @@ mod tests {
         assert_eq!(u.list().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-// ---- `indra user` ------------------------------------------------------------
-
-#[derive(clap::Args, Debug)]
-pub struct UserArgs {
-    /// Config file (its data folder holds the users)
-    #[arg(long, value_name = "FILE", global = true)]
-    config: Option<PathBuf>,
-    #[command(subcommand)]
-    cmd: UserCmd,
-}
-
-#[derive(clap::Subcommand, Debug)]
-enum UserCmd {
-    /// Add a user (asks for the password; the first user is always an admin)
-    Add {
-        name: String,
-        /// viewer, operator or admin
-        #[arg(long, default_value = "operator")]
-        role: String,
-    },
-    /// List users and their roles
-    List,
-    /// Set a user's password (asks for it)
-    Passwd { name: String },
-    /// Change a user's role
-    Role { name: String, role: String },
-    /// Remove a user
-    Rm { name: String },
-}
-
-/// A password from the terminal without echo, twice; or one line of stdin
-/// when it is not a terminal (scripts).
-fn read_password(confirm: bool) -> std::result::Result<String, String> {
-    use std::io::{BufRead, IsTerminal, Write};
-    let stdin = std::io::stdin();
-    if !stdin.is_terminal() {
-        let mut l = String::new();
-        stdin.lock().read_line(&mut l).map_err(|e| e.to_string())?;
-        return Ok(l.trim_end_matches(['\r', '\n']).to_string());
-    }
-    let ask = |prompt: &str| -> std::result::Result<String, String> {
-        eprint!("{}", prompt);
-        let _ = std::io::stderr().flush();
-        #[cfg(unix)]
-        let saved = unsafe {
-            let mut t: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut t) == 0 {
-                let old = t;
-                t.c_lflag &= !libc::ECHO;
-                libc::tcsetattr(0, libc::TCSANOW, &t);
-                Some(old)
-            } else {
-                None
-            }
-        };
-        let mut l = String::new();
-        let r = stdin.lock().read_line(&mut l);
-        #[cfg(unix)]
-        if let Some(old) = saved {
-            unsafe {
-                libc::tcsetattr(0, libc::TCSANOW, &old);
-            }
-        }
-        eprintln!();
-        r.map_err(|e| e.to_string())?;
-        Ok(l.trim_end_matches(['\r', '\n']).to_string())
-    };
-    let p = ask("Password: ")?;
-    if confirm && ask("Again: ")? != p {
-        return Err("the two passwords differ".into());
-    }
-    Ok(p)
-}
-
-pub fn run(a: UserArgs) -> std::result::Result<std::process::ExitCode, String> {
-    let s = crate::deck::config::load(crate::deck::config::LoadOptions {
-        config: a.config,
-        targets: vec![],
-        bind: None,
-        read_only: true,
-        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
-    })?;
-    let u = Users::open(&s.data_dir);
-    match a.cmd {
-        UserCmd::Add { name, role } => {
-            let role = Role::parse(&role)?;
-            let first = !u.any();
-            let p = read_password(true)?;
-            u.add(&name, role, &p)?;
-            println!(
-                "added {} ({}){}",
-                name,
-                if first { "admin" } else { role.as_str() },
-                if first {
-                    ": the console now asks people to sign in (restart a running `indra serve` to show its sign-in URL)"
-                } else {
-                    ""
-                }
-            );
-        }
-        UserCmd::List => {
-            if !u.any() {
-                println!("no users: the console's access token is the key (`indra user add NAME` to add one)");
-            }
-            for (n, r, _) in u.list() {
-                println!("{:<24} {}", n, r.as_str());
-            }
-        }
-        UserCmd::Passwd { name } => {
-            let p = read_password(true)?;
-            u.set_password(&name, &p)?;
-            println!("password set for {} (their sessions ended)", name);
-        }
-        UserCmd::Role { name, role } => {
-            u.set_role(&name, Role::parse(&role)?)?;
-            println!("{} is now {}", name, role);
-        }
-        UserCmd::Rm { name } => {
-            u.remove(&name)?;
-            println!("removed {}", name);
-        }
-    }
-    Ok(std::process::ExitCode::SUCCESS)
 }
