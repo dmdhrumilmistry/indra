@@ -1,9 +1,13 @@
 # Context, memory and learnings
 
+> **In short:** Agents forget everything when they stop. indra keeps notes for the next one, and you choose which notes to keep.
+>
+> **Try it:** in **Run an agent > More options**, tick **Give it relevant memory** and **Ask for learnings at the end**.
+
 Agents forget everything between runs. indra closes that loop: an agent can **start** with the
 notes most relevant to its task, **finish** by proposing what it learned, and **you** decide what
 becomes memory for the next one. Everything happens in the console's **Knowledge** page, on
-the Launch page and on each process's page.
+the **Run an agent** page and on each process's page.
 
 ```text
              +-------------------- memory vaults --------------------+

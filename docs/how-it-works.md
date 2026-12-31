@@ -1,6 +1,9 @@
 # How it works
 
-The review pipeline stage by stage, what the repository contains, the vulnerability classes, and how to add one.
+> **In short:** a review is a team. One agent maps the code, some look for problems, one tries to prove each
+> problem wrong, and one writes the report.
+>
+> You do not need this page to use indra. It is for people who are curious, or who want to add to it.
 
 ## How it works
 
@@ -114,11 +117,6 @@ CWE/OWASP · Chaining hints · Detection signals · Mitigation), then add its sl
 `skills/indra/SKILL.md`. Run `indra skills lint` and `indra skills sync`. The rules are in
 [Writing skills](guides/writing-skills.md).
 
-## Roadmap
+## What is next
 
-- ~~Codex / Cursor mirror wiring.~~
-  ✅ Shipped: `AGENTS.md`, a Gemini CLI extension, and `indra skills install`
-  for `.agents/skills` and opencode. See [`docs/DISTRIBUTION.md`](DISTRIBUTION.md).
-- ~~Optional live-fetch augmentation of knowledge bases (PortSwigger/OWASP/CWE) on top of curated references.~~
-  ✅ Shipped as the scheduled knowledge-base updater above.
-- Optional DAST bridge for runtime confirmation of `needs-runtime` findings.
+Open items are in [the checklist](checklist.md). What already shipped is in the [changelog](../CHANGELOG.md).

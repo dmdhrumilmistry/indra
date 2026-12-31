@@ -1,8 +1,14 @@
 # The board and trackers
 
+> **In short:** A to-do list. You write a card, an agent does the work, and you decide when it is done.
+>
+> **Try it:** in the console open **Board**, add an item and press **Run**.
+
 The **Board** page holds work for agents in five columns: **To do**, **Running**, **Review**,
 **Done** and **Failed**. An item is generic (a title, details, and how to run it), so the board
 works for security reviews, fixes, research or anything else an agent can do.
+
+<p align="center"><img src="../../assets/screenshots/board.png" alt="The Board page with three items in To do" width="760"></p>
 
 ```text
  To do --Run--> Running --agent finishes--> Review --you accept--> Done

@@ -1,5 +1,9 @@
 # Local models with Ollama
 
+> **In short:** Run agents on a model on your own computer. No API cost, and your code stays with you.
+>
+> **Try it:** install [Ollama](https://ollama.com), then run `indra claude -m qwen3-coder --pull`.
+
 indra runs agents on models you host with [Ollama](https://ollama.com), in three ways:
 
 | What runs where | How |

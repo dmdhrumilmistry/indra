@@ -38,7 +38,7 @@ indra dev dashes --fix    # replace them with a plain hyphen
 .claude-plugin/marketplace.json     # Claude Code marketplace manifest
 plugins/indra/                      # the plugin itself
   agents/                           # sh-recon, sh-threat-modeler, sh-hunter, sh-chainer, sh-verifier, sh-reporter
-  skills/                           # CANONICAL skills: indra, sh-autopilot, sh-security-review, sh-threat-model, sh-pr-review, sh-memory, sh-publish, sh-detection-rules, sh-log-triage, sh-incident-response, sh-detection-coverage, sh-threat-hunt, sh-purple-team, sh-hardening, sh-attack-surface, sh-fix, sh-retest, sh-kb-* (19)
+  skills/                           # CANONICAL skills: indra, sh-autopilot, sh-security-review, sh-threat-model, sh-pr-review, sh-memory, sh-publish, sh-scanner-triage, sh-dependency-audit, sh-cve-response, sh-phishing-triage, sh-disclosure, sh-authz-matrix, sh-agent-redteam, sh-detection-rules, sh-log-triage, sh-incident-response, sh-detection-coverage, sh-threat-hunt, sh-purple-team, sh-hardening, sh-attack-surface, sh-fix, sh-retest, sh-kb-* (19)
   references/                       # shared reference docs
 gemini-extension.json               # Gemini CLI extension manifest
 GEMINI.md                           # Gemini context file
@@ -47,6 +47,7 @@ site/                               # the GitHub Pages landing page (deployed by
 site/pages.toml                     # the docs pages `indra dev site` renders from the Markdown
 assets/                             # logo, banner, social image and screenshots (README, site, console icon)
 tools/indra/                        # indra: the one Rust binary - memory, console, review tooling, site builder; no Python anywhere
+docs/start.md                       # the step-by-step page for new users; docs/features.md lists every feature
 docs/DISTRIBUTION.md                # packaging and public-listing steps
 docs/guides/                        # user guides: processes, pivoting, knowledge base and integrations
 .github/actions/ai-agent/           # pluggable agent runner (claude | codex | gemini | custom)
@@ -64,6 +65,18 @@ indra skills sync --check   # verify it is current (CI runs this)
 
 It exists because Gemini CLI loads an extension's skills from the extension root,
 while the Claude Code plugin format fixes them under the plugin directory.
+
+## User docs
+
+Write `README.md` and `docs/` for someone who has never used indra:
+
+- Say what it does first, then the steps, then the details.
+- Short sentences and plain words. A security or indra word goes in `docs/glossary.md`.
+- Use the names the console shows ("Run an agent", "Results"), not old or internal ones.
+- A new feature gets a row in `docs/features.md`. A new page gets an entry in `site/pages.toml`.
+- A change to a console page that a screenshot shows needs a new screenshot in `assets/screenshots/`.
+
+Check the site and its links with `indra dev site --out _site`.
 
 ## indra (Rust)
 

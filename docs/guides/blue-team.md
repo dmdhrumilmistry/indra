@@ -1,5 +1,9 @@
 # Blue team: MCP & tools, detection checks, rules, triage and hardening
 
+> **In short:** Connect your logs, so agents can help you spot attacks, look into alerts and write better rules. They only read.
+>
+> **Try it:** in the console open **Settings > MCP & tools**, add your log source and press **Test**.
+
 **MCP & tools** gives indra's agents any third-party tool you need. It also connects to your SIEM
 **read-only**, and indra adds defensive skills and commands for detection engineering and the SOC.
 

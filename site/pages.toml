@@ -4,28 +4,55 @@
 # title ("" is the text before the first H2); without it the whole file is the page.
 
 [[page]]
-group = "Start"
+group = "Start here"
 slug = "index"
-title = "Getting started"
-description = "Install indra for Claude Code, Gemini CLI, Codex or opencode, and run your first review."
+title = "Start here"
+description = "Install indra and check your code for the first time, step by step, with pictures."
+[[page.source]]
+file = "docs/start.md"
+
+[[page]]
+group = "Start here"
+slug = "features"
+title = "What can indra do?"
+description = "Every feature on one page: find what you want, then do what it says."
+[[page.source]]
+file = "docs/features.md"
+
+[[page]]
+group = "Start here"
+slug = "console-tour"
+title = "A tour of the console"
+description = "What each page and button in the console is for."
+[[page.source]]
+file = "docs/console-tour.md"
+
+[[page]]
+group = "Start here"
+slug = "glossary"
+title = "Words explained"
+description = "Short meanings for the security and indra words you will meet."
+[[page.source]]
+file = "docs/glossary.md"
+
+[[page]]
+group = "Start here"
+slug = "troubleshooting"
+title = "When something goes wrong"
+description = "Find what you see, then try the fix."
+[[page.source]]
+file = "docs/troubleshooting.md"
+
+[[page]]
+group = "Start here"
+slug = "install"
+title = "Install"
+description = "Install, update and choose: the skills for your agent, and the indra program."
 [[page.source]]
 file = "docs/install.md"
-sections = ["Install"]
-[[page.source]]
-file = "docs/usage.md"
-sections = ["Usage"]
 
 [[page]]
-group = "Start"
-slug = "how-it-works"
-title = "How it works"
-description = "The review pipeline stage by stage, what the plugin contains, and how to add a vulnerability class."
-[[page.source]]
-file = "docs/how-it-works.md"
-sections = ["How it works", "What's inside", "Extending"]
-
-[[page]]
-group = "Start"
+group = "Start here"
 slug = "uninstall"
 title = "Uninstall"
 description = "Remove the plugin or extension, the indra binary, and the files it wrote."
@@ -33,84 +60,15 @@ description = "Remove the plugin or extension, the indra binary, and the files i
 file = "docs/uninstall.md"
 
 [[page]]
-group = "Reviews"
-slug = "pr-review"
-title = "Pull request review"
-description = "Review one pull request, post inline comments, and re-review incrementally."
+group = "Check and fix code"
+slug = "usage"
+title = "Check your code"
+description = "Find security problems, read the report, fix them, and keep the cost down."
 [[page.source]]
-file = "docs/pr-review.md"
-sections = ["Pull request review"]
+file = "docs/usage.md"
 
 [[page]]
-group = "indra CLI"
-slug = "cli"
-title = "The indra CLI"
-description = "One small binary: graph memory and an agent web console. Install and build it."
-[[page.source]]
-file = "tools/indra/README.md"
-sections = ["", "Install", "Review tooling", "Development"]
-
-[[page]]
-group = "indra CLI"
-slug = "memory"
-title = "Memory"
-description = "indra mem: Markdown notes with typed links, graph-aware recall, and graph views."
-[[page.source]]
-file = "tools/indra/README.md"
-sections = ["Memory: `indra mem`"]
-
-[[page]]
-group = "indra CLI"
-slug = "console"
-title = "Agent console"
-description = "indra serve: view and edit agents, watch runs, launch agents and follow them live."
-[[page.source]]
-file = "tools/indra/README.md"
-sections = ["Console: `indra serve`"]
-
-[[page]]
-group = "indra CLI"
-slug = "orchestration"
-title = "Nodes and orchestration"
-description = "Run agents on this machine and over SSH, and chain them into workflows."
-[[page.source]]
-file = "tools/indra/README.md"
-sections = ["Nodes and orchestration"]
-
-[[page]]
-group = "Guides"
-slug = "machines"
-title = "Adding machines"
-description = "Run agents on other computers: one command from the console, no SSH, no open ports."
-[[page.source]]
-file = "docs/guides/machines.md"
-
-[[page]]
-group = "Guides"
-slug = "engagements"
-title = "Engagements"
-description = "Test live systems inside a written scope: authorization, scope, time window, one machine, pacing, and a tamper-evident audit log of every tool call."
-[[page.source]]
-file = "docs/guides/engagements.md"
-
-[[page]]
-group = "Guides"
-slug = "attack-surface"
-title = "Attack surface"
-description = "What an attacker can reach: entry points, components, findings and CVEs as a graph, and which vulnerabilities actually impact, from the internet or after login."
-[[page.source]]
-file = "docs/guides/attack-surface.md"
-
-[[page]]
-group = "Guides"
-slug = "blue-team"
-title = "Blue team and MCP & tools"
-description = "Third-party MCP servers and read-only data sources (Wazuh, Elastic, OpenSearch, Splunk, log files) managed from the dashboard, detection checks for engagements, Sigma detection rules as code (`indra detect`, with thresholds as correlation rules), indicators and STIX export, a shift summary, a timeline, what changed and silent hosts, and agents that triage logs, hunt, respond to incidents, check coverage, validate detections and plan hardening."
-[[page.source]]
-file = "docs/guides/blue-team.md"
-
-[[page]]
-group = "Guides"
+group = "Check and fix code"
 slug = "autopilot"
 title = "Autopilot"
 description = "One request, the right skills in order: flows for reviews, fixes, detections, hunts, alerts and incidents, a check after each step, a ledger, resume, and the gates where it asks."
@@ -118,23 +76,80 @@ description = "One request, the right skills in order: flows for reviews, fixes,
 file = "docs/guides/autopilot.md"
 
 [[page]]
-group = "Guides"
+group = "Check and fix code"
+slug = "pr-review"
+title = "Check a pull request"
+description = "Review one pull request, post inline comments, and re-review incrementally."
+[[page.source]]
+file = "docs/pr-review.md"
+sections = ["Pull request review"]
+
+[[page]]
+group = "Check and fix code"
+slug = "review-loop"
+title = "Pull requests in the console"
+description = "Start a PR review, triage its findings, compare it with the last review, remember, publish and post."
+[[page.source]]
+file = "docs/guides/review-loop.md"
+
+[[page]]
+group = "Check and fix code"
 slug = "everyday-security-work"
-title = "Everyday security work"
+title = "Everyday security jobs"
 description = "Scanner triage, dependency audit, CVE response, phishing triage, disclosure and the access-control matrix: one worked run each."
 [[page.source]]
 file = "docs/guides/everyday-security-work.md"
 
 [[page]]
-group = "Guides"
+group = "Check and fix code"
+slug = "attack-surface"
+title = "What an attacker can reach"
+description = "What an attacker can reach: entry points, components, findings and CVEs as a graph, and which vulnerabilities actually impact, from the internet or after login."
+[[page.source]]
+file = "docs/guides/attack-surface.md"
+
+[[page]]
+group = "Defend"
+slug = "blue-team"
+title = "Logs, alerts and rules"
+description = "Third-party MCP servers and read-only data sources (Wazuh, Elastic, OpenSearch, Splunk, log files) managed from the dashboard, detection checks for engagements, Sigma detection rules as code (`indra detect`, with thresholds as correlation rules), indicators and STIX export, a shift summary, a timeline, what changed and silent hosts, and agents that triage logs, hunt, respond to incidents, check coverage, validate detections and plan hardening."
+[[page.source]]
+file = "docs/guides/blue-team.md"
+
+[[page]]
+group = "Defend"
 slug = "console-security-pages"
-title = "The console's security pages"
+title = "The Security menu"
 description = "Autopilot, Detections, SOC, Dependencies, Reports and Checks in the console: what each is for, what it needs and who may do what."
 [[page.source]]
 file = "docs/guides/console-security-pages.md"
 
 [[page]]
-group = "Guides"
+group = "Defend"
+slug = "engagements"
+title = "Test a live system"
+description = "Test live systems inside a written scope: authorization, scope, time window, one machine, pacing, and a tamper-evident audit log of every tool call."
+[[page.source]]
+file = "docs/guides/engagements.md"
+
+[[page]]
+group = "Run agents"
+slug = "processes"
+title = "Start, watch and stop agents"
+description = "Launch, watch, stop and clean up after agents; logs, capacity, permissions, troubleshooting."
+[[page.source]]
+file = "docs/guides/processes.md"
+
+[[page]]
+group = "Run agents"
+slug = "pivoting"
+title = "Change an agent's direction"
+description = "Redirect an agent: continue its session with a new instruction, or start fresh with a brief."
+[[page.source]]
+file = "docs/guides/pivoting.md"
+
+[[page]]
+group = "Run agents"
 slug = "workflows-and-automations"
 title = "Workflows and automations"
 description = "Workflows that start by themselves: triggers, signed webhooks, budgets, notifications and 22 templates."
@@ -142,55 +157,15 @@ description = "Workflows that start by themselves: triggers, signed webhooks, bu
 file = "docs/guides/workflows-and-automations.md"
 
 [[page]]
-group = "Guides"
-slug = "writing-skills"
-title = "Writing skills"
-description = "Rules for skills any model can follow: steps, decision tables, worked examples, templates, output checks, and how to repeat the benchmark with another model."
+group = "Run agents"
+slug = "board"
+title = "The board"
+description = "Work items run by agents, synced with Jira, GitHub Issues and ClickUp."
 [[page.source]]
-file = "docs/guides/writing-skills.md"
+file = "docs/guides/board.md"
 
 [[page]]
-group = "Guides"
-slug = "mdm"
-title = "Rolling out with MDM"
-description = "Jamf, Intune and other MDM tools: one enrollment key for many machines, and organization-wide default or enforced settings."
-[[page.source]]
-file = "docs/guides/mdm.md"
-
-[[page]]
-group = "Guides"
-slug = "processes"
-title = "Handling agent processes"
-description = "Launch, watch, stop and clean up after agents; logs, capacity, permissions, troubleshooting."
-[[page.source]]
-file = "docs/guides/processes.md"
-
-[[page]]
-group = "Guides"
-slug = "pivoting"
-title = "Pivoting agents"
-description = "Redirect an agent: continue its session with a new instruction, or start fresh with a brief."
-[[page.source]]
-file = "docs/guides/pivoting.md"
-
-[[page]]
-group = "Guides"
-slug = "knowledge-base"
-title = "Knowledge base and integrations"
-description = "Import Obsidian, Notion and GitHub wikis; publish findings to Jira, Confluence, GitHub and Notion."
-[[page.source]]
-file = "docs/guides/knowledge-base.md"
-
-[[page]]
-group = "Guides"
-slug = "marketplace"
-title = "Marketplace"
-description = "Browse Claude Code plugin marketplaces and skill repositories; install for Claude Code, Codex or a harness."
-[[page.source]]
-file = "docs/guides/marketplace.md"
-
-[[page]]
-group = "Guides"
+group = "Run agents"
 slug = "plan-and-delegate"
 title = "Plan and delegate"
 description = "A strong model plans, cheaper or local models build each step, a reviewer checks; any runner per role."
@@ -198,47 +173,123 @@ description = "A strong model plans, cheaper or local models build each step, a 
 file = "docs/guides/plan-and-delegate.md"
 
 [[page]]
-group = "Guides"
-slug = "users-and-roles"
-title = "Users and roles"
-description = "Accounts for a team: sign in with a name and password, viewer, operator and admin roles, an audit log."
-[[page.source]]
-file = "docs/guides/users-and-roles.md"
-
-[[page]]
-group = "Guides"
-slug = "review-loop"
-title = "Reviewing pull requests from the console"
-description = "Start a PR review, triage its findings, compare it with the last review, remember, publish and post."
-[[page.source]]
-file = "docs/guides/review-loop.md"
-
-[[page]]
-group = "Guides"
+group = "Run agents"
 slug = "local-models"
-title = "Local models with Ollama"
+title = "Use a local model"
 description = "Whole agents, or just Claude Code's subagents, on models you host; credentials never reach Ollama."
 [[page.source]]
 file = "docs/guides/local-models.md"
 
 [[page]]
-group = "Guides"
+group = "Run agents"
+slug = "machines"
+title = "Add another computer"
+description = "Run agents on other computers: one command from the console, no SSH, no open ports."
+[[page.source]]
+file = "docs/guides/machines.md"
+
+[[page]]
+group = "Memory"
 slug = "context-and-learnings"
-title = "Context, memory and learnings"
+title = "What agents remember"
 description = "Start agents with the relevant memory, collect what they learn, and manage vaults in the console."
 [[page.source]]
 file = "docs/guides/context-and-learnings.md"
 
 [[page]]
-group = "Guides"
-slug = "board"
-title = "The board and trackers"
-description = "Work items run by agents, synced with Jira, GitHub Issues and ClickUp."
+group = "Memory"
+slug = "knowledge-base"
+title = "Import notes, publish findings"
+description = "Import Obsidian, Notion and GitHub wikis; publish findings to Jira, Confluence, GitHub and Notion."
 [[page.source]]
-file = "docs/guides/board.md"
+file = "docs/guides/knowledge-base.md"
 
 [[page]]
-group = "Project"
+group = "Teams"
+slug = "users-and-roles"
+title = "Logins and roles"
+description = "Accounts for a team: sign in with a name and password, viewer, operator and admin roles, an audit log."
+[[page.source]]
+file = "docs/guides/users-and-roles.md"
+
+[[page]]
+group = "Teams"
+slug = "marketplace"
+title = "Marketplace"
+description = "Browse Claude Code plugin marketplaces and skill repositories; install for Claude Code, Codex or a harness."
+[[page.source]]
+file = "docs/guides/marketplace.md"
+
+[[page]]
+group = "Teams"
+slug = "mdm"
+title = "Many computers at once"
+description = "Jamf, Intune and other MDM tools: one enrollment key for many machines, and organization-wide default or enforced settings."
+[[page.source]]
+file = "docs/guides/mdm.md"
+
+[[page]]
+group = "Look things up"
+slug = "commands"
+title = "Commands"
+description = "The indra commands you will use most, by job."
+[[page.source]]
+file = "docs/cli-overview.md"
+
+[[page]]
+group = "Look things up"
+slug = "cli"
+title = "The indra program in full"
+description = "One small binary: graph memory and an agent web console. Install and build it."
+[[page.source]]
+file = "tools/indra/README.md"
+sections = ["", "Install", "Review tooling", "Development"]
+
+[[page]]
+group = "Look things up"
+slug = "memory"
+title = "Memory in full"
+description = "indra mem: Markdown notes with typed links, graph-aware recall, and graph views."
+[[page.source]]
+file = "tools/indra/README.md"
+sections = ["Memory: `indra mem`"]
+
+[[page]]
+group = "Look things up"
+slug = "console"
+title = "The console in full"
+description = "indra serve: view and edit agents, watch runs, launch agents and follow them live."
+[[page.source]]
+file = "tools/indra/README.md"
+sections = ["Console: `indra serve`"]
+
+[[page]]
+group = "Look things up"
+slug = "orchestration"
+title = "Machines and workflows in full"
+description = "Run agents on this machine and over SSH, and chain them into workflows."
+[[page.source]]
+file = "tools/indra/README.md"
+sections = ["Nodes and orchestration"]
+
+[[page]]
+group = "Inside indra"
+slug = "how-it-works"
+title = "How it works"
+description = "The review pipeline stage by stage, what the plugin contains, and how to add a vulnerability class."
+[[page.source]]
+file = "docs/how-it-works.md"
+
+[[page]]
+group = "Inside indra"
+slug = "writing-skills"
+title = "Writing skills"
+description = "Rules for skills any model can follow: steps, decision tables, worked examples, templates, output checks, and how to repeat the benchmark with another model."
+[[page.source]]
+file = "docs/guides/writing-skills.md"
+
+[[page]]
+group = "Inside indra"
 slug = "architecture"
 title = "Architecture"
 description = "How indra controls agents across machines: profiles, secrets, transport, the board and graph workflows."
@@ -246,7 +297,7 @@ description = "How indra controls agents across machines: profiles, secrets, tra
 file = "docs/architecture.md"
 
 [[page]]
-group = "Project"
+group = "Inside indra"
 slug = "kb-updates"
 title = "Knowledge-base updates"
 description = "The scheduled workflows that keep the vulnerability knowledge bases current."
@@ -255,34 +306,9 @@ file = "docs/knowledge-base-updates.md"
 sections = ["Automated knowledge-base updates"]
 
 [[page]]
-group = "Project"
+group = "Inside indra"
 slug = "distribution"
 title = "Distribution"
 description = "How indra is packaged for each agent, and the public listings."
 [[page.source]]
 file = "docs/DISTRIBUTION.md"
-
-# Headings that are not on any page but are linked to: where they live now.
-[[alias]]
-file = "docs/cli-overview.md"
-heading = "indra-memory-and-agent-console"
-page = "cli"
-id = ""
-
-[[alias]]
-file = "docs/cli-overview.md"
-heading = "long-term-memory-indra-mem"
-page = "memory"
-id = ""
-
-[[alias]]
-file = "docs/cli-overview.md"
-heading = "agent-console-indra-serve"
-page = "console"
-id = ""
-
-[[alias]]
-file = "docs/cli-overview.md"
-heading = "agents-on-many-machines-indra-nodes-indra-run"
-page = "orchestration"
-id = ""

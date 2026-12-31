@@ -1,5 +1,9 @@
 # Knowledge base and integrations
 
+> **In short:** Bring your notes into indra's memory, and send what indra finds to Jira, Confluence, GitHub or Notion.
+>
+> **Try it:** run `indra mem where` to see where your notes live.
+
 indra keeps what reviews learn in **memory vaults**: folders of Markdown notes linked with
 `[[wikilinks]]`, searchable and graph-aware (`indra mem`). This guide shows how to bring
 existing knowledge in, how to use a vault with Obsidian, and how to push findings out to Jira,
@@ -148,5 +152,5 @@ To preview a plan yourself:
 indra publish plan <target>/.security-harness/<run> --to jira --min-severity high
 ```
 
-or open the run in the console (`indra serve`, Runs, then the run) and use **Next steps**:
+or open the run in the console (`indra serve --open`, **Results**, then the run) and use **Next steps**:
 **Publish** builds the same plan, and **Record into memory** does what `indra mem record-run` does.

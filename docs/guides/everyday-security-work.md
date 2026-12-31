@@ -1,5 +1,9 @@
 # Everyday security work
 
+> **In short:** Seven helpers for common jobs: scanner results, old packages, new CVEs, strange e-mails, bug reports, who can call what, and testing your own AI agent.
+>
+> **Try it:** type `/sh-dependency-audit .` in your project.
+
 Seven skills for the jobs that fill a security team's week: a pile of scanner results, dependency alerts,
 a new CVE, a reported e-mail, a researcher's report, "who can call what", and "what can an attacker make
 our AI agent do". Each one writes a report

@@ -1,94 +1,99 @@
 # Install
 
-Every way to install indra: the plugin for each agent, and the `indra` binary. To remove it, see [Uninstall](uninstall.md).
+indra has two parts. Most people want both.
 
-## Quick start
+| Part | What it gives you | Need it? |
+|---|---|---|
+| **The skills** | Teach your AI agent to do security work | Yes |
+| **The indra program** | The console in your browser, memory, and commands for the terminal | Yes for the console. Code reviews also work without it |
 
-**1. Get indra** (one file; no Rust, Python or Node needed):
+First time? [Start here](start.md) walks you through it with pictures.
 
-```bash
-# Linux or macOS
-curl -fsSL https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.sh | sh
-```
+## The skills
 
-```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.ps1 | iex
-```
+Find your agent and do what the row says.
 
-**2. Open the console:**
-
-```bash
-indra serve --open
-```
-
-That's it. The console opens in your browser: launch agents, watch them, read their results.
-
-| I want to... | Run |
+| Your agent | Do this |
 |---|---|
-| Use the console (the "server") | `indra serve --open` |
-| Run agents on another machine too | in the console: **Machines > Add a machine**, then paste the one command it shows on that machine (it installs indra and joins; see [adding machines](guides/machines.md)) |
-| Roll out to a team with Jamf, Intune or another MDM | **Machines > Add many machines** gives a key and the scripts; organization-wide settings go in `defaults.toml` / `managed.toml` (see [rolling out with MDM](guides/mdm.md)) |
-| Run Claude Code on a local model (Ollama) | `indra claude -m qwen3-coder --pull` |
-| Give a team accounts and roles | `indra user add alice` (see [users and roles](guides/users-and-roles.md)) |
-| Build a workflow from a description | **Workflows > Create with Claude** in the console |
-| Let my own Claude Code design workflows | `claude mcp add indra -- indra mcp` |
-| Install with Rust instead | `cargo install --locked indra` |
-| Get the newest version | `indra update` (or `indra update --auto on` to stay up to date by itself) |
-| Tab completion in my shell | set up by the installer; else `indra completions --install` |
-| Uninstall | see [Uninstall](uninstall.md) |
+| **Claude Code** | Type `/plugin marketplace add dmdhrumilmistry/indra`, then `/plugin install indra@indra` |
+| **Gemini CLI** | Run `gemini extensions install https://github.com/dmdhrumilmistry/indra` in a terminal |
+| **Codex, opencode and others** | See below |
 
-It is one program for every role: the same file is the console on your laptop and the agent
-runner on a build box, so there is only ever one thing to install and keep up to date.
-
-## Install
-
-The harness ships for several agents. Full packaging details and the release
-checklist are in [`docs/DISTRIBUTION.md`](DISTRIBUTION.md).
-
-**Claude Code** - add this repo as a plugin marketplace and install the plugin:
-
-```
-/plugin marketplace add dmdhrumilmistry/indra
-/plugin install indra@indra
-```
-
-`/plugin marketplace add` accepts any of: a GitHub `owner/repo` (as above), a full git URL
-(`https://github.com/dmdhrumilmistry/indra.git`), or a local path to a clone
-(e.g. `/plugin marketplace add ./indra` from the directory containing your checkout).
-Then run `/plugin install indra@indra` and reload when prompted.
-
-**Gemini CLI** - a native extension, manifest at the repo root:
-
-```bash
-gemini extensions install https://github.com/dmdhrumilmistry/indra
-```
-
-**opencode, Codex, or any [agentskills.io](https://agentskills.io) agent** - copy the
-skills into a discovery directory. Codex additionally picks up `AGENTS.md` on its own:
+For Codex, opencode and other agents, [install the program](#the-indra-program) first. Then:
 
 ```bash
 git clone https://github.com/dmdhrumilmistry/indra
 cd indra
-indra skills install --to agents       # ~/.agents/skills
-indra skills install --to opencode     # ~/.config/opencode/skills
-# without indra: mkdir -p ~/.agents/skills && cp -R skills/* ~/.agents/skills/
+indra skills install --to agents       # Codex and most others
+indra skills install --to opencode     # opencode
 ```
 
-**Graft is installed and set up automatically by the pipeline.** Stage 0 runs `npm install -g
-@nanonets/graft` if it's missing (requires Node/npm), then `graft init <target> --no-agents --no-global`
-to register the Graft MCP server and freshness hooks for the target repo. The graph itself (`<target>/graft/`,
-auto-gitignored) is built during recon. To pre-install manually: `npm install -g @nanonets/graft`. Graft's
-structural build is free and needs no API key; the optional `--deep` LLM pass uses `GRAFT_API_KEY` /
-`GRAFT_PROVIDER` / `GRAFT_MODEL` when set.
+No indra program? Copy the folders yourself:
 
-**The other tools are also auto-installed by Stage 0 when missing** (via whatever package manager is on the
-machine - winget/choco/scoop, brew, apt, npm/pip/go - see `references/tooling-setup.md`). Installs are
-announced, prefer no-elevation methods, and never block the run: anything that can't be installed is simply
-marked unavailable and the pipeline falls back. Stage 0 installs only what fills a missing capability group:
+```bash
+mkdir -p ~/.agents/skills && cp -R skills/* ~/.agents/skills/
+```
 
-- SBOM: [`syft`](https://github.com/anchore/syft) · CVEs: one of [`grype`](https://github.com/anchore/grype)
-  (preferred), [`trivy`](https://github.com/aquasecurity/trivy), or [`osv-scanner`](https://github.com/google/osv-scanner)
-- Reports: `wkhtmltopdf` or `pandoc` (for PDF/DOCX); otherwise you get `report.html` (or a headless-Chrome PDF).
+## The indra program
 
-All of them are optional - the pipeline degrades gracefully to native search + manifest parsing if none install.
+It is one file. You do not need Rust, Python or Node.
+
+Mac or Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.ps1 | iex
+```
+
+Open a **new** terminal and check that it works:
+
+```bash
+indra --version
+indra serve --open
+```
+
+### With Rust
+
+If you have [Rust](https://rustup.rs) 1.89 or newer:
+
+```bash
+cargo install --locked indra
+```
+
+### Newest code
+
+These docs describe the newest code. A feature can be here before it is in a release. To get it now, with
+Rust:
+
+```bash
+cargo install --locked --git https://github.com/dmdhrumilmistry/indra indra
+```
+
+The [changelog](../CHANGELOG.md) says which version added what.
+
+## Update
+
+| Part | How |
+|---|---|
+| The indra program | `indra update`. To let it update itself: `indra update --auto on` |
+| Claude Code plugin | `/plugin marketplace update indra` |
+| Gemini CLI extension | `gemini extensions update indra` |
+| Copied skills | `git pull` in the clone, then `indra skills install` again |
+
+## Extra tools
+
+A review can use a few more programs: Graft (a map of the code), `syft` (a list of packages), a scanner for
+known vulnerabilities, and a PDF maker.
+
+**You do not have to do anything.** The review tells you what is missing and tries to install it. If that
+does not work, it carries on without it. The full list is in
+[tooling-setup.md](../plugins/indra/references/tooling-setup.md).
+
+## Remove it
+
+See [Uninstall](uninstall.md).

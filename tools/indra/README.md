@@ -415,7 +415,7 @@ command = "claude"
 args    = ["-p", "{prompt}", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
 format  = "claude-stream-json"          # or codex-json, gemini-stream-json, text
 
-[[preset]]                              # saved prompts on the Launch page
+[[preset]]                              # saved prompts under Run an agent > Start from
 name    = "Nightly quick review"
 harness = "indra"
 runner  = "claude"
@@ -432,7 +432,7 @@ directory.
 
 Everything the config file holds can be changed from the console, without a restart:
 
-![The Settings page: editing a workflow and its tasks](../../assets/screenshots/settings.png)
+![The Settings page: one tab for each part of the setup](../../assets/screenshots/settings.png)
 
 | Tab | What you set |
 |---|---|
@@ -816,7 +816,7 @@ A custom runner can continue sessions with `resume_args = ["--resume", "{session
 ### Plan and delegate
 
 A strong model plans, cheaper ones build. Pick a **team** (`[[team]]`: planner, worker,
-optional light worker and reviewer, each a profile) under **Launch > Plan and delegate**. The
+optional light worker and reviewer, each a profile) under **Run an agent > Plan and delegate**. The
 planner reads the code and answers with a plan of small, self-contained steps; you can edit,
 reorder, drop or add steps, then each runs as its own agent on the worker's model (the light
 worker's for mechanical steps), in order, and the reviewer checks the result. Any runner can
@@ -1125,7 +1125,7 @@ the prompt.
 the same name replaces one): **pr-review** (pull request, checkout, profile, depth, fail-on,
 deep, dry run; dry run is on by default), **security-review** (codebase, optional focus such as
 `since:main`, profile) and **threat-model** (codebase, optional `since:<ref>` or
-`design:<file>`, profile). Run any workflow from **Runs > Run a workflow** or the **Workflows** page (both ask for
+`design:<file>`, profile). Run any workflow from the **Workflows** page (both ask for
 its inputs), or from the terminal:
 
 ```bash

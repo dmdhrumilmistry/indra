@@ -1,5 +1,9 @@
 # Users and roles
 
+> **In short:** Give each person their own login, and decide what they may do.
+>
+> **Try it:** run `indra user add alice`. The first person is always an admin.
+
 Out of the box the console is protected by one access token: `indra serve` prints a URL with it,
 and whoever has that URL can do everything. That suits one person on their own machine. For a
 team, give each person an account with a role.

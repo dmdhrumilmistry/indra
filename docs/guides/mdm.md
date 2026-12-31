@@ -1,5 +1,9 @@
 # Rolling indra out with Jamf, Intune and other MDM tools
 
+> **In short:** For IT teams. Put indra on many computers at once and give them the same settings.
+>
+> **Try it:** in the console open **More > Machines** and click **Add many machines**.
+
 An organization can put indra on many machines at once, join them all to its hub, and give them
 the same settings, with the device management it already uses: Jamf Pro, Microsoft Intune,
 Kandji, Workspace ONE, or any tool that can run a script or place a file.
