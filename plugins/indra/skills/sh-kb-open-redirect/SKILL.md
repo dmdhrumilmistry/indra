@@ -164,6 +164,10 @@ bypass or OAuth `redirect_uri` hop, which raises its severity.
   `is_safe_url`) with `allowed_hosts` set, Rails 7 default `raise_on_open_redirects`, ASP.NET `LocalRedirect` /
   `Url.IsLocalUrl`, Spring `RedirectView` with `setHosts`/relative-only handling. Confirm it is called on the exact
   value used, after any decoding.
+- Validation must be on the parsed scheme, canonical host and effective port (userinfo rejected), and the
+  redirect must use that same validated value, not a string transformed after the check.
+- PHP: code after `header("Location: ...")` still runs without `exit`/`die`; a client that ignores the redirect
+  can reach the rest of the handler (pair with `access-control`).
 - Redirect is only to a path on the same origin, fixed prefix, and the user value goes after the prefix as a
   single path segment or a query parameter (not a host, not a path that can start with `/` or `\`).
 - Real evidence of a finding: user-controlled input reaches a navigation or `Location` and you can show the

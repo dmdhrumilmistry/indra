@@ -171,6 +171,17 @@ resource (profile edit exempt means email change may be too) and the GET twin of
 - `SameSite=Lax` is not a full defense: same-site attackers (sibling subdomain, XSS elsewhere on the site), `GET`
   mutations via top-level navigation, and the brief Lax+POST allowance Chrome gives cookies with no explicit
   `SameSite` still apply. Report with reduced severity, and say which condition is needed.
+- Naive double-submit (token in a cookie compared only with a copy of itself, no session binding or HMAC) is
+  weak: an attacker who can write cookies on the domain (sibling subdomain, subdomain takeover) sets both values.
+  Prefer a signed double-submit bound to the session ID, with a `__Host-` cookie prefix. Report reduced severity
+  and name the cookie-write condition.
+- An `Origin`/`Referer` check is only real if it matches the whole origin (not a prefix or suffix such as
+  `example.org.attacker.com`) and never allowlists the literal `null` origin (sandboxed iframes produce it).
+  A `Sec-Fetch-Site: cross-site` reject on non-safe methods is a valid control only with an Origin/Referer
+  fallback for browsers that omit `Sec-Fetch-*`, and only if proxies do not strip the headers.
+- Client-side CSRF: same-origin JS that builds a request from a URL fragment, `window.name` or `postMessage`
+  data bypasses token and SameSite defenses because the request is genuinely same-origin. Grep for `fetch(` or
+  `XMLHttpRequest` built from `location.hash`/`location.search`/`event.data`.
 - Real evidence of a finding: cookie-authenticated state change, no validated token or `Origin`/`Referer` check
   (or one with a bypass), a cookie policy that sends it cross-site, and no preflight requirement. Impact must be
   stated (what the forged request changes).
@@ -202,4 +213,5 @@ attacker OAuth/app -> persistence; often combined with `access-control` to hit p
 ## Mitigation
 Enable framework CSRF protection on all state-changing routes (don't blanket-exempt); require a
 synchronizer or double-submit token; set session cookies `SameSite=Lax`/`Strict` + `Secure`; prefer
-non-ambient auth for APIs; require a custom header for JSON APIs and lock down CORS.
+non-ambient auth for APIs; reject simple content types (`text/plain`, form, multipart) on JSON
+routes; use signed (session-bound) double-submit, not the naive form; require a custom header for JSON APIs and lock down CORS.
