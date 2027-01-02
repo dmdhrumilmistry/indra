@@ -79,6 +79,8 @@ pub struct App {
     pub engagements: crate::deck::engage::Store,
     /// What earlier reviews proved, per codebase, from triage and retests.
     pub lessons: crate::deck::lessons::Lessons,
+    /// What people decided about each finding: state, owner, ticket.
+    pub findings: crate::deck::api_findings::Store,
     /// Workflows that start by themselves: what their triggers remember.
     pub triggers: Arc<crate::deck::triggers::Triggers>,
 }
@@ -124,6 +126,8 @@ impl App {
         let enroll = crate::deck::enroll::Keys::open(&settings.data_dir);
         let engagements = crate::deck::engage::Store::open(&settings.data_dir);
         let lessons = crate::deck::lessons::Lessons::open(&settings.data_dir);
+        let findings =
+            crate::deck::api_findings::Store::open(settings.data_dir.join("findings.json"));
         let triggers = Arc::new(crate::deck::triggers::Triggers::open(&settings.data_dir));
         let data_dir = settings.data_dir.clone();
         let shared = config::Shared::new(settings);
@@ -149,6 +153,7 @@ impl App {
             enroll,
             engagements,
             lessons,
+            findings,
             triggers,
         })
     }
@@ -193,6 +198,8 @@ const PAGE_FILES: &[(&str, &str)] = &[
     ("reports.css", include_str!("../../ui/pages/reports.css")),
     ("checks.js", include_str!("../../ui/pages/checks.js")),
     ("checks.css", include_str!("../../ui/pages/checks.css")),
+    ("findings.js", include_str!("../../ui/pages/findings.js")),
+    ("findings.css", include_str!("../../ui/pages/findings.css")),
 ];
 const TERM_HTML: &str = include_str!("../../ui/term.html");
 const TERM_JS: &str = include_str!("../../ui/term.js");
@@ -5096,6 +5103,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::deck::api_deps::routes())
         .merge(crate::deck::api_reports::routes())
         .merge(crate::deck::api_checks::routes())
+        .merge(crate::deck::api_findings::routes())
         // Templates and automations (Viewer to read, Admin to change).
         .merge(crate::deck::templates::routes())
         // Webhook triggers: outside /api, so no console token; each
@@ -9033,6 +9041,7 @@ while True:
             "deps",
             "reports",
             "checks",
+            "findings",
         ] {
             for ext in ["js", "css"] {
                 let f = format!("/pages/{}.{}", p, ext);

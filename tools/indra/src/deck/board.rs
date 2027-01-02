@@ -549,9 +549,15 @@ fn apply(it: &mut Item, p: Patch) -> Result<()> {
 
 /// A connector with its token taken from the secret store. A secret can be
 /// scoped to a connector with the profile entry `connector:<name>`.
-fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>> {
+pub(crate) fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>> {
+    // The custom headers go by "header <name>", which no variable is called.
     let env: std::collections::BTreeMap<String, String> = [("TOKEN".to_string(), c.token.clone())]
         .into_iter()
+        .chain(
+            c.headers
+                .iter()
+                .map(|(k, v)| (format!("header {}", k), v.clone())),
+        )
         .collect();
     let scope = format!("connector:{}", c.name);
     let (resolved, _) = app
@@ -561,6 +567,13 @@ fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>> {
     Ok(Tracker {
         cfg: c,
         token: resolved["TOKEN"].clone(),
+        headers: resolved
+            .iter()
+            .filter_map(|(k, v)| {
+                k.strip_prefix("header ")
+                    .map(|n| (n.to_string(), v.clone()))
+            })
+            .collect(),
     })
 }
 
@@ -903,11 +916,13 @@ impl App {
     }
 }
 
-/// Settings a board view needs alongside the items.
+/// Settings a board view needs alongside the items: the trackers it can
+/// import from (a custom connector only creates tickets).
 pub fn connectors_view(s: &Settings) -> serde_json::Value {
     serde_json::json!(s
         .connectors
         .iter()
+        .filter(|c| c.kind != "custom")
         .map(|c| serde_json::json!({
             "name": c.name, "kind": c.kind, "project": c.project, "auto_run": c.auto_run,
             "poll_minutes": c.poll_minutes, "states": c.states, "profile": c.profile,

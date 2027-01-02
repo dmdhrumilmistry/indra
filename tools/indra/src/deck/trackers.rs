@@ -1,19 +1,23 @@
-//! Tracker connectors: Jira, GitHub Issues, ClickUp and Linear.
+//! Tracker connectors: Jira, GitHub Issues, ClickUp, Linear, and a custom one.
 //!
-//! A connector lists open items matching a filter, comments on one, and moves
-//! one to a named state. Requests go through the system `curl` (Linux, macOS
+//! A connector lists open items matching a filter, comments on one, moves one
+//! to a named state, creates tickets (for findings a team should fix) and
+//! says whether a ticket is done. A `custom` connector only creates tickets:
+//! it posts JSON, shaped by a template, to any address (ServiceNow, a chat
+//! webhook, an in-house tool). Requests go through the system `curl` (Linux, macOS
 //! and Windows 10+ ship it), so indra carries no TLS stack of its own; the
 //! request, credentials included, is passed on curl's stdin as a config file,
 //! never as arguments other processes could read.
 
 use crate::deck::config::ConnectorCfg;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-pub const KINDS: [&str; 4] = ["jira", "github", "clickup", "linear"];
+pub const KINDS: [&str; 5] = ["jira", "github", "clickup", "linear", "custom"];
 
 /// The most items one import reads, across pages.
 pub const MAX_ITEMS: usize = 500;
@@ -28,10 +32,165 @@ pub struct Remote {
     pub state: String,
 }
 
-/// A connector with its token resolved.
+/// A connector with its secrets resolved.
 pub struct Tracker<'a> {
     pub cfg: &'a ConnectorCfg,
     pub token: String,
+    /// The custom headers, their `secret:` references replaced.
+    pub headers: BTreeMap<String, String>,
+}
+
+/// A ticket to create. `body` is Markdown and never holds evidence, payloads
+/// or steps to exploit (see `publish::record`).
+#[derive(Debug, Clone, Default)]
+pub struct NewTicket {
+    pub title: String,
+    pub body: String,
+    /// critical | high | medium | low | info
+    pub severity: String,
+    pub labels: Vec<String>,
+    /// The finding's 12-hex fingerprint: how a second ticket is avoided.
+    pub fingerprint: String,
+    /// More values a custom connector's template can name.
+    pub fields: BTreeMap<String, String>,
+}
+
+/// Names a custom connector's template can use, besides `NewTicket::fields`.
+const TEMPLATE: [&str; 13] = [
+    "title",
+    "body",
+    "severity",
+    "priority",
+    "fingerprint",
+    "labels",
+    "project",
+    "team",
+    "finding",
+    "file",
+    "line",
+    "class",
+    "run",
+];
+
+/// The `{names}` in a template's string that it does not know.
+fn unknown_names(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(t) => {
+            for part in t.split('{').skip(1) {
+                if let Some((n, _)) = part.split_once('}') {
+                    let word = !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase());
+                    if word && !TEMPLATE.contains(&n) {
+                        out.push(n.to_string());
+                    }
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| unknown_names(x, out)),
+        Value::Object(o) => o.values().for_each(|x| unknown_names(x, out)),
+        _ => {}
+    }
+}
+
+/// Fill `{names}` inside the template's strings. Values go in as text after
+/// the template was parsed, so a quote in a title cannot break the JSON.
+fn fill(v: &Value, vars: &BTreeMap<String, String>) -> Value {
+    match v {
+        Value::String(t) => {
+            // One pass over the template, so a value that holds "{body}"
+            // itself is never expanded again.
+            let (mut out, mut rest) = (String::new(), t.as_str());
+            while let Some(i) = rest.find('{') {
+                out.push_str(&rest[..i]);
+                rest = &rest[i..];
+                let hit = rest
+                    .find('}')
+                    .and_then(|e| vars.get(&rest[1..e]).map(|x| (e, x)));
+                match hit {
+                    Some((e, x)) => {
+                        out.push_str(x);
+                        rest = &rest[e + 1..];
+                    }
+                    None => {
+                        out.push('{');
+                        rest = &rest[1..];
+                    }
+                }
+            }
+            out.push_str(rest);
+            Value::String(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| fill(x, vars)).collect()),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| (k.clone(), fill(x, vars))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// Check the options that matter for new tickets, and keep the custom ones
+/// to custom connectors.
+pub fn validate_ticket_options(c: &ConnectorCfg) -> Result<()> {
+    if c.labels.len() > 20 || c.labels.iter().any(|l| l.trim().is_empty() || l.len() > 50) {
+        return Err("labels: at most 20, each 1 to 50 characters".into());
+    }
+    if c.team.as_deref().is_some_and(|t| t.chars().count() > 80) {
+        return Err("team is longer than 80 characters".into());
+    }
+    if c.issue_type.is_some() && c.kind != "jira" {
+        return Err("issue_type is for Jira".into());
+    }
+    if c.kind != "custom" {
+        if !c.headers.is_empty() || c.body.is_some() || c.key_path.is_some() || c.url_path.is_some()
+        {
+            return Err(
+                "headers, body, key_path and url_path are for a custom connector (kind = \"custom\")"
+                    .into(),
+            );
+        }
+        return Ok(());
+    }
+    if c.url.as_deref().unwrap_or("").is_empty() {
+        return Err("a custom connector needs url: the address tickets are posted to".into());
+    }
+    if c.poll_minutes.is_some() || c.auto_run || c.query.is_some() || !c.states.is_empty() {
+        return Err(
+            "a custom connector only creates tickets: no query, poll_minutes, auto_run or states"
+                .into(),
+        );
+    }
+    for (k, v) in &c.headers {
+        let name_ok = !k.is_empty()
+            && k.len() <= 128
+            && k.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !name_ok || v.is_empty() || v.chars().any(char::is_control) {
+            return Err(format!("headers: '{}' is not a valid header", k));
+        }
+        if let Some(n) = crate::deck::secrets::reference(v) {
+            crate::deck::secrets::validate_name(n)?;
+        }
+    }
+    if let Some(b) = &c.body {
+        let v: Value = serde_json::from_str(b).map_err(|e| format!("body is not JSON: {}", e))?;
+        let mut bad = Vec::new();
+        unknown_names(&v, &mut bad);
+        if !bad.is_empty() {
+            return Err(format!(
+                "body: unknown name {{{}}}; use {}",
+                bad.join("}, {"),
+                TEMPLATE.map(|t| format!("{{{}}}", t)).join(", ")
+            ));
+        }
+    }
+    for p in [&c.key_path, &c.url_path].into_iter().flatten() {
+        if !p.starts_with('/') {
+            return Err(format!(
+                "'{}' is not a JSON pointer: start it with / (\"/result/number\")",
+                p
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Escape a value for a curl config file (a double-quoted string).
@@ -88,6 +247,21 @@ pub(crate) fn base64(input: &[u8]) -> String {
 /// One HTTP request through curl. The JSON response, or an error that
 /// names the status and the start of the body.
 async fn http(method: &str, url: &str, auth: &str, body: Option<&Value>) -> Result<Value> {
+    let auth = [("Authorization".to_string(), auth.to_string())];
+    let text = http_text(method, url, &auth, body).await?;
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|e| format!("{} {}: not JSON ({})", method, url, e))
+}
+
+/// The same with any headers, and the response as text.
+async fn http_text(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&Value>,
+) -> Result<String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(format!("not an http(s) URL: {}", url));
     }
@@ -98,10 +272,15 @@ async fn http(method: &str, url: &str, auth: &str, body: Option<&Value>) -> Resu
         quote(method),
         quote(url)
     ));
-    cfg.push_str(&format!(
-        "header = {}\n",
-        quote(&format!("Authorization: {}", auth))
-    ));
+    for (k, v) in headers {
+        if v.chars().any(char::is_control) {
+            return Err(format!(
+                "the value for the header {} has control characters",
+                k
+            ));
+        }
+        cfg.push_str(&format!("header = {}\n", quote(&format!("{}: {}", k, v))));
+    }
     cfg.push_str("header = \"Accept: application/json\"\nheader = \"User-Agent: indra\"\n");
     if let Some(b) = body {
         cfg.push_str("header = \"Content-Type: application/json\"\n");
@@ -145,10 +324,7 @@ async fn http(method: &str, url: &str, auth: &str, body: Option<&Value>) -> Resu
             snippet.trim()
         ));
     }
-    if body.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_str(body).map_err(|e| format!("{} {}: not JSON ({})", method, url, e))
+    Ok(body.to_string())
 }
 
 /// Text from an Atlassian Document Format value.
@@ -178,6 +354,101 @@ fn adf(text: &str) -> Value {
     json!({ "type": "doc", "version": 1, "content": text.split("\n\n").map(|p| json!({
         "type": "paragraph", "content": [{ "type": "text", "text": if p.is_empty() { " " } else { p } }]
     })).collect::<Vec<_>>() })
+}
+
+/// `**bold**` and `` `code` `` in one line, as Atlassian text nodes.
+fn adf_inline(line: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut push = |text: &str, mark: Option<&str>| {
+        if text.is_empty() {
+            return;
+        }
+        let mut n = json!({ "type": "text", "text": text });
+        if let Some(m) = mark {
+            n["marks"] = json!([{ "type": m }]);
+        }
+        out.push(n);
+    };
+    let mut rest = line;
+    while !rest.is_empty() {
+        let next = [("**", "strong"), ("`", "code")]
+            .into_iter()
+            .filter_map(|(d, m)| {
+                let a = rest.find(d)?;
+                let b = rest[a + d.len()..].find(d)?;
+                (b > 0).then_some((a, a + d.len(), a + d.len() + b, d.len(), m))
+            })
+            .min_by_key(|x| x.0);
+        match next {
+            Some((start, from, to, d, mark)) => {
+                push(&rest[..start], None);
+                push(&rest[from..to], Some(mark));
+                rest = &rest[to + d..];
+            }
+            None => {
+                push(rest, None);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The Markdown `publish::record` writes, as an Atlassian document: headings,
+/// rules, paragraphs, and the bold and code inside them.
+fn adf_markdown(text: &str) -> Value {
+    let mut content: Vec<Value> = Vec::new();
+    let mut para: Vec<Value> = Vec::new();
+    let close = |para: &mut Vec<Value>, content: &mut Vec<Value>| {
+        if !para.is_empty() {
+            content.push(json!({ "type": "paragraph", "content": std::mem::take(para) }));
+        }
+    };
+    for line in text.lines() {
+        let l = line.trim();
+        let hashes = l.chars().take_while(|c| *c == '#').count();
+        let heading = (1..=6).contains(&hashes) && l[hashes..].starts_with(' ');
+        if l.is_empty() || l == "---" || heading {
+            close(&mut para, &mut content);
+        }
+        if heading {
+            content.push(json!({ "type": "heading", "attrs": { "level": hashes }, "content": [{ "type": "text", "text": l[hashes..].trim() }] }));
+        } else if l == "---" {
+            content.push(json!({ "type": "rule" }));
+        } else if !l.is_empty() {
+            if !para.is_empty() {
+                para.push(json!({ "type": "hardBreak" }));
+            }
+            para.extend(adf_inline(l));
+        }
+    }
+    close(&mut para, &mut content);
+    json!({ "type": "doc", "version": 1, "content": content })
+}
+
+/// A label without what trackers refuse (spaces, in Jira).
+fn label(l: &str) -> String {
+    l.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// The address of a ticket, when it is a web address.
+fn web(u: String) -> String {
+    if u.starts_with("https://") || u.starts_with("http://") {
+        u
+    } else {
+        String::new()
+    }
+}
+
+/// The word, and Linear's and ClickUp's number, for a severity.
+fn priority(severity: &str) -> (&'static str, u8) {
+    match severity {
+        "critical" => ("Highest", 1),
+        "high" => ("High", 2),
+        "low" => ("Low", 4),
+        "info" => ("Lowest", 4),
+        _ => ("Medium", 3),
+    }
 }
 
 fn s(v: &Value, ptr: &str) -> String {
@@ -462,6 +733,7 @@ impl Tracker<'_> {
                     })
                     .collect())
             }
+            "custom" => Err("a custom connector only creates tickets: nothing to import".into()),
             k => Err(format!("unknown connector kind '{}'", k)),
         }
     }
@@ -512,6 +784,337 @@ impl Tracker<'_> {
             k => Err(format!("unknown connector kind '{}'", k)),
         }
         .map(|_| ())
+    }
+
+    /// Create a ticket.
+    pub async fn create(&self, t: &NewTicket) -> Result<Remote> {
+        let (b, p) = (self.base(), &self.cfg.project);
+        let mut labels: Vec<String> = t
+            .labels
+            .iter()
+            .chain(&self.cfg.labels)
+            .map(|l| label(l))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        labels.retain(|l| !l.is_empty() && seen.insert(l.clone()));
+        let (word, number) = priority(&t.severity);
+        let title: String = t.title.chars().take(250).collect();
+        let made = |key: String, url: String, state: String| Remote {
+            key,
+            title: title.clone(),
+            body: t.body.clone(),
+            url: web(url),
+            state,
+        };
+        match self.cfg.kind.as_str() {
+            "jira" => {
+                labels.push(format!("indra-fp-{}", t.fingerprint));
+                let mut fields = json!({
+                    "project": { "key": p },
+                    "summary": title,
+                    "description": adf_markdown(&t.body),
+                    "issuetype": { "name": self.cfg.issue_type.as_deref().unwrap_or("Bug") },
+                    "labels": labels,
+                    "priority": { "name": word },
+                });
+                // A project without a priority or labels field refuses them
+                // by name: leave out the one it names and try again.
+                loop {
+                    let r = http(
+                        "POST",
+                        &format!("{}/rest/api/3/issue", b),
+                        &self.auth(),
+                        Some(&json!({ "fields": fields })),
+                    )
+                    .await;
+                    match r {
+                        Ok(v) => {
+                            let key = s(&v, "/key");
+                            if key.is_empty() {
+                                return Err("Jira did not say which issue it created".into());
+                            }
+                            let url = format!("{}/browse/{}", b, key);
+                            return Ok(made(key, url, String::new()));
+                        }
+                        Err(e) => {
+                            let refused = ["priority", "labels"].into_iter().find(|f| {
+                                e.contains(" returned 400")
+                                    && e.contains(&format!("\"{}\":", f))
+                                    && fields.get(f).is_some()
+                            });
+                            match refused {
+                                Some(f) => {
+                                    fields.as_object_mut().map(|o| o.remove(f));
+                                }
+                                None => return Err(e),
+                            }
+                        }
+                    }
+                }
+            }
+            "github" => {
+                let v = http(
+                    "POST",
+                    &format!("{}/repos/{}/issues", b, p),
+                    &self.auth(),
+                    Some(&json!({ "title": title, "body": t.body, "labels": labels })),
+                )
+                .await?;
+                let key = v.get("number").map(|n| n.to_string()).unwrap_or_default();
+                if key.is_empty() {
+                    return Err("GitHub did not say which issue it created".into());
+                }
+                Ok(made(key, s(&v, "/html_url"), s(&v, "/state")))
+            }
+            "clickup" => {
+                let v = http(
+                    "POST",
+                    &format!("{}/api/v2/list/{}/task", b, encode(p)),
+                    &self.auth(),
+                    Some(&json!({ "name": title, "markdown_description": t.body, "tags": labels, "priority": number })),
+                )
+                .await?;
+                let key = s(&v, "/id");
+                if key.is_empty() {
+                    return Err("ClickUp did not say which task it created".into());
+                }
+                Ok(made(key, s(&v, "/url"), s(&v, "/status/status")))
+            }
+            "linear" => {
+                let d = self
+                    .linear(
+                        "query($key:String!){ teams(filter:{key:{eq:$key}}){ nodes{ id } } }",
+                        json!({ "key": p }),
+                    )
+                    .await?;
+                let team = s(&d, "/teams/nodes/0/id");
+                if team.is_empty() {
+                    return Err(format!("Linear has no team with the key {}", p));
+                }
+                let d = self
+                    .linear(
+                        "mutation($input:IssueCreateInput!){ issueCreate(input:$input){ success issue{ identifier url state{ name } } } }",
+                        json!({ "input": { "teamId": team, "title": title, "description": t.body, "priority": number } }),
+                    )
+                    .await?;
+                let key = s(&d, "/issueCreate/issue/identifier");
+                if key.is_empty() {
+                    return Err("Linear did not create the issue".into());
+                }
+                Ok(made(
+                    key,
+                    s(&d, "/issueCreate/issue/url"),
+                    s(&d, "/issueCreate/issue/state/name"),
+                ))
+            }
+            "custom" => {
+                let mut vars = t.fields.clone();
+                for (k, v) in [
+                    ("title", title.clone()),
+                    ("body", t.body.clone()),
+                    ("severity", t.severity.clone()),
+                    ("priority", word.to_string()),
+                    ("fingerprint", t.fingerprint.clone()),
+                    ("labels", labels.join(", ")),
+                    ("project", p.clone()),
+                    ("team", self.cfg.team.clone().unwrap_or_default()),
+                ] {
+                    vars.insert(k.into(), v);
+                }
+                // A name the finding has no value for is left empty.
+                for k in TEMPLATE {
+                    vars.entry(k.into()).or_default();
+                }
+                let body = match &self.cfg.body {
+                    Some(tpl) => fill(
+                        &serde_json::from_str(tpl)
+                            .map_err(|e| format!("the connector's body is not JSON: {}", e))?,
+                        &vars,
+                    ),
+                    None => {
+                        let mut v = json!(vars);
+                        v["labels"] = json!(labels);
+                        v["source"] = json!("indra");
+                        v
+                    }
+                };
+                let mut headers: Vec<(String, String)> = Vec::new();
+                if !self.token.is_empty() {
+                    headers.push(("Authorization".into(), format!("Bearer {}", self.token)));
+                }
+                headers.extend(self.headers.iter().map(|(k, v)| (k.clone(), v.clone())));
+                let text = http_text("POST", &b, &headers, Some(&body)).await?;
+                // Any reply will do ("ok" from a chat webhook): the key and
+                // the address only when it is JSON that has them.
+                let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                let at = |p: &Option<String>| {
+                    p.as_deref()
+                        .and_then(|p| v.pointer(p))
+                        .map(crate::findings::text)
+                        .unwrap_or_default()
+                };
+                let key: String = at(&self.cfg.key_path).chars().take(120).collect();
+                let key = if key.is_empty() { "sent".into() } else { key };
+                Ok(made(key, at(&self.cfg.url_path), String::new()))
+            }
+            k => Err(format!("unknown connector kind '{}'", k)),
+        }
+    }
+
+    /// The ticket that already exists for a finding, by its fingerprint. A
+    /// custom connector cannot be searched: none.
+    pub async fn find(&self, fingerprint: &str) -> Result<Option<Remote>> {
+        if fingerprint.len() < 8 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("not a fingerprint".into());
+        }
+        let (b, p) = (self.base(), &self.cfg.project);
+        let mark = format!("indra-fingerprint: {}", fingerprint);
+        match self.cfg.kind.as_str() {
+            "jira" => {
+                let jql = format!(
+                    "project = \"{}\" AND (labels = \"indra-fp-{}\" OR text ~ \"{}\") ORDER BY created DESC",
+                    p, fingerprint, fingerprint
+                );
+                let v = http(
+                    "GET",
+                    &format!(
+                        "{}/rest/api/3/search/jql?jql={}&fields=summary,status&maxResults=1",
+                        b,
+                        encode(&jql)
+                    ),
+                    &self.auth(),
+                    None,
+                )
+                .await?;
+                Ok(v.pointer("/issues/0").map(|i| {
+                    let key = s(i, "/key");
+                    Remote {
+                        url: web(format!("{}/browse/{}", b, key)),
+                        title: s(i, "/fields/summary"),
+                        body: String::new(),
+                        state: s(i, "/fields/status/name"),
+                        key,
+                    }
+                }))
+            }
+            "github" => {
+                let q = format!("\"{}\" in:body repo:{} is:issue", mark, p);
+                let v = http(
+                    "GET",
+                    &format!("{}/search/issues?per_page=1&q={}", b, encode(&q)),
+                    &self.auth(),
+                    None,
+                )
+                .await?;
+                Ok(v.pointer("/items/0").map(|i| Remote {
+                    key: i.get("number").map(|n| n.to_string()).unwrap_or_default(),
+                    title: s(i, "/title"),
+                    body: String::new(),
+                    url: web(s(i, "/html_url")),
+                    state: s(i, "/state"),
+                }))
+            }
+            "linear" => {
+                let d = self
+                    .linear(
+                        "query($filter:IssueFilter){ issues(first:1, filter:$filter){ nodes{ identifier title url state{ name } } } }",
+                        json!({ "filter": { "team": { "key": { "eq": p } }, "description": { "contains": mark } } }),
+                    )
+                    .await?;
+                Ok(d.pointer("/issues/nodes/0").map(|i| Remote {
+                    key: s(i, "/identifier"),
+                    title: s(i, "/title"),
+                    body: String::new(),
+                    url: web(s(i, "/url")),
+                    state: s(i, "/state/name"),
+                }))
+            }
+            // ClickUp has no text search: look through the list's open tasks.
+            "clickup" => Ok(self.list().await?.into_iter().find(|r| {
+                r.body.contains(&mark)
+                    // Markdown may come back with the dash escaped.
+                    || r.body.contains(&mark.replace('-', "\\-"))
+            })),
+            "custom" => Ok(None),
+            k => Err(format!("unknown connector kind '{}'", k)),
+        }
+    }
+
+    /// A ticket as it is now: its address, its state, and whether the
+    /// tracker counts that state as done.
+    pub async fn status(&self, key: &str) -> Result<(Remote, bool)> {
+        let b = self.base();
+        let (title, url, state, done) = match self.cfg.kind.as_str() {
+            "jira" => {
+                let v = http(
+                    "GET",
+                    &format!(
+                        "{}/rest/api/3/issue/{}?fields=summary,status",
+                        b,
+                        encode(key)
+                    ),
+                    &self.auth(),
+                    None,
+                )
+                .await?;
+                (
+                    s(&v, "/fields/summary"),
+                    format!("{}/browse/{}", b, key),
+                    s(&v, "/fields/status/name"),
+                    s(&v, "/fields/status/statusCategory/key") == "done",
+                )
+            }
+            "github" => {
+                let v = http(
+                    "GET",
+                    &format!("{}/repos/{}/issues/{}", b, self.cfg.project, encode(key)),
+                    &self.auth(),
+                    None,
+                )
+                .await?;
+                let st = s(&v, "/state");
+                let done = st == "closed";
+                (s(&v, "/title"), s(&v, "/html_url"), st, done)
+            }
+            "clickup" => {
+                let v = http(
+                    "GET",
+                    &format!("{}/api/v2/task/{}", b, encode(key)),
+                    &self.auth(),
+                    None,
+                )
+                .await?;
+                let done = ["done", "closed"].contains(&s(&v, "/status/type").as_str());
+                (s(&v, "/name"), s(&v, "/url"), s(&v, "/status/status"), done)
+            }
+            "linear" => {
+                let d = self
+                    .linear(
+                        "query($id:String!){ issue(id:$id){ title url state{ name type } } }",
+                        json!({ "id": key }),
+                    )
+                    .await?;
+                let done = ["completed", "canceled"].contains(&s(&d, "/issue/state/type").as_str());
+                (
+                    s(&d, "/issue/title"),
+                    s(&d, "/issue/url"),
+                    s(&d, "/issue/state/name"),
+                    done,
+                )
+            }
+            "custom" => return Err("a custom connector cannot be asked for a ticket".into()),
+            k => return Err(format!("unknown connector kind '{}'", k)),
+        };
+        Ok((
+            Remote {
+                key: key.to_string(),
+                title,
+                body: String::new(),
+                url: web(url),
+                state,
+            },
+            done,
+        ))
     }
 
     /// Move an item to a state, by its name in the tracker.
@@ -692,6 +1295,7 @@ mod tests {
             Tracker {
                 cfg: c,
                 token: "lin_api_k".into(),
+                headers: Default::default(),
             }
         }
         let gh = cfg("github", &url, "o/r", None);
@@ -733,6 +1337,172 @@ mod tests {
         assert!(log
             .iter()
             .any(|x| x["body"]["variables"]["input"]["stateId"] == "s-rev"));
+    }
+
+    #[test]
+    fn a_custom_body_is_filled_as_text() {
+        let vars: BTreeMap<String, String> = [("title", "a \"b\" {body}"), ("body", "B\nC")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let tpl = json!({ "t": "[{title}]", "n": [1, "{body}"], "x": "{nope} {", "{title}": true });
+        assert_eq!(
+            fill(&tpl, &vars),
+            json!({ "t": "[a \"b\" {body}]", "n": [1, "B\nC"], "x": "{nope} {", "{title}": true })
+        );
+    }
+
+    #[test]
+    fn markdown_for_jira() {
+        let d = adf_markdown("# Top\n\n**Where:** `a.py:7`\nsecond\n\n---\nend ** alone");
+        let kinds: Vec<&str> = d["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["heading", "paragraph", "rule", "paragraph"]);
+        let p = &d["content"][1]["content"];
+        assert_eq!(p[0]["marks"][0]["type"], "strong");
+        assert_eq!(p[2]["text"], "a.py:7");
+        assert_eq!(p[2]["marks"][0]["type"], "code");
+        assert_eq!(p[3]["type"], "hardBreak");
+        assert_eq!(d["content"][3]["content"][0]["text"], "end ** alone");
+        // Nothing Jira refuses: no empty text, whatever the input.
+        assert!(!adf_markdown("****\n\n``\n#\n")
+            .to_string()
+            .contains("\"text\":\"\""));
+    }
+
+    #[test]
+    fn ticket_options_are_checked() {
+        let c = |v: Value| -> std::result::Result<(), String> {
+            let mut b = json!({ "name": "c", "kind": "custom", "url": "https://x.example/h" });
+            for (k, x) in v.as_object().unwrap() {
+                b[k] = x.clone();
+            }
+            validate_ticket_options(&serde_json::from_value(b).unwrap())
+        };
+        assert!(c(json!({})).is_ok());
+        assert!(c(json!({ "headers": { "X-Key": "secret:k" }, "body": "{\"a\": \"{title}\"}", "key_path": "/id" })).is_ok());
+        for (bad, why) in [
+            (json!({ "url": "" }), "needs url"),
+            (json!({ "body": "{title}" }), "not JSON"),
+            (json!({ "body": "{\"a\": \"{titel}\"}" }), "{titel}"),
+            (json!({ "headers": { "X Y": "1" } }), "not a valid header"),
+            (
+                json!({ "headers": { "X": "a\r\nB: c" } }),
+                "not a valid header",
+            ),
+            (json!({ "key_path": "id" }), "JSON pointer"),
+            (json!({ "auto_run": true }), "only creates tickets"),
+            (json!({ "kind": "jira", "body": "{}" }), "custom connector"),
+            (json!({ "kind": "github", "issue_type": "Bug" }), "for Jira"),
+            (json!({ "labels": [" "] }), "labels"),
+        ] {
+            let e = c(bad.clone()).unwrap_err();
+            assert!(e.contains(why), "{}: {}", bad, e);
+        }
+    }
+
+    /// Creating, finding and following a ticket in each tracker.
+    #[tokio::test]
+    async fn tickets_in_every_tracker() {
+        if crate::deck::config::which("curl").is_none() {
+            return;
+        }
+        use axum::routing::{get, post};
+        use axum::Json;
+        let log: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+        let keep = |l: &std::sync::Arc<std::sync::Mutex<Vec<Value>>>| {
+            let l = l.clone();
+            move |v: &Value| l.lock().unwrap().push(v.clone())
+        };
+        let (j, g, c, li) = (keep(&log), keep(&log), keep(&log), keep(&log));
+        let app = axum::Router::new()
+            // A project without a priority field refuses it by name.
+            .route("/rest/api/3/issue", post(move |Json(b): Json<Value>| {
+                j(&b);
+                async move {
+                    if b["fields"]["priority"].is_null() {
+                        (axum::http::StatusCode::CREATED, Json(json!({ "key": "SEC-1" })))
+                    } else {
+                        (axum::http::StatusCode::BAD_REQUEST, Json(json!({ "errors": { "priority": "cannot be set" } })))
+                    }
+                }
+            }))
+            .route("/rest/api/3/search/jql", get(|| async { Json(json!({ "issues": [{ "key": "SEC-9", "fields": { "summary": "old", "status": { "name": "To Do" } } }] })) }))
+            .route("/rest/api/3/issue/SEC-1", get(|| async { Json(json!({ "fields": { "summary": "s", "status": { "name": "Shipped", "statusCategory": { "key": "done" } } } })) }))
+            .route("/repos/o/r/issues", post(move |Json(b): Json<Value>| {
+                g(&b);
+                async { Json(json!({ "number": 5, "html_url": "https://g.example/5", "state": "open" })) }
+            }))
+            .route("/search/issues", get(|| async { Json(json!({ "items": [] })) }))
+            .route("/repos/o/r/issues/5", get(|| async { Json(json!({ "title": "t", "html_url": "javascript:x", "state": "closed" })) }))
+            .route("/api/v2/list/L1/task", post(move |Json(b): Json<Value>| {
+                c(&b);
+                async { Json(json!({ "id": "86a", "url": "https://c.example/86a", "status": { "status": "to do" } })) }
+            }).get(|| async { Json(json!({ "last_page": true, "tasks": [{ "id": "86z", "name": "n", "text_content": "x indra-fingerprint: 0123456789ab", "status": { "status": "open" } }] })) }))
+            .route("/api/v2/task/86a", get(|| async { Json(json!({ "name": "n", "url": "", "status": { "status": "complete", "type": "closed" } })) }))
+            .route("/graphql", post(move |Json(b): Json<Value>| {
+                li(&b);
+                let q = b["query"].as_str().unwrap().to_string();
+                async move {
+                    Json(json!({ "data": if q.contains("teams(") {
+                        json!({ "teams": { "nodes": [{ "id": "team-1" }] } })
+                    } else if q.contains("issueCreate") {
+                        json!({ "issueCreate": { "success": true, "issue": { "identifier": "ENG-7", "url": "https://l.example/7", "state": { "name": "Todo" } } } })
+                    } else if q.contains("issues(") {
+                        json!({ "issues": { "nodes": [] } })
+                    } else {
+                        json!({ "issue": { "title": "t", "url": "", "state": { "name": "Done", "type": "completed" } } })
+                    } }))
+                }
+            }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let t = NewTicket {
+            title: "[HIGH] sqli: x".into(),
+            body: "**Where:** a.py".into(),
+            severity: "high".into(),
+            labels: vec!["security".into(), "two words".into(), "security".into()],
+            fingerprint: "0123456789ab".into(),
+            ..Default::default()
+        };
+        for (kind, project, key, state, found) in [
+            ("jira", "SEC", "SEC-1", "Shipped", Some("SEC-9")),
+            ("github", "o/r", "5", "closed", None),
+            ("clickup", "L1", "86a", "complete", Some("86z")),
+            ("linear", "ENG", "ENG-7", "Done", None),
+        ] {
+            let c = cfg(kind, &url, project, None);
+            let tr = Tracker {
+                cfg: &c,
+                token: "k".into(),
+                headers: Default::default(),
+            };
+            assert_eq!(tr.create(&t).await.unwrap().key, key, "{}", kind);
+            let (r, done) = tr.status(key).await.unwrap();
+            assert_eq!((r.state.as_str(), done), (state, true), "{}", kind);
+            assert!(!r.url.starts_with("javascript"), "{}", kind);
+            let f = tr.find("0123456789ab").await.unwrap();
+            assert_eq!(f.map(|r| r.key).as_deref(), found, "{}", kind);
+            assert!(tr.find("x\" OR 1").await.is_err());
+        }
+        let log = log.lock().unwrap();
+        // Jira: once with the priority, once without.
+        assert_eq!(log[0]["fields"]["priority"]["name"], "High");
+        assert!(log[1]["fields"]["priority"].is_null());
+        assert_eq!(
+            log[1]["fields"]["labels"],
+            json!(["security", "two-words", "indra-fp-0123456789ab"])
+        );
+        assert_eq!(log[2]["body"], "**Where:** a.py");
+        assert_eq!(log[3]["priority"], 2);
+        assert!(log
+            .iter()
+            .any(|b| b["variables"]["input"]["teamId"] == "team-1"));
     }
 
     #[test]

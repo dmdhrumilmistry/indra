@@ -6,6 +6,7 @@ pub mod api_autopilot;
 pub mod api_checks;
 pub mod api_deps;
 pub mod api_detect;
+pub mod api_findings;
 pub mod api_reports;
 pub mod api_soc;
 pub mod api_util;

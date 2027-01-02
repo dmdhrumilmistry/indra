@@ -56,7 +56,7 @@
     var body = h("div", { class: "rp-body" });
     m.appendChild(bar);
     m.appendChild(h("p", { class: "muted small rp-runs" }, "Security review runs keep their own reports (",
-      h("code", { text: ".security-harness/run-*/reports/" }), "): open them on the ", h("a", { href: "#/runs", text: "Runs page" }), "."));
+      h("code", { text: ".security-harness/run-*/reports/" }), "): open them on ", h("a", { href: "#/runs", text: "Review runs" }), "."));
     m.appendChild(body);
     bar.appendChild(ui.targetPicker(function (i) {
       body.textContent = "";
