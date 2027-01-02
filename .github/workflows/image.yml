@@ -1,0 +1,86 @@
+name: image
+
+# The container image ghcr.io/<owner>/indra:<version> of a published release,
+# for Intel and ARM, made from the release's own Linux binaries (checked
+# against its SHA256SUMS). release.yml calls this at the end of a release. To
+# publish the image of an existing release again: Actions > image > Run
+# workflow with its version.
+#
+# Needs no secret: the workflow's own token may write packages. No emulation:
+# each half is built on a runner of its kind.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "An existing release, without the v (e.g. 0.25.0)."
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, arch: arm64, target: aarch64-unknown-linux-musl }
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The released binary
+        run: |
+          export GH_REPO="$GITHUB_REPOSITORY"
+          mkdir bin && cd bin
+          gh release download "v$VERSION" --pattern "indra-$TARGET" --pattern SHA256SUMS
+          grep " indra-$TARGET\$" SHA256SUMS | sha256sum --check --strict
+          mv "indra-$TARGET" "indra-linux-$ARCH"
+      - name: Build, try and push
+        run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          docker build --build-context binary=bin \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --tag "$image:$VERSION-$ARCH" .
+          test "$(docker run --rm "$image:$VERSION-$ARCH" --version)" = "indra $VERSION"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$VERSION-$ARCH"
+
+  publish:
+    name: image tags
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: One name for both
+        run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags="--tag $image:$VERSION"
+          # `latest` follows the repository's Latest release.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION" ]; then
+            tags="$tags --tag $image:latest"
+          fi
+          # shellcheck disable=SC2086
+          docker buildx imagetools create $tags "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          docker buildx imagetools inspect "$image:$VERSION"
