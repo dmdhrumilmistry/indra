@@ -216,7 +216,13 @@ async fn serve(
     open: bool,
     editing: Editing,
 ) -> Result<(), String> {
-    let token = match token.filter(|t| !t.is_empty()) {
+    let token = token.filter(|t| !t.is_empty());
+    // A token the user chose stays out of logs (a container's, a service's).
+    let hide_token = token.is_some() && {
+        use std::io::IsTerminal;
+        !std::io::stdout().is_terminal()
+    };
+    let token = match token {
         Some(t) if t.len() < 16 => return Err("--token must be at least 16 characters".into()),
         Some(t) => t,
         None => new_token()?,
@@ -356,6 +362,12 @@ async fn serve(
             base_url
         );
         base_url.clone()
+    } else if hide_token {
+        println!(
+            "\nOpen: {}?token=YOUR_TOKEN\n(the token you set is the password; `indra user add NAME` switches to sign-in with users and roles)",
+            base_url
+        );
+        url
     } else {
         println!(
             "\nOpen: {}\n(the token in this URL is the password; keep it private. `indra user add NAME` switches to sign-in with users and roles)",

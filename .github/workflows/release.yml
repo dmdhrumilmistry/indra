@@ -2,8 +2,9 @@ name: release
 
 # Releases the indra CLI: Actions > release > Run workflow with a version (or
 # a pushed v<version> tag) tests it on Linux, macOS and Windows, publishes the
-# prebuilt binaries to a GitHub release v<version>, marks it Latest, and
-# publishes the crate to crates.io when the CARGO_REGISTRY_TOKEN secret is set.
+# prebuilt binaries to a GitHub release v<version>, marks it Latest, pushes the
+# container image to ghcr.io, and publishes the crate to crates.io when the
+# CARGO_REGISTRY_TOKEN secret is set.
 # Run it with "latest" instead to only mark an existing release Latest, or
 # "notes" to only rewrite existing releases' notes from CHANGELOG.md. Each
 # release page starts with its version's section of CHANGELOG.md.
@@ -187,6 +188,52 @@ jobs:
           # Complete now: publish the draft as the repository's Latest release
           # (until here nobody could see it, so nobody got a half-uploaded one).
           gh release edit "$TAG" --draft=false --latest
+
+  # The container image, from the binaries just published (checked against
+  # SHA256SUMS), for Intel and ARM: ghcr.io/<owner>/indra:<version> and latest.
+  # Needs no secret: the workflow's own token may write packages.
+  image:
+    name: container image
+    if: inputs.latest == '' && inputs.notes == ''
+    needs: checksums
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: .
+    env:
+      TAG: ${{ inputs.release != '' && format('v{0}', inputs.release) || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The released Linux binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export GH_REPO="$GITHUB_REPOSITORY"
+          mkdir bin && cd bin
+          gh release download "$TAG" --pattern 'indra-*-linux-musl' --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          mv indra-x86_64-unknown-linux-musl indra-linux-amd64
+          mv indra-aarch64-unknown-linux-musl indra-linux-arm64
+      - name: Build and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          # The arm64 half installs its packages under emulation.
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user-static
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --build-context binary=bin \
+            --label "org.opencontainers.image.version=${TAG#v}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image:${TAG#v}" --tag "$image:latest" .
+          docker buildx imagetools inspect "$image:${TAG#v}"
 
   # The crate on crates.io, once the release is complete. Needs the
   # CARGO_REGISTRY_TOKEN repository secret (a crates.io API token with the

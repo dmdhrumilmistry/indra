@@ -1,0 +1,4 @@
+# Only the crate goes into the image.
+*
+!tools/indra
+tools/indra/target

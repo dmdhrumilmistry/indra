@@ -3,7 +3,7 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
-## Unreleased
+## v0.25.0
 
 A new console: less on the screen, everything one or two clicks away, and findings you can follow
 until they are fixed.
@@ -45,6 +45,17 @@ until they are fixed.
 - A run's page has tabs, the Settings sections are in groups, a connector's form asks only what its tracker
   needs, and everything works on a phone.
 - Old addresses (`#/runs`, `#/settings/...`) still work. Renamed: Status is **Live**, Results is **Review runs**.
+
+### Docker, Kubernetes and Helm
+
+- The image `ghcr.io/dmdhrumilmistry/indra`, for Intel and ARM, with every release:
+  `docker run --rm -p 127.0.0.1:7878:7878 -v indra:/data ghcr.io/dmdhrumilmistry/indra`.
+- A [Kubernetes file](https://github.com/dmdhrumilmistry/indra/blob/main/deploy/kubernetes/indra.yaml), and a chart in
+  [helm-charts](https://github.com/dmdhrumilmistry/helm-charts/tree/main/indra).
+- `indra serve` no longer writes a token you chose yourself into a log (it still prints it in a terminal).
+
+Versions 0.22.0 to 0.24.0 had no release of their own: this one has their changes too. They are in the
+[changelog](https://github.com/dmdhrumilmistry/indra/blob/main/CHANGELOG.md).
 
 ## v0.24.0
 

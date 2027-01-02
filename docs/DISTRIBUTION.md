@@ -159,7 +159,8 @@ make some of these unnecessary.
 The CLI is released as `v<version>` (releases up to 0.6.0 were `indra-v<version>`; the
 installers and `indra update` understand both):
 
-1. Set `version` in `tools/indra/Cargo.toml` (CI refuses a release that does not match it).
+1. Set `version` in `tools/indra/Cargo.toml` (CI refuses a release that does not match it) and the
+   image's version in `deploy/kubernetes/indra.yaml`.
 2. Merge, then either run **Actions > release > Run workflow** on `main` with the version
    (`0.7.0`), which creates the tag and the release on that commit, or push a tag yourself:
    `git tag v0.7.0 && git push origin v0.7.0`.
@@ -167,7 +168,9 @@ installers and `indra update` understand both):
    static, macOS Apple silicon and Intel, Windows x86_64), uploads each with its `.sha256`, then
    adds `SHA256SUMS`, `install.sh` and `install.ps1` to the release, and only then marks it the
    repository's **Latest** release (it is created as not-latest, so a half-uploaded release never
-   is). Last, it publishes the crate to crates.io (`cargo install indra`) with the
+   is). Then it puts the two Linux binaries into the container image
+   `ghcr.io/dmdhrumilmistry/indra:<version>` (and `latest`). Last, it publishes the crate to
+   crates.io (`cargo install indra`) with the
    `CARGO_REGISTRY_TOKEN` repository secret (a crates.io API token with the publish-new and
    publish-update scopes); without the secret it says so and skips it, and a version already on
    crates.io is left alone.
@@ -179,3 +182,6 @@ installers and `indra update` understand both):
 4. Check the one-liners against it:
    `curl -fsSL https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.sh | sh`
    and, on Windows, `irm https://raw.githubusercontent.com/dmdhrumilmistry/indra/main/install.ps1 | iex`.
+5. Release the Helm chart: in [helm-charts](https://github.com/dmdhrumilmistry/helm-charts), set
+   `appVersion` in `indra/Chart.yaml` to the new version, raise the chart's `version`, and follow
+   "Releasing a chart" in its README. Do this after the image is there.
