@@ -15,8 +15,8 @@
 //! A finding is one fingerprint in one codebase, however many runs report it.
 //! Its state is `new`, `confirmed`, `fixing`, `verify` or `closed` (with a
 //! resolution: fixed, false-positive, accepted-risk, duplicate). People move
-//! it; what the console keeps about it lives in `findings.json` in the data
-//! folder, never in the run, whose evidence stays as it was written. The one
+//! it; that is kept in the database (`db.rs`), never in the run, whose evidence
+//! stays as it was written. The one
 //! exception is calling something a false alarm (or taking that back), which
 //! is the run page's triage: it changes the finding's status in the run and
 //! records the lesson, so the next review knows.
@@ -32,6 +32,7 @@
 
 use crate::deck::api_util::{self, bad, internal, not_found, ApiError, ApiResult, App};
 use crate::deck::config::Harness;
+use crate::deck::db::{self, Db};
 use crate::deck::trackers::{key_from, one_way, NewTicket};
 use crate::findings::{field, fingerprint};
 use crate::mem::time::{format_unix, now_iso};
@@ -39,12 +40,13 @@ use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 pub const STATES: [&str; 5] = ["new", "confirmed", "fixing", "verify", "closed"];
@@ -53,6 +55,8 @@ pub const RESOLUTIONS: [&str; 4] = ["fixed", "false-positive", "accepted-risk", 
 const RUNS_MAX: usize = 400;
 /// The most read of one findings file.
 const FILE_CAP: u64 = 16 << 20;
+/// The most related findings shown with one.
+const RELATED_MAX: usize = 8;
 /// The most findings one request changes, and the most tickets it creates.
 const UPDATE_MAX: usize = 500;
 const TICKETS_MAX: usize = 25;
@@ -126,77 +130,62 @@ pub struct Record {
     pub events: Vec<Event>,
 }
 
-/// `findings.json` in the data folder. The console and `indra mcp` may both
-/// have it open: it is read again when it changed, and locked while one of
-/// them writes it.
+/// What is kept about the findings, in `indra.db` (see `db.rs`). The console
+/// and `indra mcp` may both have it open.
 pub struct Store {
-    path: PathBuf,
-    data: Mutex<Kept>,
+    db: Arc<Db>,
+    data_dir: PathBuf,
     /// One request creates tickets at a time, so a double click does not
     /// create two.
     creating: tokio::sync::Mutex<()>,
 }
 
-/// The records, and the file's size and time when they were read.
-#[derive(Default)]
-struct Kept {
-    stamp: Option<(u64, SystemTime)>,
-    records: BTreeMap<String, Record>,
+/// The kind of the rows with a [`Record`], by finding.
+const KEPT: &str = "finding";
+
+fn node_id(finding: &str) -> String {
+    format!("finding:{}", finding)
+}
+
+/// Save a record, and say in the graph who has the finding and which ticket
+/// is about it.
+fn keep(t: &Connection, id: &str, r: &Record) -> Result<(), String> {
+    let body = serde_json::to_string(r).map_err(|e| e.to_string())?;
+    db::put(t, KEPT, id, 0, &body)?;
+    let me = node_id(id);
+    db::unlink(t, &me, "owned_by")?;
+    db::unlink(t, &me, "tracked_by")?;
+    if !r.owner.is_empty() {
+        let team = format!("team:{}", r.owner);
+        db::node(t, &team, "team", &r.owner, &json!({}))?;
+        db::link(t, &me, "owned_by", &team, &json!({}))?;
+    }
+    if let Some(k) = &r.ticket {
+        let ticket = format!("ticket:{}:{}", k.connector, k.key);
+        db::node(t, &ticket, "ticket", &k.key, &json!(k))?;
+        db::link(t, &me, "tracked_by", &ticket, &json!({}))?;
+    }
+    Ok(())
+}
+
+/// A record from the `findings.json` of an older indra.
+pub(crate) fn import(t: &Connection, id: &str, r: Value) -> Result<(), String> {
+    match serde_json::from_value::<Record>(r) {
+        Ok(r) => keep(t, id, &r),
+        Err(e) => {
+            eprintln!("indra: findings.json: {} is left out: {}", id, e);
+            Ok(())
+        }
+    }
 }
 
 impl Store {
-    pub fn open(path: PathBuf) -> Store {
-        let s = Store {
-            path,
-            data: Mutex::default(),
+    pub fn open(db: Arc<Db>, data_dir: PathBuf) -> Store {
+        Store {
+            db,
+            data_dir,
             creating: tokio::sync::Mutex::new(()),
-        };
-        drop(s.fresh());
-        s
-    }
-
-    fn stamp(&self) -> Option<(u64, SystemTime)> {
-        let m = std::fs::metadata(&self.path).ok()?;
-        Some((m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
-    }
-
-    /// The records as the file has them now.
-    fn fresh(&self) -> std::sync::MutexGuard<'_, Kept> {
-        let mut d = self.data.lock().unwrap();
-        let stamp = self.stamp();
-        if stamp.is_none() || stamp == d.stamp {
-            return d;
         }
-        if let Ok(t) = std::fs::read_to_string(&self.path) {
-            d.records = serde_json::from_str(&t).unwrap_or_else(|e| {
-                // Never write over what could not be read: keep a copy.
-                let kept = self.path.with_extension("json.unreadable");
-                eprintln!(
-                    "indra: {} cannot be read ({}); kept as {}",
-                    self.path.display(),
-                    e,
-                    kept.display()
-                );
-                let _ = std::fs::rename(&self.path, kept);
-                BTreeMap::new()
-            });
-            d.stamp = stamp;
-        }
-        d
-    }
-
-    /// A lock other processes see, held until the file is dropped.
-    fn lock_file(&self, name: &str) -> Result<std::fs::File, String> {
-        let p = self.path.with_file_name(name);
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d).map_err(|e| format!("{}: {}", d.display(), e))?;
-        }
-        std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&p)
-            .map_err(|e| format!("{}: {}", p.display(), e))
     }
 
     /// Held while tickets are created, here or by another indra.
@@ -204,41 +193,54 @@ impl Store {
         &self,
     ) -> Result<(tokio::sync::MutexGuard<'_, ()>, std::fs::File), String> {
         let one = self.creating.lock().await;
-        let f = self.lock_file("findings-tickets.lock")?;
+        let p = self.data_dir.join("findings-tickets.lock");
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&p)
+            .map_err(|e| format!("{}: {}", p.display(), e))?;
         f.try_lock().map_err(|_| {
             "another indra on this computer is creating tickets: try again in a moment".to_string()
         })?;
         Ok((one, f))
     }
 
-    fn get(&self, id: &str) -> Record {
-        self.fresh().records.get(id).cloned().unwrap_or_default()
+    fn get(&self, id: &str) -> ApiResult<Record> {
+        let text = self.db.read(|c| db::get(c, KEPT, id)).map_err(internal)?;
+        match text {
+            None => Ok(Record::default()),
+            Some(t) => serde_json::from_str(&t).map_err(|e| internal(format!("{}: {}", id, e))),
+        }
     }
 
-    fn all(&self) -> BTreeMap<String, Record> {
-        self.fresh().records.clone()
+    fn all(&self) -> ApiResult<HashMap<String, Record>> {
+        let rows = self.db.read(|c| db::rows(c, KEPT)).map_err(internal)?;
+        rows.into_iter()
+            .map(|(id, t)| match serde_json::from_str(&t) {
+                Ok(r) => Ok((id, r)),
+                Err(e) => Err(internal(format!("{}: {}", id, e))),
+            })
+            .collect()
     }
 
     /// Change one record and save. Nothing changes when saving fails.
     fn edit(&self, id: &str, f: impl FnOnce(&mut Record)) -> ApiResult<Record> {
-        let lock = self.lock_file("findings.lock").map_err(internal)?;
-        lock.lock().map_err(|e| internal(e.to_string()))?;
-        let mut d = self.fresh();
-        let mut next = d.records.clone();
-        let r = next.entry(id.to_string()).or_default();
-        f(r);
-        let n = r.events.len();
-        if n > 200 {
-            r.events.drain(..n - 200);
-        }
-        let out = r.clone();
-        let text = serde_json::to_string_pretty(&next).map_err(|e| internal(e.to_string()))?;
-        crate::deck::confedit::write_atomic(&self.path, &text).map_err(internal)?;
-        *d = Kept {
-            stamp: self.stamp(),
-            records: next,
-        };
-        Ok(out)
+        self.db
+            .write(|t| {
+                let mut r: Record = match db::get(t, KEPT, id)? {
+                    Some(b) => serde_json::from_str(&b).map_err(|e| format!("{}: {}", id, e))?,
+                    None => Record::default(),
+                };
+                f(&mut r);
+                let n = r.events.len();
+                if n > 200 {
+                    r.events.drain(..n - 200);
+                }
+                keep(t, id, &r)?;
+                Ok(r)
+            })
+            .map_err(internal)
     }
 }
 
@@ -254,6 +256,8 @@ struct Seen {
     /// Its line in the file, and whether that file is `verified.jsonl`.
     index: usize,
     verified: bool,
+    /// The run's folder was deleted: only the database has it.
+    gone: bool,
     finding: Value,
 }
 
@@ -268,41 +272,36 @@ struct Group {
     missing: bool,
 }
 
-type Parsed = Arc<Vec<(usize, Value)>>;
-/// What a file held when it had this size and this time.
-type Cached = (u64, SystemTime, Parsed);
-static CACHE: LazyLock<Mutex<HashMap<PathBuf, Cached>>> = LazyLock::new(Default::default);
-
 /// The findings in one file, with their line numbers (blank lines not
-/// counted, as the run page counts them). Read again only when it changed.
-fn parse(p: &Path) -> Option<Parsed> {
-    let m = std::fs::metadata(p).ok()?;
-    if m.len() > FILE_CAP {
+/// counted, as the run page counts them).
+fn parse(p: &Path) -> Option<Vec<(usize, Value)>> {
+    if std::fs::metadata(p).ok()?.len() > FILE_CAP {
         return None;
     }
-    let stamp = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    if let Some((len, at, v)) = CACHE.lock().unwrap().get(p) {
-        if *len == m.len() && *at == stamp {
-            return Some(v.clone());
-        }
-    }
     let text = std::fs::read_to_string(p).ok()?;
-    let list: Vec<(usize, Value)> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .enumerate()
-        .filter_map(|(i, l)| Some((i, serde_json::from_str::<Value>(l).ok()?)))
-        // Other harnesses write other results: only what looks like a finding.
-        .filter(|(_, v)| v.is_object() && !field(v, "severity").is_empty())
-        .filter(|(_, v)| !field(v, "title").is_empty() || !field(v, "file").is_empty())
-        .collect();
-    let v = Arc::new(list);
-    let mut c = CACHE.lock().unwrap();
-    if c.len() > 4000 {
-        c.clear();
-    }
-    c.insert(p.to_path_buf(), (m.len(), stamp, v.clone()));
-    Some(v)
+    Some(
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .enumerate()
+            .filter_map(|(i, l)| Some((i, serde_json::from_str::<Value>(l).ok()?)))
+            // Other harnesses write other results: only what looks like a finding.
+            .filter(|(_, v)| v.is_object() && !field(v, "severity").is_empty())
+            .filter(|(_, v)| !field(v, "title").is_empty() || !field(v, "file").is_empty())
+            .collect(),
+    )
+}
+
+/// A file's size and time: it is read again only when they change.
+fn stamp(p: &Path) -> String {
+    let Ok(m) = std::fs::metadata(p) else {
+        return "-".into();
+    };
+    let at = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    format!("{}.{}", m.len(), at.as_nanos())
 }
 
 /// Seconds since 1970 from a run's name (`run-20261231-101500`), which stays
@@ -362,10 +361,109 @@ fn group_id(target: &str, fp: &str) -> String {
     format!("{}-{}", fp, t)
 }
 
+/// One run, as the database has it.
+#[derive(Clone, Serialize, Deserialize)]
+struct Run {
+    harness: String,
+    key: String,
+    name: String,
+    when: u64,
+    dir: PathBuf,
+    /// The codebase it looked at.
+    target: String,
+    /// It has a `verified.jsonl`.
+    verified: bool,
+    /// A full review: what it does not report is probably gone.
+    full: bool,
+    /// Its files when they were read.
+    stamp: String,
+}
+
+fn run_id(harness: &str, dir: &Path) -> String {
+    format!("run:{}:{}", harness, dir.display())
+}
+
+/// Read one run's files into the graph: what it found, and where.
+fn read_run(t: &Connection, r: &Run, file: &Path) -> Result<(), String> {
+    // Too big, or being replaced right now: keep what there is.
+    let Some(list) = parse(file) else {
+        return Ok(());
+    };
+    let retests = crate::deck::retest::latest(&r.dir);
+    let me = run_id(&r.harness, &r.dir);
+    let project = format!("project:{}", r.target);
+    let name = Path::new(&r.target)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| r.target.clone());
+    let none = json!({});
+    db::node(t, &me, "run", &r.name, &json!(r))?;
+    db::node(t, &project, "project", &name, &none)?;
+    db::link(t, &me, "of", &project, &none)?;
+    // It may report less than when it was read before.
+    t.execute(
+        "DELETE FROM edge WHERE dst = ?1 AND rel = 'found_in'",
+        [&me],
+    )
+    .map_err(db::er)?;
+    let mut here = HashSet::new();
+    for (index, f) in &list {
+        let fp = fingerprint(f);
+        if !here.insert(fp.clone()) {
+            continue;
+        }
+        let id = node_id(&group_id(&r.target, &fp));
+        let class = field(f, "class").to_lowercase();
+        let path = field(f, "file");
+        let about = json!({ "fingerprint": fp, "target": r.target, "severity": field(f, "severity").to_lowercase() });
+        db::node(t, &id, "finding", &field(f, "title"), &about)?;
+        db::link(
+            t,
+            &id,
+            "found_in",
+            &me,
+            &json!({ "index": index, "finding": f, "retest": retests.get(&fp) }),
+        )?;
+        db::link(t, &id, "of", &project, &none)?;
+        for (rel, kind, node, label) in [
+            ("is_a", "class", format!("class:{}", class), &class),
+            ("in", "file", format!("file:{}:{}", r.target, path), &path),
+        ] {
+            db::unlink(t, &id, rel)?;
+            if !label.is_empty() {
+                db::node(t, &node, kind, label, &none)?;
+                db::link(t, &id, rel, &node, &none)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The harness's runs in the database, newest first.
+fn runs_of(c: &Connection, harness: &str) -> Result<Vec<Run>, String> {
+    let mut q = c
+        .prepare_cached("SELECT props FROM node WHERE kind = 'run'")
+        .map_err(db::er)?;
+    let rows = q.query_map([], |r| r.get::<_, String>(0)).map_err(db::er)?;
+    let mut out = vec![];
+    for r in rows {
+        let r: Run = serde_json::from_str(&r.map_err(db::er)?).map_err(|e| e.to_string())?;
+        if r.harness == harness {
+            out.push(r);
+        }
+    }
+    out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| b.name.cmp(&a.name)));
+    Ok(out)
+}
+
 /// Every finding of the harness's runs, once. Also how many runs have
 /// findings, and how many older runs were left out.
-fn collect(h: &Harness, data_dir: &Path) -> (Vec<Group>, usize, usize) {
-    let mut runs: Vec<(u64, String, String, PathBuf, PathBuf, bool)> = run_dirs(h, data_dir)
+///
+/// The runs' folders are where agents write; whatever is new or changed there
+/// goes into the database first, and the answer comes from the database. So a
+/// finding stays when somebody deletes the run's folder.
+fn collect(h: &Harness, db: &Db, data_dir: &Path) -> Result<(Vec<Group>, usize, usize), String> {
+    let mut on_disk: Vec<(Run, PathBuf)> = run_dirs(h, data_dir)
         .into_iter()
         .filter_map(|(key, dir)| {
             let file = h
@@ -375,36 +473,97 @@ fn collect(h: &Harness, data_dir: &Path) -> (Vec<Group>, usize, usize) {
                 .find(|p| p.is_file())?;
             let name = dir.file_name()?.to_string_lossy().into_owned();
             let verified = file.file_name().is_some_and(|n| n == "verified.jsonl");
-            Some((run_time(&name, &file), key, name, dir, file, verified))
+            let imported = dir.join("import.json").is_file();
+            let r = Run {
+                harness: h.name.clone(),
+                key,
+                when: run_time(&name, &file),
+                target: crate::deck::lessons::target_of(&dir),
+                verified,
+                full: verified && name.starts_with("run-") && !imported,
+                stamp: format!("{} {}", stamp(&file), stamp(&dir.join("retests.jsonl"))),
+                name,
+                dir,
+            };
+            Some((r, file))
         })
         .collect();
-    runs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.2.cmp(&a.2)));
-    let left_out = runs.len().saturating_sub(RUNS_MAX);
-    runs.truncate(RUNS_MAX);
+    on_disk.sort_by(|a, b| {
+        b.0.when
+            .cmp(&a.0.when)
+            .then_with(|| b.0.name.cmp(&a.0.name))
+    });
+    let known: HashMap<PathBuf, Value> = db
+        .read(|c| runs_of(c, &h.name))?
+        .into_iter()
+        .map(|r| (r.dir.clone(), json!(r)))
+        .collect();
+    let news: Vec<&(Run, PathBuf)> = on_disk
+        .iter()
+        .take(RUNS_MAX)
+        .filter(|(r, _)| known.get(&r.dir) != Some(&json!(r)))
+        .collect();
+    if !news.is_empty() {
+        db.write(|t| news.iter().try_for_each(|(r, file)| read_run(t, r, file)))?;
+    }
+
+    // A deleted run still counts while its project is one of the harness's.
+    let here: HashSet<&PathBuf> = on_disk.iter().map(|(r, _)| &r.dir).collect();
+    let targets: HashSet<String> = h
+        .targets
+        .iter()
+        .map(|t| crate::deck::lessons::target_key(&t.display().to_string()))
+        .collect();
+    let found = db.read(|c| {
+        let mut runs = runs_of(c, &h.name)?;
+        runs.retain(|r| {
+            here.contains(&r.dir)
+                || (!r.dir.exists() && (r.key.starts_with("n:") || targets.contains(&r.target)))
+        });
+        let gone = runs.iter().filter(|r| !here.contains(&r.dir)).count();
+        let left_out = (on_disk.len() + gone).saturating_sub(RUNS_MAX);
+        runs.truncate(RUNS_MAX);
+        let mut q = c
+            .prepare_cached("SELECT props FROM edge WHERE dst = ?1 AND rel = 'found_in'")
+            .map_err(db::er)?;
+        let mut out: Vec<(Run, Vec<Value>)> = vec![];
+        for r in runs {
+            let rows = q
+                .query_map([run_id(&r.harness, &r.dir)], |x| x.get::<_, String>(0))
+                .map_err(db::er)?;
+            let mut list = vec![];
+            for x in rows {
+                let x = x.map_err(db::er)?;
+                list.push(serde_json::from_str::<Value>(&x).map_err(|e| e.to_string())?);
+            }
+            list.sort_by_key(|e| e["index"].as_u64());
+            out.push((r, list));
+        }
+        Ok((out, left_out))
+    })?;
+    let (runs, left_out) = found;
 
     let mut groups: Vec<Group> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     // The newest full, verified review of each codebase.
     let mut full: HashMap<String, (u64, String)> = HashMap::new();
-    for (when, key, run, dir, file, verified) in &runs {
-        let target = crate::deck::lessons::target_of(dir);
-        if *verified && run.starts_with("run-") && !dir.join("import.json").is_file() {
-            full.entry(target.clone()).or_insert((*when, run.clone()));
+    let n = runs.len();
+    for (r, list) in runs {
+        if r.full {
+            full.entry(r.target.clone())
+                .or_insert((r.when, r.name.clone()));
         }
-        let Some(list) = parse(file) else { continue };
-        let retests = crate::deck::retest::latest(dir);
-        let mut here = HashSet::new();
-        for (index, f) in list.iter() {
-            let fp = fingerprint(f);
-            if !here.insert(fp.clone()) {
-                continue;
-            }
-            let id = group_id(&target, &fp);
+        let gone = !here.contains(&r.dir);
+        for mut e in list {
+            let index = e["index"].as_u64().unwrap_or(0) as usize;
+            let (f, retest) = (e["finding"].take(), e["retest"].take());
+            let fp = fingerprint(&f);
+            let id = group_id(&r.target, &fp);
             let i = *at.entry(id.clone()).or_insert_with(|| {
                 groups.push(Group {
                     id,
-                    fingerprint: fp.clone(),
-                    target: target.clone(),
+                    fingerprint: fp,
+                    target: r.target.clone(),
                     seen: vec![],
                     retest: None,
                     missing: false,
@@ -413,21 +572,22 @@ fn collect(h: &Harness, data_dir: &Path) -> (Vec<Group>, usize, usize) {
             });
             let g = &mut groups[i];
             g.seen.push(Seen {
-                key: key.clone(),
-                run: run.clone(),
-                when: *when,
-                dir: dir.clone(),
-                index: *index,
-                verified: *verified,
-                finding: f.clone(),
+                key: r.key.clone(),
+                run: r.name.clone(),
+                when: r.when,
+                dir: r.dir.clone(),
+                index,
+                verified: r.verified,
+                gone,
+                finding: f,
             });
-            if let Some(r) = retests.get(&fp) {
+            if !retest.is_null() {
                 let newer = g
                     .retest
                     .as_ref()
-                    .is_none_or(|old| field(r, "at") > field(old, "at"));
+                    .is_none_or(|old| field(&retest, "at") > field(old, "at"));
                 if newer {
-                    g.retest = Some(r.clone());
+                    g.retest = Some(retest);
                 }
             }
         }
@@ -438,8 +598,47 @@ fn collect(h: &Harness, data_dir: &Path) -> (Vec<Group>, usize, usize) {
             .get(&g.target)
             .is_some_and(|(when, run)| *when > s.when && *run != s.run);
     }
-    let n = runs.len();
-    (groups, n, left_out)
+    Ok((groups, n, left_out))
+}
+
+/// Other findings that share something with this one: the file, the ticket,
+/// or the kind of problem. Its id and what they share, the closest first.
+fn related(db: &Db, id: &str) -> Result<Vec<(String, &'static str)>, String> {
+    db.read(|c| {
+        let mut q = c
+            .prepare_cached(
+                "SELECT other.src, other.rel FROM edge me
+                 JOIN edge other ON other.dst = me.dst AND other.rel = me.rel
+                 WHERE me.src = ?1 AND other.src <> me.src
+                   AND me.rel IN ('in', 'tracked_by', 'is_a')
+                 ORDER BY CASE me.rel WHEN 'in' THEN 0 WHEN 'tracked_by' THEN 1 ELSE 2 END, other.src",
+            )
+            .map_err(db::er)?;
+        let rows = q
+            .query_map([node_id(id)], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(db::er)?;
+        let mut seen = HashSet::new();
+        let mut out = vec![];
+        for r in rows {
+            let (other, rel) = r.map_err(db::er)?;
+            let Some(other) = other.strip_prefix("finding:") else {
+                continue;
+            };
+            if seen.insert(other.to_string()) {
+                out.push((
+                    other.to_string(),
+                    match rel.as_str() {
+                        "in" => "same file",
+                        "tracked_by" => "same ticket",
+                        _ => "same kind of problem",
+                    },
+                ));
+            }
+        }
+        Ok(out)
+    })
 }
 
 // ---- the state -------------------------------------------------------------------------
@@ -564,7 +763,7 @@ fn brief(g: &Group, r: &Record, targets: &[String]) -> Value {
         "ticket": r.ticket,
         "retest": g.retest,
         "missing": g.missing && now.state != "closed",
-        "run": { "key": s.key, "name": s.run, "when": s.when, "dir": s.dir.display().to_string() },
+        "run": { "key": s.key, "name": s.run, "when": s.when, "dir": s.dir.display().to_string(), "gone": s.gone },
         "last_seen": s.when,
         "first_seen": g.seen.last().map(|x| x.when),
         "times": g.seen.len(),
@@ -590,7 +789,8 @@ async fn load(app: &Arc<App>, h: Option<&str>) -> ApiResult<(Vec<Group>, Vec<Str
     let harness = app.harness(h)?;
     let app = app.clone();
     api_util::blocking(move || {
-        let (groups, runs, left_out) = collect(&harness, &app.settings().data_dir);
+        let (groups, runs, left_out) =
+            collect(&harness, &app.db, &app.settings().data_dir).map_err(internal)?;
         let targets = target_keys(&app, &harness);
         Ok((
             groups,
@@ -618,7 +818,7 @@ struct ListQ {
 
 async fn list(State(app): State<Arc<App>>, Query(q): Query<ListQ>) -> ApiResult<Json<Value>> {
     let (groups, targets, meta) = load(&app, q.h.as_deref()).await?;
-    let kept = app.findings.all();
+    let kept = app.findings.all()?;
     let none = Record::default();
     let all: Vec<Value> = groups
         .iter()
@@ -684,7 +884,7 @@ fn full(g: &Group, r: &Record, targets: &[String]) -> Value {
     out["seen"] = json!(g
         .seen
         .iter()
-        .map(|s| json!({ "key": s.key, "run": s.run, "when": s.when, "status": field(&s.finding, "status") }))
+        .map(|s| json!({ "key": s.key, "run": s.run, "when": s.when, "status": field(&s.finding, "status"), "gone": s.gone }))
         .collect::<Vec<_>>());
     // Everything that happened, newest first.
     let mut ev: Vec<Value> = r.events.iter().rev().map(|e| json!(e)).collect();
@@ -695,7 +895,7 @@ fn full(g: &Group, r: &Record, targets: &[String]) -> Value {
             if first { "Found by" } else { "Seen again by" },
             s.run
         );
-        ev.push(json!({ "at": format_unix(s.when), "by": "review", "text": text, "run": s.key }));
+        ev.push(json!({ "at": format_unix(s.when), "by": "review", "text": text, "run": if s.gone { Value::Null } else { json!(s.key) } }));
     }
     if let Some(t) = &g.retest {
         ev.push(json!({ "at": field(t, "at"), "by": "retest", "text": format!("Retest: {}. {}", field(t, "verdict"), field(t, "why")) }));
@@ -711,7 +911,33 @@ async fn item(State(app): State<Arc<App>>, Query(q): Query<ItemQ>) -> ApiResult<
         .iter()
         .find(|g| g.id == q.id)
         .ok_or_else(no_finding)?;
-    Ok(Json(full(g, &app.findings.get(&g.id), &targets)))
+    let kept = app.findings.all()?;
+    let mut out = full(g, kept.get(&g.id).unwrap_or(&Record::default()), &targets);
+    out["related"] = near(&app.db, &groups, &kept, g).map_err(internal)?;
+    Ok(Json(out))
+}
+
+/// The related findings, as the finding's page shows them.
+fn near(
+    db: &Db,
+    groups: &[Group],
+    kept: &HashMap<String, Record>,
+    g: &Group,
+) -> Result<Value, String> {
+    let none = Record::default();
+    let by_id: HashMap<&str, &Group> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
+    Ok(related(db, &g.id)?
+        .iter()
+        .filter_map(|(id, why)| {
+            let x = by_id.get(id.as_str())?;
+            let b = brief(x, kept.get(id).unwrap_or(&none), &[]);
+            Some(json!({
+                "id": id, "why": why, "title": b["title"], "severity": b["severity"],
+                "state": b["state"], "project": b["target"]["name"],
+            }))
+        })
+        .take(RELATED_MAX)
+        .collect())
 }
 
 // ---- changing it -----------------------------------------------------------------------
@@ -801,6 +1027,21 @@ fn ids_ok(ids: &[String], max: usize) -> ApiResult<()> {
     Ok(())
 }
 
+/// The same for a run whose folder is gone: only the database has its status.
+fn set_gone(db: &Db, g: &Group, status: &str) -> Result<(), String> {
+    let s = &g.seen[0];
+    db.write(|t| {
+        t.execute(
+            "UPDATE edge SET props = json_set(props, '$.finding.status', ?1)
+             WHERE src = ?2 AND rel = 'found_in'
+               AND dst IN (SELECT id FROM node WHERE kind = 'run' AND json_extract(props, '$.dir') = ?3)",
+            rusqlite::params![status, node_id(&g.id), s.dir.display().to_string()],
+        )
+        .map_err(db::er)?;
+        Ok(())
+    })
+}
+
 /// Keep the run's own status in step when a person calls a finding a false
 /// alarm, or takes that back.
 fn triage_run(app: &App, g: &Group, to: &Now, reason: &str) -> ApiResult<()> {
@@ -818,6 +1059,9 @@ fn triage_run(app: &App, g: &Group, to: &Now, reason: &str) -> ApiResult<()> {
         },
         _ => return Ok(()),
     };
+    if s.gone {
+        return set_gone(&app.db, g, &want).map_err(internal);
+    }
     crate::deck::tools::set_status(app, &s.dir, s.index, &g.fingerprint, &want, reason).map(|_| ())
 }
 
@@ -884,7 +1128,7 @@ async fn update(
                 continue;
             }
         }
-        let before = now_of(g, &app.findings.get(id));
+        let before = now_of(g, &app.findings.get(id)?);
         let rec = app.findings.edit(id, |x| {
             let mut log = |text: String| {
                 x.events.push(Event {
@@ -1126,7 +1370,13 @@ async fn create_tickets(
             results.push(json!({ "id": id, "ok": false, "error": "no such finding" }));
             continue;
         };
-        let rec = store.get(id);
+        let rec = match store.get(id) {
+            Ok(r) => r,
+            Err(e) => {
+                results.push(json!({ "id": id, "ok": false, "error": e.1 }));
+                continue;
+            }
+        };
         let t = match new_ticket(g, &rec, title, note) {
             Ok(t) => t,
             Err(e) => {
@@ -1208,7 +1458,8 @@ pub(crate) struct ForAgents {
 
 impl ForAgents {
     pub(crate) fn open(settings: crate::deck::config::Settings) -> ForAgents {
-        let store = Store::open(settings.data_dir.join("findings.json"));
+        let db = Db::at(&settings.data_dir);
+        let store = Store::open(db, settings.data_dir.clone());
         ForAgents { settings, store }
     }
 
@@ -1218,7 +1469,7 @@ impl ForAgents {
             None => self.settings.harnesses.first(),
         }
         .ok_or("no such harness")?;
-        Ok(collect(h, &self.settings.data_dir).0)
+        Ok(collect(h, &self.store.db, &self.settings.data_dir)?.0)
     }
 
     /// One finding by its id, or by the name a review gave it when only one
@@ -1248,7 +1499,7 @@ impl ForAgents {
         if state != "open" && !STATES.contains(&state) {
             return Err(format!("state must be open, {}", STATES.join(", ")));
         }
-        let kept = self.store.all();
+        let kept = self.store.all().map_err(|e| e.1)?;
         let none = Record::default();
         let mut all: Vec<Value> = self
             .groups(want("harness"))?
@@ -1303,8 +1554,10 @@ impl ForAgents {
     pub(crate) fn get(&self, args: &Value) -> Result<String, String> {
         let groups = self.groups(args["harness"].as_str())?;
         let g = self.one(&groups, args["id"].as_str().ok_or("id is required")?)?;
-        serde_json::to_string_pretty(&full(g, &self.store.get(&g.id), &[]))
-            .map_err(|e| e.to_string())
+        let kept = self.store.all().map_err(|e| e.1)?;
+        let mut out = full(g, kept.get(&g.id).unwrap_or(&Record::default()), &[]);
+        out["related"] = near(&self.store.db, &groups, &kept, g)?;
+        serde_json::to_string_pretty(&out).map_err(|e| e.to_string())
     }
 
     /// The tracker for a finding: the one asked for, the only one, or the
@@ -1348,7 +1601,10 @@ impl ForAgents {
         let note = text("the note", said("note")).map_err(|e| e.1)?;
         let groups = self.groups(args["harness"].as_str())?;
         let g = self.one(&groups, args["id"].as_str().ok_or("id is required")?)?;
-        let c = self.goes_to(args["connector"].as_str(), &self.store.get(&g.id).owner)?;
+        let c = self.goes_to(
+            args["connector"].as_str(),
+            &self.store.get(&g.id).map_err(|e| e.1)?.owner,
+        )?;
         let vault = crate::deck::secrets::Vault::open(self.settings.data_dir.join("secrets"));
         let (_one, tracker) = match dry {
             true => (None, None),
@@ -1473,10 +1729,11 @@ async fn sync(State(app): State<Arc<App>>, Json(r): Json<SyncReq>) -> ApiResult<
     let (groups, _, _) = load(&app, r.h.as_deref()).await?;
     let settings = app.settings();
     let (mut checked, mut moved, mut errors) = (0usize, 0usize, vec![]);
+    let mut kept = app.findings.all()?;
     let jobs: Vec<(&Group, Ticket)> = groups
         .iter()
         .filter_map(|g| {
-            let rec = app.findings.get(&g.id);
+            let rec = kept.remove(&g.id)?;
             let open = now_of(g, &rec).state != "closed";
             let t = rec.ticket.filter(|t| open && !one_way(&t.kind))?;
             Some((g, t))
@@ -1507,7 +1764,7 @@ async fn sync(State(app): State<Arc<App>>, Json(r): Json<SyncReq>) -> ApiResult<
             }
             // Only when it turns done: a person who moved the finding back
             // afterwards is not overruled by the next sync.
-            let now = now_of(g, &app.findings.get(&g.id));
+            let now = now_of(g, &app.findings.get(&g.id)?);
             let finish =
                 done && !t.done && matches!(now.state.as_str(), "confirmed" | "fixing" | "new");
             app.findings.edit(&g.id, |rec| {
@@ -1554,6 +1811,7 @@ mod tests {
     use axum::body::Body;
     use http_body_util::BodyExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use tower::ServiceExt;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -1928,8 +2186,9 @@ mod tests {
         );
 
         // It is all there after a restart.
-        let again = Store::open(fx.dir.join("data/findings.json"));
-        assert_eq!(again.get(&id).owner, "Payments");
+        let data = fx.dir.join("data");
+        let again = Store::open(Db::another(&data), data);
+        assert_eq!(again.get(&id).unwrap().owner, "Payments");
         let (_, v) = call(&fx, "GET", "/api/findings?counts=1", Value::Null).await;
         assert!(v["findings"].is_null());
         assert_eq!(
@@ -1946,10 +2205,10 @@ mod tests {
     fn two_programs_share_the_store() {
         let dir = std::env::temp_dir().join(format!("indra-findings-two-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let p = dir.join("findings.json");
-        let (a, b) = (Store::open(p.clone()), Store::open(p));
+        let a = Store::open(Db::open(&dir).unwrap(), dir.clone());
+        let b = Store::open(Db::another(&dir), dir.clone());
         a.edit("x", |r| r.owner = "me".into()).unwrap();
-        assert_eq!(b.get("x").owner, "me");
+        assert_eq!(b.get("x").unwrap().owner, "me");
         // Each keeps what the other wrote, also when both write at once.
         std::thread::scope(|s| {
             for (st, who) in [(&a, "a"), (&b, "b")] {
@@ -1957,27 +2216,79 @@ mod tests {
                     for i in 0..40 {
                         st.edit(&format!("{}{}", who, i), |r| r.owner = who.into())
                             .unwrap();
+                        st.edit("both", |r| {
+                            r.events.push(Event {
+                                text: who.into(),
+                                ..Default::default()
+                            })
+                        })
+                        .unwrap();
                     }
                 });
             }
         });
-        assert_eq!((a.all().len(), b.all().len()), (81, 81));
+        assert_eq!((a.all().unwrap().len(), b.all().unwrap().len()), (82, 82));
+        assert_eq!(a.get("both").unwrap().events.len(), 80);
+        drop((a, b));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn a_broken_store_is_kept_aside() {
-        let dir =
-            std::env::temp_dir().join(format!("indra-findings-broken-{}", std::process::id()));
-        let p = dir.join("findings.json");
-        w(&p, "{ half");
-        let s = Store::open(p);
-        s.edit("x", |r| r.owner = "me".into()).unwrap();
+    #[tokio::test]
+    async fn findings_live_in_the_graph() {
+        let fx = fixture(false, "");
+        let all = rows(&fx).await;
+        let (a, b) = (field(&all["a"], "id"), field(&all["b"], "id"));
+        // The same file as `a`, in a second run.
+        let mut near = finding("d", "Another one", "low", "verified");
+        near["file"] = json!("app/a.py");
+        run(&fx, "run-20261202-100000", &[near]);
+        let up = json!({ "ids": [a], "owner": "Payments", "state": "fixing" });
+        call(&fx, "POST", "/api/findings/update", up).await;
+        let get = format!("/api/findings/item?id={}", a);
+        let (_, v) = call(&fx, "GET", &get, Value::Null).await;
+        let why = |v: &Value| -> Vec<(String, String)> {
+            let l = v["related"].as_array().unwrap();
+            l.iter()
+                .map(|x| (field(x, "title"), field(x, "why")))
+                .collect()
+        };
+        assert_eq!(why(&v)[0], ("Another one".into(), "same file".into()));
+        assert_eq!(why(&v)[1].1, "same kind of problem");
+        let [nodes, edges, _] = fx.app.db.counts().unwrap();
         assert_eq!(
-            std::fs::read_to_string(dir.join("findings.json.unreadable")).unwrap(),
-            "{ half"
+            (nodes["run"], nodes["finding"], nodes["project"]),
+            (2, 4, 1)
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((edges["found_in"], edges["owned_by"]), (4, 1));
+
+        // A run that reports less is read again, and nothing is left behind.
+        run(
+            &fx,
+            "run-20261202-100000",
+            &[finding("e", "Only this", "low", "verified")],
+        );
+        let now = rows(&fx).await;
+        assert!(now.contains_key("e") && !now.contains_key("d"));
+        assert_eq!(now.len(), 4);
+
+        // Somebody deletes the runs: the findings and their state stay.
+        std::fs::remove_dir_all(fx.target.join(".security-harness")).unwrap();
+        let now = rows(&fx).await;
+        assert_eq!(now.len(), 4);
+        assert_eq!(now["a"]["state"], "fixing");
+        assert_eq!(now["a"]["run"]["gone"], true);
+        let (_, v) = call(&fx, "GET", &get, Value::Null).await;
+        assert_eq!(v["detail"]["mitigation"], "bind it");
+        // They can still be closed as a false alarm, and opened again.
+        let set = |state: &str, why: Value| json!({ "ids": [b], "state": state, "resolution": why, "reason": "safe here" });
+        for (body, want) in [
+            (set("closed", json!("false-positive")), "closed"),
+            (set("confirmed", Value::Null), "confirmed"),
+        ] {
+            let (_, r) = call(&fx, "POST", "/api/findings/update", body).await;
+            assert_eq!(r["updated"], 1, "{}", r);
+            assert_eq!(rows(&fx).await["b"]["state"], want);
+        }
     }
 
     #[tokio::test]

@@ -24,6 +24,14 @@ until they are fixed.
 - **...** beside the button shows the ticket before it is sent. Evidence and payloads are never in it, and an existing ticket is
   linked, not doubled. **Sync tickets** brings back what is done.
 
+### One database, and nothing only in memory
+
+- Findings, boards, workflow runs, plans, sessions and the rest are in one file, `indra.db`. It is built in: nothing
+  to install. Workflow runs, plans and dependency checks used to be gone after a restart.
+- Findings are a **graph** with their run, project, file, kind of problem, team and ticket. A finding shows
+  **Related findings**, and stays when the folder of its run is deleted.
+- `indra db info`, `backup` and `export`. The files of an older version are read in once, and stay as they were.
+
 ### More in `indra mcp`
 
 - `list_findings`, `get_finding` and `create_ticket`: ask your own agent what is open, or for a ticket.

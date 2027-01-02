@@ -2634,7 +2634,7 @@
       api("/api/workflows").then(function (w) {
         knownNames = w.defs.map(function (d) { return d.name; });
         runsBox.textContent = "";
-        if (!w.runs.length) runsBox.appendChild(empty("No workflow has run since the console started."));
+        if (!w.runs.length) runsBox.appendChild(empty("No workflow has run yet."));
         else runsBox.appendChild(h("div", { class: "tablewrap" }, h("table", null,
           h("thead", null, h("tr", null, ["#", "Workflow", "Status", "Tasks", "Started"].map(function (t) { return h("th", { text: t }); }))),
           h("tbody", null, w.runs.map(function (r) {
@@ -2963,7 +2963,7 @@
           ["Next due", a.enabled ? (a.next_due ? h("span", { title: new Date(a.next_due * 1000).toLocaleString(), text: (k === "watch" || k === "alerts" ? "next check " : "") + until(a.next_due) + " (" + clock(a.next_due) + ")" }) : (k === "webhook" ? "when it is called" : k === "after" ? "when that workflow finishes" : "-")) : "off: nothing is due"],
           ["This hour", a.max_per_hour != null ? a.fired_this_hour + " of at most " + a.max_per_hour + " runs" : String(a.fired_this_hour || 0) + " runs"],
           ["Last run", lr ? h("span", { class: "row wf-lastrun" }, h("a", { href: "#/workflow/" + lr.id, text: "#" + lr.id }), wfPill(lr.status),
-            h("span", { class: "muted small", text: (lr.trigger ? TRIGGER_CHIP[lr.trigger] || lr.trigger : "by hand") + ", " + ago(lr.started) })) : "none since the console started"],
+            h("span", { class: "muted small", text: (lr.trigger ? TRIGGER_CHIP[lr.trigger] || lr.trigger : "by hand") + ", " + ago(lr.started) })) : "never"],
           ["Budget", a.budget_usd != null ? money(a.budget_usd) + " per run" : "none"],
           ["Notify", a.notify ? "a webhook POST " + ({ always: "after every run", failure: "when a run fails", success: "when a run succeeds" }[a.notify] || "(" + a.notify + ")") : "none"],
           ["Saved in", a.source || "indra.toml"]

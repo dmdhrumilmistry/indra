@@ -22,6 +22,7 @@
 //! code; rendering flattens and caps every field and labels the block as
 //! prior outcomes, not instructions.
 
+use crate::deck::db::Db;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -133,20 +134,18 @@ impl Lessons {
         }
     }
 
-    fn path(&self) -> PathBuf {
-        self.dir.join("lessons.json")
+    fn db(&self) -> Result<std::sync::Arc<Db>, String> {
+        Db::open(self.dir.parent().unwrap_or(&self.dir))
     }
 
     fn load(&self) -> Data {
-        std::fs::read_to_string(self.path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
+        self.db()
+            .map(|db| db.load("lessons", "lessons"))
             .unwrap_or_default()
     }
 
     fn save(&self, d: &Data) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(d).map_err(|e| e.to_string())?;
-        crate::deck::confedit::write_atomic(&self.path(), &text)
+        self.db()?.save("lessons", "lessons", d)
     }
 
     /// Run `f` holding the store's lock (across processes).
@@ -155,7 +154,9 @@ impl Lessons {
     }
 
     pub fn list(&self) -> Vec<Lesson> {
-        if !self.path().exists() {
+        // Nothing is kept yet: do not make a database only to read it.
+        let data = self.dir.parent().unwrap_or(&self.dir);
+        if !data.join(crate::deck::db::FILE).exists() && !self.dir.join("lessons.json").exists() {
             return vec![];
         }
         self.with(|| self.load().lessons).unwrap_or_default()

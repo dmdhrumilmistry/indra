@@ -133,5 +133,5 @@ header.
 | `POST /api/learnings/{id}/accept` `{h, i, links}` | write it into vault `i` |
 | `POST /api/procs` `{..., memory: true, reflect: true}` | launch with memory, and reflection |
 
-Writes are refused when the console is read-only. The inbox lives in `learnings.json` in the
-data directory.
+Writes are refused when the console is read-only. The inbox is in indra's
+[database](database.md).

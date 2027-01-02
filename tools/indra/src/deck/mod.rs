@@ -20,6 +20,7 @@ pub mod confedit;
 pub mod config;
 pub mod correlate;
 pub mod cron;
+pub mod db;
 pub mod delegate;
 pub mod discover;
 pub mod email;

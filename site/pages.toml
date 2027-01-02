@@ -182,6 +182,14 @@ file = "docs/guides/mcp.md"
 
 [[page]]
 group = "Run agents"
+slug = "database"
+title = "Where indra keeps its data"
+description = "One file holds findings, boards, runs and sessions: back it up, export it, and what is kept elsewhere."
+[[page.source]]
+file = "docs/guides/database.md"
+
+[[page]]
+group = "Run agents"
 slug = "plan-and-delegate"
 title = "Plan and delegate"
 description = "A strong model plans, cheaper or local models build each step, a reviewer checks; any runner per role."

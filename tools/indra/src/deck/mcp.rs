@@ -340,7 +340,7 @@ fn tools() -> Value {
               "harness": { "type": "string", "description": "default: the first one" } } },
           "annotations": { "readOnlyHint": true } },
         { "name": "get_finding",
-          "description": "One finding in full: what can go wrong, how to fix it, the evidence, and its history.",
+          "description": "One finding in full: what can go wrong, how to fix it, the evidence, its history, and related findings (same file, same ticket, same kind of problem).",
           "inputSchema": { "type": "object", "properties": {
               "id": { "type": "string", "description": "from list_findings" },
               "harness": { "type": "string" } },

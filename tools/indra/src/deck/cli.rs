@@ -367,6 +367,8 @@ async fn serve(
     if open {
         open_browser(&url);
     }
+    // Everything the console keeps is in there: it does not run without it.
+    let _db = crate::deck::db::Db::open(&s.data_dir)?;
     let app = web::App::with_config(
         s,
         token,

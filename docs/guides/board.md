@@ -42,7 +42,7 @@ each holds.
 - **Delete board** moves its items to another board or deletes them with it (their tracker
   items are not touched). The first board cannot be deleted, only renamed, and a board with an
   agent at work on one of its items cannot be deleted until that agent stops.
-- Boards live with the board's items in the console's data directory (`board.json`); items from
+- Boards live with the board's items in indra's [database](database.md); items from
   before boards existed are on the first board.
 
 ## Connect a tracker

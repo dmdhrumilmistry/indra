@@ -60,6 +60,8 @@
 .pg-findings .ui-kv { gap: 7px 14px; }
 .pg-findings .fi-edit { margin-left: 8px; padding: 0 6px; border-color: transparent; color: var(--accent); }
 .pg-findings .fi-late { color: var(--bad); font-weight: 600; }
+.pg-findings .fi-rel { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.pg-findings .fi-rel li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; overflow-wrap: anywhere; }
 .pg-findings .fi-log { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .pg-findings .fi-log li { display: grid; gap: 1px; padding-left: 12px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
 dialog.fi-dlg { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; }

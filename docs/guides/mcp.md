@@ -28,7 +28,7 @@ Add `--config FILE`.
 | Tool | What it does | Changes something? |
 |---|---|---|
 | `list_findings` | What the reviews found, worst first. Filter by stage, severity or project | No |
-| `get_finding` | One finding: what can go wrong, how to fix it, the evidence, its history | No |
+| `get_finding` | One finding: what can go wrong, how to fix it, the evidence, its history, related findings | No |
 | `create_ticket` | One ticket in a connected tracker. `dry_run` only shows the text | **Yes: other people see the ticket** |
 | `workflow_guide` | How to write a workflow, and what this computer has | No |
 | `list_workflows`, `get_workflow` | The workflows there are | No |
@@ -37,7 +37,8 @@ Add `--config FILE`.
 
 Good to know:
 
-- It shows the same findings, stages and tickets as the **Findings** page. The console need not be running.
+- It shows the same findings, stages and tickets as the **Findings** page. Both read the same
+  [database](database.md), and the console need not be running.
 - `create_ticket` has the same limits as the button: no evidence in the ticket, no second ticket, and a finding
   nobody checked has to be confirmed first.
 - Your agent asks you before it uses a tool, unless you told it not to. Keep asking for `create_ticket`.

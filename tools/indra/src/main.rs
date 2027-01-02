@@ -114,6 +114,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The console's database (findings, boards, runs, sessions): where it is, a backup, an export
+    Db(deck::db::DbArgs),
     /// Indicators of compromise: extract them from any text, or sweep a data source for them (read-only)
     Ioc(deck::ioc::IocArgs),
     /// Dependencies of a folder (lock files, requirements, go.mod...) and their known vulnerabilities (OSV)
@@ -193,6 +195,7 @@ fn main() -> ExitCode {
             | Cmd::Mcp(_)
             | Cmd::Guard { .. }
             | Cmd::Lessons { .. }
+            | Cmd::Db(_)
             | Cmd::Traffic(_)
             | Cmd::Detect(_)
             | Cmd::Siem(_)
@@ -226,6 +229,7 @@ fn main() -> ExitCode {
         Cmd::Ioc(a) => deck::ioc::run(a),
         Cmd::Deps(a) => deps::run(a),
         Cmd::User(a) => deck::users::run(a),
+        Cmd::Db(a) => deck::db::run(a),
         Cmd::Publish(a) => publish::run(a),
         Cmd::Review(a) => review::run(a),
         Cmd::Skills(a) => skills::run(a),

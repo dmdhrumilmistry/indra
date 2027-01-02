@@ -7,7 +7,7 @@
 
 One small CLI for AI agent harnesses: a **graph memory** your agents (and you) can read and
 write, and a **web console** to view, monitor and run the agents themselves. One Rust
-binary for Linux, macOS and Windows, with no runtime, database, server or account to set up.
+binary for Linux, macOS and Windows, with no runtime, database server or account to set up.
 
 It is named for **Indra's net** (Indrajala): an endless net with a jewel at every knot, each
 jewel reflecting all the others. That is the memory model - everything links to everything -
@@ -428,7 +428,8 @@ The agent runs in the chosen target with your user's permissions and your agent 
 permission settings (for Claude Code, `.claude/settings.json`); indra does not loosen them.
 Stop sends SIGTERM to the runner's process group (Windows: ends the process tree) and kills it
 after 5 s. Output is kept in memory for the live view and written to `logs/` in the indra data
-directory.
+directory. Findings, boards, workflow runs, plans and sessions are in one SQLite file there,
+`indra.db` ([where indra keeps its data](../../docs/guides/database.md)).
 
 ### Settings
 
@@ -1251,7 +1252,7 @@ on      = "failure"              # always (default) | failure | success
 
 - **watch**: listed every 30 seconds; a new file fires once, when its size has not changed
   between two polls. Files there when the trigger is first seen never fire, and what fired is
-  remembered in the data folder (`triggers/state.json`), so a restart fires nothing again.
+  remembered in indra's database, so a restart fires nothing again.
 - **alerts**: every `every` (1m to 24h), one read-only search of the source for events at or
   above `min_level` since the last poll, grouped by rule and host. A group fires at most once
   per `cooldown` (1m to 7d); its events are written to a JSON file in the data folder
@@ -1495,6 +1496,7 @@ skills need no interpreter on any platform:
 | `indra review metrics start\|event\|finish\|report\|path\|purge` | Local-only run metrics (tokens, duration, model, cache reuse) in append-only JSONL; credentials are redacted before they are written. |
 | `indra review post --repo R --pr N --payload P --verdict V` | Post the review and set the commit status through `gh`, recovering a 422 by moving comments into the body, and never leaving the status at `pending`. |
 | `indra review retest --run <run_dir> --finding <id> --verdict reproducible\|fixed\|cannot-confirm --why <text>` | Record a retest of one finding in the run's `retests.jsonl` (never its findings) and turn it into a lesson. The `sh-retest` skill calls it. |
+| `indra db info` / `backup FILE` / `export` | The console's database: where it is and what is in it, a copy in one file, everything as JSON. See [where indra keeps its data](../../docs/guides/database.md). |
 | `indra lessons [--target <repo>] [--class <c>] [--json]` | What earlier reviews of a codebase proved, from triage and retests, as a block a hunter reads: prior outcomes, not instructions. |
 | `indra traffic list\|show\|verify\|replay [--engagement <id>]` | An engagement's recorded traffic: list and search it, show an exchange (secret headers masked), check the `evidence_traffic` citations of a findings file, or send a recorded request again under the same scope, pacing and recording. |
 | `indra detect new\|lint\|test\|convert\|backtest\|coverage\|maps <rules>` | Sigma rules as code: scaffold a rule and its fixtures, check them, run them against fixtures (`rule.match.jsonl`, `rule.nomatch.jsonl`) or a log sample, print an untested Lucene or SPL draft, count matches on a data source (read-only; Splunk is refused and the SPL printed), and report ATT&CK coverage (also against an engagement's detection check) or a Navigator layer. Thresholds and sequences are Sigma correlation rules (`event_count`, `value_count`, `temporal`, `temporal_ordered`). `--map ecs\|wazuh` uses a built-in field map; `--format text\|json\|github\|junit` on `lint` and `test` is for CI. See [Blue team](../../docs/guides/blue-team.md). |

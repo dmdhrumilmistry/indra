@@ -10,7 +10,7 @@
 //!   folder inside the target and makes no network call. It writes no file,
 //!   so `--read-only` does not refuse it.
 //! - `GET /api/deps/audit?h=&target=` (Viewer): the last audit of that target
-//!   (kept in memory, at most [`KEEP`] targets), and whether one is running.
+//!   (kept in the database), and whether one is running.
 //! - `POST /api/deps/save` `{h, target}` (Operator, not read-only): the last
 //!   audit as `dependencies/.audit-<UTC date>.json` in the target, the raw
 //!   audit file the `sh-dependency-audit` skill works from.
@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-/// How many targets' last audits are kept in memory.
-pub const KEEP: usize = 16;
+/// The kind of the rows with a target's last audit, by its folder.
+const KEPT: &str = "dependency_audit";
 
 /// This page's routes, merged into the console's router behind its guard.
 pub fn routes() -> Router<Arc<App>> {
@@ -93,7 +93,7 @@ async fn list(
 
 // ---- the last audit per target, in memory ----------------------------------------
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Stored {
     ran_at: u64,
     mode: String,
@@ -114,7 +114,6 @@ struct Running {
 
 #[derive(Default)]
 struct Memory {
-    done: HashMap<PathBuf, Stored>,
     running: HashMap<PathBuf, Running>,
 }
 
@@ -125,19 +124,16 @@ fn memory() -> MutexGuard<'static, Memory> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Keep `s` for `key`, dropping the oldest results beyond `cap` targets.
-fn remember(m: &mut HashMap<PathBuf, Stored>, key: PathBuf, s: Stored, cap: usize) {
-    m.insert(key, s);
-    while m.len() > cap {
-        let Some(oldest) = m
-            .iter()
-            .min_by_key(|(_, v)| v.ran_at)
-            .map(|(k, _)| k.clone())
-        else {
-            break;
-        };
-        m.remove(&oldest);
-    }
+/// The last audit of a target.
+fn last(app: &App, dir: &Path) -> ApiResult<Option<Stored>> {
+    let id = dir.display().to_string();
+    let body = app.db.read(|c| crate::deck::db::get(c, KEPT, &id));
+    body.and_then(|b| {
+        b.map(|b| serde_json::from_str(&b))
+            .transpose()
+            .map_err(|e| e.to_string())
+    })
+    .map_err(api_util::internal)
 }
 
 /// Marks a target's audit as running until it is dropped (also on a panic,
@@ -271,6 +267,7 @@ async fn audit_run(
     let mark = RunMark::start(&dir, &b.mode, &by)?;
     let mode = b.mode.clone();
     let key = dir.clone();
+    let db = app.db.clone();
     let stored = api_util::blocking(move || {
         let _mark = mark;
         let t0 = std::time::Instant::now();
@@ -307,7 +304,8 @@ async fn audit_run(
             sent,
             result,
         };
-        remember(&mut memory().done, dir, s.clone(), KEEP);
+        db.put(KEPT, &dir.display().to_string(), ran_at, &s)
+            .map_err(api_util::internal)?;
         Ok(s)
     })
     .await?;
@@ -320,9 +318,10 @@ async fn audit_last(
     Query(q): Query<api_util::TargetQ>,
 ) -> ApiResult<Response> {
     let dir = api_util::target_dir(&app, q.h.as_deref(), q.target)?;
+    let last = last(&app, &dir)?;
     let m = memory();
     let running = m.running.get(&dir);
-    Ok(match m.done.get(&dir) {
+    Ok(match &last {
         Some(s) => audit_json(&dir, s, running),
         None => Json(json!({"ran": false, "running": running_json(running)})).into_response(),
     })
@@ -347,7 +346,7 @@ fn utc_date(ts: u64) -> String {
 async fn save(State(app): State<Arc<App>>, Json(b): Json<SaveReq>) -> ApiResult<Json<Value>> {
     api_util::writable(&app)?;
     let dir = api_util::target_dir(&app, b.h.as_deref(), b.target)?;
-    let s = memory().done.get(&dir).cloned().ok_or_else(|| {
+    let s = last(&app, &dir)?.ok_or_else(|| {
         api_util::not_found("there is no audit of this target yet: run one first")
     })?;
     api_util::blocking(move || {
@@ -963,36 +962,6 @@ mod tests {
         assert!(!memory().running.contains_key(&d));
         let again = RunMark::start(&d, "advisories", "bob").unwrap();
         drop(again);
-    }
-
-    #[test]
-    fn at_most_keep_targets_are_remembered_oldest_dropped() {
-        let r: AuditResult = serde_json::from_value(json!({
-            "source": "osv", "packages": 0, "checked": 0, "unpinned": 0, "vulnerable_packages": 0,
-            "counts": {}, "vulnerabilities": [], "notes": []
-        }))
-        .unwrap();
-        let s = |t: u64| Stored {
-            ran_at: t,
-            mode: "osv".into(),
-            advisories: None,
-            by: "x".into(),
-            took_ms: 0,
-            sent: 0,
-            result: r.clone(),
-        };
-        let mut m = HashMap::new();
-        for i in 0..(KEEP as u64 + 3) {
-            remember(&mut m, PathBuf::from(format!("t{}", i)), s(100 + i), KEEP);
-        }
-        assert_eq!(m.len(), KEEP);
-        assert!(!m.contains_key(&PathBuf::from("t0")));
-        assert!(!m.contains_key(&PathBuf::from("t2")));
-        assert!(m.contains_key(&PathBuf::from("t3")));
-        // Running again for a kept target replaces it, not adds.
-        remember(&mut m, PathBuf::from("t3"), s(999), KEEP);
-        assert_eq!(m.len(), KEEP);
-        assert_eq!(m[&PathBuf::from("t3")].ran_at, 999);
     }
 
     #[test]

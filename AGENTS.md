@@ -122,6 +122,9 @@ before you push:
 | A feature that has an MCP tool | that tool's description, input schema and test |
 | Any MCP tool | the lists in `docs/guides/mcp.md` |
 
+What the console has to remember goes into the database (`src/deck/db.rs`), never only into memory and not into
+a new JSON file. `docs/guides/database.md` says what is in it and what is not.
+
 An MCP tool has the same limits as the console: it never returns a secret, frames text from
 repositories and logs as untrusted, and does nothing that needs a person's yes without saying so in
 its description. A tool that changes or sends something is not in `WORKFLOW_TOOLS`, the list an

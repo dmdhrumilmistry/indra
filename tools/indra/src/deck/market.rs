@@ -11,6 +11,7 @@
 //! removing touch nothing else.
 
 use crate::deck::config::Settings;
+use crate::deck::db::Db;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -182,8 +183,8 @@ pub struct FetchState {
 }
 
 pub struct Market {
+    db: std::sync::Arc<Db>,
     root: PathBuf,
-    installed_path: PathBuf,
     state: Mutex<std::collections::HashMap<String, FetchState>>,
     installed: Mutex<Vec<Installed>>,
     busy: tokio::sync::Mutex<()>,
@@ -215,35 +216,26 @@ pub struct Installed {
 
 impl Market {
     pub fn open(data_dir: &Path) -> Market {
-        let installed_path = data_dir.join("installed.json");
-        let installed = std::fs::read_to_string(&installed_path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        let state = std::fs::read_to_string(data_dir.join("marketplaces").join("state.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let db = Db::at(data_dir);
         Market {
             root: data_dir.join("marketplaces"),
-            installed_path,
-            state: Mutex::new(state),
-            installed: Mutex::new(installed),
+            state: Mutex::new(db.load("marketplaces", "")),
+            installed: Mutex::new(db.load("installed", "")),
+            db,
             busy: tokio::sync::Mutex::new(()),
         }
     }
 
     fn save_state(&self) {
         let st = self.state.lock().unwrap();
-        let _ = std::fs::create_dir_all(&self.root);
-        if let Ok(t) = serde_json::to_string_pretty(&*st) {
-            let _ = crate::deck::confedit::write_atomic(&self.root.join("state.json"), &t);
+        if let Err(e) = self.db.save("marketplaces", "", &*st) {
+            eprintln!("indra: cannot save the marketplaces' state: {}", e);
         }
     }
 
     fn save_installed(&self, v: &[Installed]) {
-        if let Ok(t) = serde_json::to_string_pretty(v) {
-            let _ = crate::deck::confedit::write_atomic(&self.installed_path, &t);
+        if let Err(e) = self.db.save("installed", "", &v) {
+            eprintln!("indra: cannot save what is installed: {}", e);
         }
     }
 

@@ -14,6 +14,7 @@
 //!   `indra attach`) can propose learnings too.
 
 use crate::deck::config::{Harness, Settings};
+use crate::deck::db::Db;
 use crate::deck::web::{bad, fingerprint, forbidden, internal, not_found, ApiResult, App};
 use crate::mem::cli as mem;
 use crate::mem::graph::Graph;
@@ -233,30 +234,23 @@ struct Data {
     items: Vec<Learning>,
 }
 
-/// The learnings inbox, kept in `learnings.json` in the data directory.
+/// The learnings inbox, kept in the database.
 pub struct Learnings {
-    path: PathBuf,
+    db: Arc<Db>,
     data: Mutex<Data>,
 }
 
 impl Learnings {
-    pub fn open(path: PathBuf) -> Learnings {
-        let data = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+    pub fn open(db: Arc<Db>) -> Learnings {
         Learnings {
-            path,
-            data: Mutex::new(data),
+            data: Mutex::new(db.load("learnings", "items")),
+            db,
         }
     }
 
     fn save(&self, d: &Data) {
-        if let Ok(text) = serde_json::to_string_pretty(d) {
-            if let Some(dir) = self.path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = crate::deck::confedit::write_atomic(&self.path, &text);
+        if let Err(e) = self.db.save("learnings", "items", d) {
+            eprintln!("indra: cannot save the learnings: {}", e);
         }
     }
 
@@ -1128,12 +1122,12 @@ mod tests {
     fn the_inbox_keeps_proposals_first() {
         let dir = std::env::temp_dir().join(format!("indra-learn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let s = Learnings::open(dir.join("learnings.json"));
+        let s = Learnings::open(Db::open(&dir).unwrap());
         let a = s.add("a", "x", vec![], Origin::default());
         let b = s.add("b", "y", vec![], Origin::default());
         s.edit(b, |l| l.status = "accepted".into());
         assert_eq!(s.proposed(), 1);
-        let again = Learnings::open(dir.join("learnings.json"));
+        let again = Learnings::open(Db::open(&dir).unwrap());
         let l = again.list();
         assert_eq!((l[0].id, l[1].id), (a, b));
         assert!(again.remove(a) && !again.remove(a));

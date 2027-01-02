@@ -69,6 +69,8 @@ pub struct App {
     pub learnings: Arc<crate::deck::knowledge::Learnings>,
     /// Plan-and-delegate runs: a planner's plan carried out by workers.
     pub delegations: crate::deck::delegate::Delegations,
+    /// `indra.db`: what the console keeps.
+    pub db: Arc<crate::deck::db::Db>,
     /// Plugin and skill marketplaces, and what was installed from them.
     pub market: crate::deck::market::Market,
     /// Console users and their sessions (none: the token is the key).
@@ -115,19 +117,16 @@ impl App {
     ) -> Arc<App> {
         let procs = Procs::new(settings.data_dir.join("logs"));
         apply_link_settings(&procs, &settings);
-        let board = Arc::new(crate::deck::board::Board::open(
-            settings.data_dir.join("board.json"),
-        ));
-        let learnings = Arc::new(crate::deck::knowledge::Learnings::open(
-            settings.data_dir.join("learnings.json"),
-        ));
+        let db = crate::deck::db::Db::at(&settings.data_dir);
+        let board = Arc::new(crate::deck::board::Board::open(db.clone()));
+        let learnings = Arc::new(crate::deck::knowledge::Learnings::open(db.clone()));
         let market = crate::deck::market::Market::open(&settings.data_dir);
         let users = crate::deck::users::Users::open(&settings.data_dir);
         let enroll = crate::deck::enroll::Keys::open(&settings.data_dir);
         let engagements = crate::deck::engage::Store::open(&settings.data_dir);
         let lessons = crate::deck::lessons::Lessons::open(&settings.data_dir);
         let findings =
-            crate::deck::api_findings::Store::open(settings.data_dir.join("findings.json"));
+            crate::deck::api_findings::Store::open(db.clone(), settings.data_dir.clone());
         let triggers = Arc::new(crate::deck::triggers::Triggers::open(&settings.data_dir));
         let data_dir = settings.data_dir.clone();
         let shared = config::Shared::new(settings);
@@ -147,7 +146,8 @@ impl App {
             board,
             shell: std::sync::atomic::AtomicBool::new(false),
             learnings,
-            delegations: Default::default(),
+            delegations: crate::deck::delegate::Delegations::open(db.clone()),
+            db,
             market,
             users,
             enroll,

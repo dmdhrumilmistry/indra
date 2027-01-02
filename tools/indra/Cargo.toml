@@ -43,6 +43,7 @@ clap_complete = "4.5"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 # Sigma detection rules (src/deck/sigma.rs), read into serde_json values.
 serde_yaml_ng = "0.10"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
 
 [features]
 default = ["webrtc"]

@@ -90,6 +90,7 @@ All of these are in the console.
 |---|---|---|
 | See what agents remember | Console: **Knowledge** | [Memory](guides/context-and-learnings.md) |
 | Bring in notes from Obsidian, Notion or a wiki | `indra mem import` | [Knowledge base](guides/knowledge-base.md#import) |
+| Back up everything the console knows | `indra db backup my-backup.db` | [Where indra keeps its data](guides/database.md) |
 
 ## Share indra with a team
 

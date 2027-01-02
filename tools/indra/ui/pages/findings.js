@@ -237,7 +237,7 @@
 
       // What happened that the person should know, with the way on.
       function note(cls, t, more) { detail.appendChild(h("div", { class: "note " + cls }, t, more ? h("div", { class: "row" }, more) : null)); }
-      var canFix = f.target.index !== null && f.verified;
+      var gone = f.run.gone, canFix = f.target.index !== null && f.verified && !gone;
       var retest = canFix ? btn("Retest with an agent", function (e) {
         e.target.disabled = true;
         ui.api("/api/run/retest", { method: "POST", body: { h: ui.S.h, key: f.run.key, fingerprint: f.fingerprint } }).then(function (p) { location.hash = "#/sessions/" + p.id; }).catch(function (x) { ui.toast(x.message, true); e.target.disabled = false; });
@@ -246,7 +246,8 @@
       if (f.state !== "closed" && f.retest && f.retest.verdict === "fixed") note("ok", "A retest on " + String(f.retest.at).slice(0, 10) + " says it is fixed. " + text(f.retest.why));
       else if (f.state !== "closed" && f.retest) note("warn", "Retest on " + String(f.retest.at).slice(0, 10) + ": " + (f.retest.verdict === "reproducible" ? "still there. " : "could not tell. ") + text(f.retest.why));
       else if (f.missing) note("", "The newest full review did not report it any more. It may be fixed: a retest tells.");
-      if (!f.verified) note("warn", "No agent double-checked this one yet.", h("a", { class: "btn", href: "#/run/" + encodeURIComponent(f.run.key), text: "Check it in its run" }));
+      if (!f.verified) note("warn", "No agent double-checked this one yet.", gone ? null : h("a", { class: "btn", href: "#/run/" + encodeURIComponent(f.run.key), text: "Check it in its run" }));
+      if (gone) note("", "The folder of its review run was deleted. The finding is kept here, but an agent cannot fix or retest it from that run: a new review finds it again.");
       if (f.state === "closed") note(f.resolution === "fixed" ? "ok" : "", "Closed: " + (WHY[f.resolution] || "").toLowerCase() + "." + (f.reason ? " " + f.reason : "") + (f.expires ? " Until " + f.expires + "." : ""));
 
       // One clear next step for each stage.
@@ -285,7 +286,7 @@
         }, "Unlink")) : h("span", null, h("span", { class: "muted", text: "None" }), conns.some(function (c) { return !oneWay(c); }) ? edit(function () { linkDlg(f); }, "Link one") : null)],
         ["Where", h("code", { class: "fi-where", text: where(f) })],
         ["Project", h("span", { title: f.target.path, text: f.target.name })],
-        ["Seen", h("span", null, (f.times > 1 ? plural(f.times, "time") + ", first " + day(f.first_seen) + ", last in " : "in "), h("a", { href: "#/run/" + encodeURIComponent(f.run.key), text: f.run.name }))]
+        ["Seen", h("span", null, (f.times > 1 ? plural(f.times, "time") + ", first " + day(f.first_seen) + ", last in " : "in "), gone ? f.run.name : h("a", { href: "#/run/" + encodeURIComponent(f.run.key), text: f.run.name }))]
       ]));
       function sec(title, v) { if (v) detail.appendChild(h("section", null, h("h3", { text: title }), typeof v === "object" ? v : h("p", { text: v }))); }
       sec("What can go wrong", text(d.why_it_matters));
@@ -299,6 +300,10 @@
         refs.length ? ui.kv(refs) : null,
         flow.length ? [h("h4", { text: "The path through the code" }), h("ol", { class: "small" }, flow.map(function (x) { return h("li", { text: typeof x === "object" && x ? where(x) + (x.note ? "  " + x.note : "") : text(x) }); }))] : null,
         proof.map(function (x) { return [h("h4", { text: x[0] }), h("pre", { class: "view small", text: text(x[1]) })]; })));
+      if ((f.related || []).length) detail.appendChild(h("section", null, h("h3", { text: "Related findings" }),
+        h("ul", { class: "fi-rel" }, f.related.map(function (x) {
+          return h("li", null, sev(x.severity), h("a", { href: "#/findings/" + encodeURIComponent(x.id), text: x.title }), h("span", { class: "muted small", text: x.why + ", " + label(x.state).toLowerCase() + (x.project !== f.target.name ? ", in " + x.project : "") }));
+        }))));
       var say = h("input", { type: "text", class: "grow", placeholder: "Write a note", "aria-label": "Note", maxlength: "2000" });
       detail.appendChild(h("section", null, h("h3", { text: "Activity" }),
         noEdit ? null : h("form", { class: "row", "data-nodirty": "", onsubmit: function (e) { e.preventDefault(); if (say.value.trim()) update([f.id], { note: say.value.trim() }).catch(function (x) { ui.toast(x.message, true); }); } }, say, h("button", { type: "submit" }, "Add")),

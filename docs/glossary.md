@@ -70,4 +70,5 @@ Short meanings for the words you meet in indra.
 | **Memory vault** | A folder of notes that agents can look things up in |
 | **Learning** | Something an agent suggests remembering. You decide whether to keep it |
 | **Harness** or **setup** | A set of agents, skills and prompts for one kind of work |
+| **Database** | The one file, `indra.db`, where indra keeps findings, boards, runs and sessions. See [Where indra keeps its data](guides/database.md) |
 | **MCP server** | A small program that gives an agent extra tools. See [indra and MCP](guides/mcp.md) |

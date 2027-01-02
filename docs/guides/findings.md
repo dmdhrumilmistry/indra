@@ -89,7 +89,8 @@ Else choose **Custom**. indra posts each ticket as JSON to the **Site URL**. See
 
 ## Where it is kept
 
-The findings stay in the run folders of your project (`.security-harness/`). The stages, owners, due dates,
-tickets and notes are in `findings.json` in the console's data folder, on this computer.
+Everything is in indra's [database](database.md), on this computer: the findings, their stages, owners, due dates,
+tickets and notes. The reviews also leave their files in your project (`.security-harness/`). When you delete those,
+the findings stay in the list.
 
 Viewers can read the page. Operators and admins can change findings. See [Users and roles](users-and-roles.md).

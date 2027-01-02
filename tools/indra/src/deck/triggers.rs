@@ -27,6 +27,7 @@
 //! file that holds it (`{trigger.file}`, `$INDRA_TRIGGER_FILE`).
 
 use crate::deck::config::{NotifyCfg, Settings, WorkflowCfg};
+use crate::deck::db::Db;
 use crate::deck::workflows::{Engine, TriggerInfo, WfRun};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -126,8 +127,10 @@ struct WfState {
     running: BTreeMap<String, u64>,
 }
 
-/// The triggers' memory, in `<data>/triggers/`.
+/// The triggers' memory, in the database; their files are in
+/// `<data>/triggers/`.
 pub struct Triggers {
+    db: Arc<Db>,
     dir: PathBuf,
     st: Mutex<BTreeMap<String, WfState>>,
 }
@@ -173,13 +176,11 @@ pub struct Status {
 impl Triggers {
     pub fn open(data_dir: &Path) -> Triggers {
         let dir = data_dir.join("triggers");
-        let st = std::fs::read_to_string(dir.join("state.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let db = Db::at(data_dir);
         Triggers {
             dir,
-            st: Mutex::new(st),
+            st: Mutex::new(db.load("triggers", "")),
+            db,
         }
     }
 
@@ -188,10 +189,8 @@ impl Triggers {
     }
 
     fn save(&self, st: &BTreeMap<String, WfState>) {
-        if let Ok(t) = serde_json::to_string(st) {
-            if let Err(e) = crate::deck::confedit::write_atomic(&self.dir.join("state.json"), &t) {
-                eprintln!("indra: cannot save the triggers' state: {}", e);
-            }
+        if let Err(e) = self.db.save("triggers", "", st) {
+            eprintln!("indra: cannot save the triggers' state: {}", e);
         }
     }
 
@@ -1293,6 +1292,52 @@ mod tests {
     fn put(p: &Path, text: &str) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    /// Runs and plans are in the database: they are there after a restart, and
+    /// one that was cut off says so and is not started again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn runs_survive_a_restart() {
+        let wf = "[[workflow]]\nname = \"w\"\n[[workflow.input]]\nname = \"who\"\ndefault = \"me\"\n[[workflow.task]]\nid = \"say\"\ntarget = '@WORK@'\nrun = 'echo hello'\n";
+        let (dir, _, s) = setup("restart", wf);
+        let e = engine(&s);
+        let id = e.start_with_inputs("w", &BTreeMap::new()).unwrap();
+        let first = settle(&e, id).await;
+        assert_eq!(first.status, "succeeded");
+        // As it was saved while it ran.
+        let db = Db::open(&s.data_dir).unwrap();
+        let kept = || -> Vec<serde_json::Value> { db.newest("workflow_run", 9) };
+        for _ in 0..50 {
+            if kept()[0]["status"] == "succeeded" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let mut cut = kept().remove(0);
+        cut["id"] = serde_json::json!(id + 1);
+        cut["status"] = "running".into();
+        cut["tasks"][0]["state"] = "running".into();
+        db.put("workflow_run", &(id + 1).to_string(), id + 1, &cut)
+            .unwrap();
+
+        let e = engine(&s);
+        let all = e.list();
+        assert_eq!((all[0].id, all[1].id), (id + 1, id));
+        assert_eq!(
+            serde_json::to_value(&all[1]).unwrap(),
+            serde_json::to_value(&first).unwrap()
+        );
+        assert_eq!((all[0].status, all[0].tasks[0].state), ("failed", "failed"));
+        assert!(all[0].tasks[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("stopped"));
+        // Numbers go on.
+        let next = e.start_with_inputs("w", &BTreeMap::new()).unwrap();
+        assert_eq!(next, id + 2);
+        settle(&e, next).await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]

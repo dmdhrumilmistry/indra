@@ -8,13 +8,14 @@
 //! move is reported back: a comment, and the mapped state.
 
 use crate::deck::config::{ConnectorCfg, Settings};
+use crate::deck::db::Db;
 use crate::deck::procs::{Launch, StartOpts};
 use crate::deck::trackers::{Remote, Tracker};
 use crate::deck::web::App;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -167,7 +168,7 @@ fn slug(name: &str) -> String {
 }
 
 pub struct Board {
-    path: PathBuf,
+    db: Arc<Db>,
     data: Mutex<Data>,
     /// When each connector last imported (for poll_minutes).
     polled: Mutex<HashMap<String, u64>>,
@@ -189,25 +190,18 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 impl Board {
-    pub fn open(path: PathBuf) -> Board {
-        let data = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+    pub fn open(db: Arc<Db>) -> Board {
         Board {
-            path,
-            data: Mutex::new(data),
+            data: Mutex::new(db.load("board", "items")),
+            db,
             polled: Mutex::new(HashMap::new()),
             ticking: tokio::sync::Mutex::new(()),
         }
     }
 
     fn save(&self, d: &Data) {
-        if let Ok(text) = serde_json::to_string_pretty(d) {
-            if let Some(dir) = self.path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = crate::deck::confedit::write_atomic(&self.path, &text);
+        if let Err(e) = self.db.save("board", "items", d) {
+            eprintln!("indra: cannot save the board: {}", e);
         }
     }
 
@@ -971,8 +965,7 @@ mod tests {
     fn boards_hold_items_and_trackers_feed_one_each() {
         let dir = std::env::temp_dir().join(format!("indra-boards-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("board.json");
-        let b = Board::open(path.clone());
+        let b = Board::open(Db::open(&dir).unwrap());
         // Out of the box: one board, and items land on it.
         assert_eq!(b.boards().len(), 1);
         assert_eq!(b.boards()[0].id, MAIN);
@@ -1038,7 +1031,7 @@ mod tests {
             },
         )
         .unwrap();
-        let b = Board::open(path);
+        let b = Board::open(Db::open(&dir).unwrap());
         assert_eq!(b.boards()[0].name, "Inbox");
         assert_eq!(b.get(first).unwrap().board, api);
         // Deleting: never the first board; items move or go with it.

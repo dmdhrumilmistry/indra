@@ -60,7 +60,7 @@ Code then manages it (`/plugin`).
 The **Installed** tab lists every install indra made: the plugin, where, which items, the
 version and commit. **Update** fetches the marketplace (and the plugin) again and installs the
 same items in the same place; **Remove** deletes exactly the files that install wrote and
-nothing else. The record lives in `installed.json` in the data directory.
+nothing else. The record is in indra's [database](database.md).
 
 ## Trust
 
