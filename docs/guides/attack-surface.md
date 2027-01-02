@@ -2,9 +2,9 @@
 
 > **In short:** See which problems an attacker can really reach, and which ones hide behind a login.
 >
-> **Try it:** run a review, then in the console open **Results**, click the run, and find the **Attack surface** card.
+> **Try it:** run a review, then in the console open **Findings > Review runs**, click the run, and open the **Attack surface** tab.
 
-A review run's page in the console (**Results > a run**) has an **Attack surface** card when the run
+A review run's page in the console (**Findings > Review runs**) has an **Attack surface** tab when the run
 has a codebase map. It answers one question: of everything the review found, what can an attacker
 actually reach?
 

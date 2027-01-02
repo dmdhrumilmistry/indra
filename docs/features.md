@@ -5,7 +5,7 @@ Find what you want in the left column, then do what the middle column says.
 There are three places to type or click:
 
 - **In your agent**: open Claude Code in your project and type the line that starts with `/`.
-- **In the console**: run `indra serve --open` and use the menu at the top.
+- **In the console**: run `indra serve --open` and use the menu on the left.
 - **In the terminal**: type the line that starts with `indra`.
 
 Not sure which one to pick? Say it in plain words with `/indra`, or let
@@ -24,7 +24,7 @@ Not sure which one to pick? Say it in plain words with `/indra`, or let
 | Check one pull request | `/sh-pr-review <link to the PR>` | [Pull requests](pr-review.md) |
 | Look for one kind of problem | `/indra find SQL injection in src/` | [Check your code](usage.md) |
 | Think about what could go wrong, before or after building | `/sh-threat-model .` | [Check your code](usage.md#think-about-threats-first) |
-| See what an attacker can reach | Console: **Results**, open a run, **Attack surface** | [Attack surface](guides/attack-surface.md) |
+| See what an attacker can reach | Console: **Findings > Review runs**, open a run, **Attack surface** | [Attack surface](guides/attack-surface.md) |
 | List who can call each route | `/sh-authz-matrix .` | [Access-control matrix](guides/everyday-security-work.md#access-control-matrix) |
 | Test an AI agent or chatbot I own | `/sh-agent-redteam ./bot` | [Red-team an AI agent](guides/everyday-security-work.md#red-team-an-ai-agent) |
 
@@ -32,6 +32,9 @@ Not sure which one to pick? Say it in plain words with `/indra`, or let
 
 | I want to... | Do this | Learn more |
 |---|---|---|
+| See everything that is still open | Console: **Findings** | [Track findings](guides/findings.md) |
+| Give a finding an owner and a due date | Console: **Findings**, open it, **Change** | [Track findings](guides/findings.md#give-it-to-somebody) |
+| Create a ticket for the team that fixes it (Jira, GitHub, ClickUp, Linear or your own tool) | Console: **Findings**, open it, **Create ticket** | [Create tickets](guides/findings.md#create-tickets) |
 | Fix what a review found | `/sh-fix` | [Fix what was found](usage.md#fix-what-was-found) |
 | Check that a fix worked | `/sh-retest` | [Retest a finding](guides/review-loop.md#retest-a-finding) |
 | Know what to fix first | `/sh-hardening` | [Blue team](guides/blue-team.md) |
@@ -69,16 +72,16 @@ All of these are in the console.
 | I want to... | Click | Learn more |
 |---|---|---|
 | Start an agent | **Run an agent** | [Agents at work](guides/processes.md) |
-| Answer agents that wait for me | **Status** | [Console tour](console-tour.md) |
-| Talk to an agent, or see what it changed | **Sessions** | [Agents at work](guides/processes.md) |
+| Answer agents that wait for me | **Agents** | [Console tour](console-tour.md) |
+| Talk to an agent, or see what it changed | **Agents > Sessions** | [Agents at work](guides/processes.md) |
 | Send an agent in a new direction | **Pivot**, on the agent's page | [Pivoting](guides/pivoting.md) |
-| Keep a to-do list that agents work on | **Board** | [The board](guides/board.md) |
-| Run several steps in order | **Workflows** | [Workflows](guides/workflows-and-automations.md) |
-| Start work by itself, such as every night | **Workflows > Templates** | [Workflows](guides/workflows-and-automations.md#templates) |
+| Keep a to-do list that agents work on | **Agents > Board** | [The board](guides/board.md) |
+| Run several steps in order | **Automate > Workflows** | [Workflows](guides/workflows-and-automations.md) |
+| Start work by itself, such as every night | **Automate > Workflows**, **Templates** | [Workflows](guides/workflows-and-automations.md#templates) |
 | Let a strong model plan and a cheap one build | **Run an agent > Plan and delegate** | [Plan and delegate](guides/plan-and-delegate.md) |
 | Use a free model on my own computer | `indra claude -m qwen3-coder --pull` in the terminal | [Local models](guides/local-models.md) |
-| Run agents on another computer | **More > Machines** | [Add a machine](guides/machines.md) |
-| Test a live system, with written permission | **Engagements** | [Engagements](guides/engagements.md) |
+| Run agents on another computer | **Settings > Machines** | [Add a machine](guides/machines.md) |
+| Test a live system, with written permission | **Security > Engagements** | [Engagements](guides/engagements.md) |
 
 ## Remember what was learned
 
@@ -92,8 +95,8 @@ All of these are in the console.
 | I want to... | Do this | Learn more |
 |---|---|---|
 | Give each person a login | `indra user add alice` | [Users and roles](guides/users-and-roles.md) |
-| Install skills others made | Console: **More > Marketplace** | [Marketplace](guides/marketplace.md) |
-| Set up many computers at once | Console: **More > Machines**, **Add many machines** | [MDM](guides/mdm.md) |
+| Install skills others made | Console: **Library > Marketplace** | [Marketplace](guides/marketplace.md) |
+| Set up many computers at once | Console: **Settings > Machines**, **Add many machines** | [MDM](guides/mdm.md) |
 
 ## What indra will not do by itself
 

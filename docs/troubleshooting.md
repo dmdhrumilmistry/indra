@@ -26,7 +26,7 @@ Find what you see, then try the fix.
 | The **Run** button is grey | Type what the agent should do, and pick an agent and a folder. The yellow note says what is missing |
 | "No agent is installed" | Install Claude Code, Codex or Gemini CLI on that computer, then reload the page |
 | Your project is not in the **Folder** list | Stop indra, go to your project's folder and start it there, or run `indra serve --target path/to/project --open` |
-| The agent does nothing | It may be waiting for you. Open **Status** and answer it |
+| The agent does nothing | It may be waiting for you. Open **Agents** and answer it |
 | It says `/sh-...` is unknown | The security skills are not installed where the agent runs. Do [step 2](start.md#step-2-give-claude-the-security-skills) on that computer |
 | It costs too much | Set a **Spending limit** under **More options** (API billing only), or check [fewer things at once](usage.md#spend-less) |
 

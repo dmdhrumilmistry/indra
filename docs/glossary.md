@@ -60,6 +60,9 @@ Short meanings for the words you meet in indra.
 | **Trigger** | What starts a workflow by itself, such as a time or a new file |
 | **Profile** | Saved settings for an agent: its model, its permissions and its tools |
 | **Permission mode** | How much an agent may do before it asks you |
+| **Stage** | Where a finding is on its way from new to closed |
+| **Ticket** | A task in your team's tracker (Jira, GitHub, ClickUp, Linear) that says what to fix |
+| **Connector** | The link from indra to a ticket tracker |
 | **Pivot** | Give an agent a new direction and keep what it learned |
 | **Machine** or **node** | A computer that agents run on |
 | **Hub** | The computer that runs the console for the other machines |

@@ -2,7 +2,7 @@
 
 > **In short:** Let agents work on another computer. You paste one command there, and it joins.
 >
-> **Try it:** in the console open **More > Machines** and click **Add a machine**.
+> **Try it:** in the console open **Settings > Machines** and click **Add a machine**.
 
 indra can run agents on other computers too: a laptop, a build box, a Windows PC, a server. You
 add one with a single command. There is nothing to configure: no SSH, no open ports, no firewall

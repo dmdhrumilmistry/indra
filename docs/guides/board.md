@@ -2,7 +2,7 @@
 
 > **In short:** A to-do list. You write a card, an agent does the work, and you decide when it is done.
 >
-> **Try it:** in the console open **Board**, add an item and press **Run**.
+> **Try it:** in the console open **Agents > Board**, add an item and press **Run**.
 
 The **Board** page holds work for agents in five columns: **To do**, **Running**, **Review**,
 **Done** and **Failed**. An item is generic (a title, details, and how to run it), so the board
@@ -47,7 +47,8 @@ each holds.
 
 ## Connect a tracker
 
-**Settings > Connectors** adds Jira, GitHub Issues, ClickUp or Linear. A connector imports matching items
+**Settings > Connectors** adds Jira, GitHub Issues, ClickUp, Linear or your own tool. The same connector also
+[creates tickets from findings](findings.md#create-tickets). On the board, a connector imports matching items
 into To do, and reports each move back to the tracker: a comment when an agent starts, a comment
 with the agent's result when it finishes, and the tracker state you map to each column.
 
@@ -98,8 +99,46 @@ states       = { running = "in progress", review = "review", done = "complete" }
 | ClickUp | a personal API token (`pk_...`) | status names of the list |
 | Linear | a personal API key (`lin_api_...`); project is the team key (ENG), the filter a label | workflow state names of the team (Todo, In Review, Done) |
 
+### For tickets made from findings
+
+These fields matter when you press **Create ticket** on the [Findings](findings.md) page:
+
+| Field | What it does |
+|---|---|
+| `team` | The name people see under **Send to**. It also becomes the finding's owner |
+| `issue_type` | Jira: the type of a new ticket. `Bug` when empty |
+| `labels` | Put on every new ticket, such as `["appsec"]` |
+
+### Any other tool
+
+`kind = "custom"` posts each new ticket as JSON to an address: a service desk, a chat webhook, an automation
+tool, or something you wrote.
+
+```toml
+[[connector]]
+name     = "desk"
+kind     = "custom"
+team     = "Platform"
+url      = "https://desk.example.com/api/requests"
+token    = "secret:desk"                 # optional, sent as a bearer token
+headers  = { X-Source = "indra" }        # optional; a key goes in as "secret:<name>"
+key_path = "/result/number"              # where the answer has the ticket's number
+url_path = "/result/url"                 # where the answer has its address
+body     = '''
+{ "summary": "{title}", "description": "{body}", "urgency": "{severity}" }
+'''
+```
+
+Names in braces are filled in: `{title}`, `{body}`, `{severity}`, `{priority}`, `{fingerprint}`, `{labels}`,
+`{project}`, `{team}`, `{finding}`, `{file}`, `{line}`, `{class}` and `{run}`. Without `body`, all of them are sent
+as one JSON object. Keep `{fingerprint}` in it, so that your tool can tell a ticket it already has.
+
+A custom connector only creates tickets. It does not import work to the board, and **Sync tickets** skips it.
+
+### What goes over the network
+
 Requests go through the system `curl` with the token passed on its stdin, never on the command
-line. indra only lists open items, comments, and changes state (on GitHub, by adding the label
+line. indra lists open items, comments, creates the tickets you ask for, and changes state (on GitHub, by adding the label
 of the new state and removing the labels of the other mapped states). It never deletes an item,
 and closes one only through a state you map, such as `done = "closed"`.
 

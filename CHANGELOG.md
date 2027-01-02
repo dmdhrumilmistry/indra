@@ -3,6 +3,34 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## Unreleased
+
+A new console: less on the screen, everything one or two clicks away, and findings you can follow
+until they are fixed.
+
+### Findings, from new to closed
+
+- **One list for all runs.** A problem several reviews reported is one line, with its stage, owner, due date,
+  ticket and history.
+- **Stages:** new, confirmed, in progress, to verify, closed (fixed, false alarm, risk accepted, duplicate).
+  A finding opens again when a newer review or a retest still finds it, or when an accepted risk ends.
+- **The next step is a button:** start a fix, retest, close. Change many at once, or download the list.
+
+### Tickets for the team
+
+- **Create ticket** in Jira, GitHub Issues, ClickUp, Linear, or any tool with a web address
+  (`kind = "custom"`, with your own JSON). Each team can have its own connector.
+- You see the ticket before it is sent. Evidence and payloads are never in it, and an existing ticket is
+  linked, not doubled. **Sync tickets** brings back what is done.
+
+### A console that is easier to use
+
+- A menu on the left with tabs, in place of the long one on top. Pages fit the screen; lists scroll
+  by themselves.
+- A welcome page for the first visit, a checklist on Home, Help, and search with Ctrl + K.
+- A run's page has tabs, the Settings sections are in groups, and everything works on a phone.
+- Old addresses (`#/runs`, `#/settings/...`) still work. Renamed: Status is **Live**, Results is **Review runs**.
+
 ## v0.24.0
 
 Red-teaming an AI agent, and a second round of instruction fixes from small-model runs.

@@ -2,9 +2,10 @@
 
 > **In short:** Six pages for daily security work, all by clicking.
 >
-> **Try it:** run `indra serve --open`, open the **Security** menu and pick **Autopilot**.
+> **Try it:** run `indra serve --open`, open **Automate > Autopilot**.
 
-The **Security** menu of the console (`indra serve --open`) holds six pages. Each one does in the
+Six pages of the console (`indra serve --open`) are for security work: **Autopilot** under **Automate**,
+**Detections**, **SOC** and **Dependencies** under **Security**, **Reports** and **Checks** under **Findings**. Each one does in the
 browser what a command or a skill does in the terminal, by calling the same code, so the two always
 agree.
 
@@ -130,7 +131,7 @@ Per target, every report the skills write: `triage/`, `hunts/`, `incidents/`, `p
 `hardening/`, `fixes/`, `purple/`, `detections/coverage/`, `dependencies/`, `advisories/`,
 `phishing/`, `disclosures/`, `authz/`, `redteam/` (agent red team), and the `REPORT.md` and `HANDOVER.md` of autopilot runs. The
 reports of a security review run stay under `.security-harness/run-*/reports/`: open those on the
-Results page.
+Review runs page.
 
 **Needs:** a target in which a skill has written something.
 

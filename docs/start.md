@@ -78,7 +78,7 @@ indra serve --open
 
 **It worked if** your browser opens a page like this one:
 
-<p align="center"><img src="../assets/screenshots/overview.png" alt="The Home page of the console, with a Get started checklist" width="760"></p>
+<p align="center"><img src="../assets/screenshots/welcome.png" alt="The welcome page: what do you want to do first?" width="760"></p>
 
 Keep the terminal open. Closing it turns the console off.
 
@@ -86,18 +86,17 @@ Keep the terminal open. Closing it turns the console off.
 
 A practice run only makes a plan. It does not check or change your code.
 
-1. In the top menu, click **Security**, then **Autopilot**.
-2. In **What do you want?** type `secure this repo`.
-3. Tick **Dry run**.
-4. Click **Start autopilot**, then confirm.
+The first time, the console asks what you want to do. (Later: **Help**, then **Show me how to start**.)
 
-<p align="center"><img src="../assets/screenshots/autopilot-start.png" alt="The Autopilot page: type what you want, then press Start autopilot" width="760"></p>
+1. Choose **Check my code for problems**, then **Next**.
+2. Choose your project's folder, then **Next**.
+3. Choose **Practice run**, then **Start**.
 
-**It worked if** the run shows a **Plan** tab with a list of steps.
+**It worked if** the agent answers with a plan: a list of steps.
 
 ## Step 6: Do your first real check
 
-1. In the top menu, click **Run an agent**.
+1. In the menu on the left, click **Run an agent**.
 2. Under **Start from**, choose **Full security review**.
 3. Check that **Folder** is your project.
 4. Click **Run**.
@@ -112,9 +111,10 @@ the **Hold to allow** button for a moment. To say no, click **Deny**.
 
 ## Step 7: Read the report
 
-Click **Results** in the top menu, then click your run. The worst problems are at the top.
+Click **Findings** in the menu. The worst problems are at the top. Click one to see what can go wrong, how
+to fix it, and what to do next.
 
-<p align="center"><img src="../assets/screenshots/run.png" alt="A finished review: its stages and the problems it found" width="760"></p>
+<p align="center"><img src="../assets/screenshots/findings.png" alt="The Findings page: the list, and one finding with how to fix it" width="760"></p>
 
 | You see | It means |
 |---|---|
@@ -123,6 +123,9 @@ Click **Results** in the top menu, then click your run. The worst problems are a
 | **verified** | The helpers double-checked it and believe it is real |
 | **needs-runtime** | It may be real. A person has to try it in a running test copy to be sure |
 | **false-positive** | They looked again and it is not a problem |
+
+For each one, decide: **Confirm** it, or say why it is a **False alarm**. Then follow it until it is
+fixed: [Track findings](guides/findings.md).
 
 The report is also saved in your project, in `.security-harness/`.
 

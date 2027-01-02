@@ -43,17 +43,18 @@ Codex, Gemini CLI or another agent? See [Install](docs/install.md).
 
 | I want to... | Type this in your agent | Or click in the console |
 |---|---|---|
-| Let indra pick the steps | `/sh-autopilot secure this repo` | **Security > Autopilot** |
+| Let indra pick the steps | `/sh-autopilot secure this repo` | **Automate > Autopilot** |
 | Check my code | `/sh-security-review .` | **Run an agent** |
-| Check a pull request | `/sh-pr-review <link> --dry-run` | **Workflows > pr-review** |
-| Fix what it found | `/sh-fix` | **Workflows > fix-and-retest** |
+| Check a pull request | `/sh-pr-review <link> --dry-run` | **Automate > Workflows > pr-review** |
+| Fix what it found | `/sh-fix` | **Automate > Workflows > fix-and-retest** |
+| Follow each problem until it is fixed, with tickets for the team | | **Findings** |
 | Find packages with known holes | `/sh-dependency-audit .` | **Security > Dependencies** |
-| Sort scanner results from false alarms | `/sh-scanner-triage scans/ .` | **Security > Checks** |
+| Sort scanner results from false alarms | `/sh-scanner-triage scans/ .` | **Findings > Checks** |
 | Check a strange e-mail | `/sh-phishing-triage mail.eml` | **Security > SOC > E-mail** |
 | See what happened in my logs | `/sh-log-triage` | **Security > SOC** |
-| Test my own AI agent | `/sh-agent-redteam ./bot` | **Security > Autopilot** |
-| Run work every night | | **Workflows > Templates** |
-| Run agents on other computers | | **More > Machines** |
+| Test my own AI agent | `/sh-agent-redteam ./bot` | **Automate > Autopilot** |
+| Run work every night | | **Automate > Workflows > Templates** |
+| Run agents on other computers | | **Settings > Machines** |
 
 That is a small part. [Everything indra can do](docs/features.md) is on one page.
 
