@@ -1,0 +1,110 @@
+# The indra console on Kubernetes, without Helm.
+#
+#   kubectl create namespace indra
+#   kubectl -n indra create secret generic indra --from-literal=token="$(openssl rand -hex 24)"
+#   kubectl -n indra apply -f indra.yaml
+#   kubectl -n indra port-forward svc/indra 7878:7878
+#   echo "http://127.0.0.1:7878/?token=$(kubectl -n indra get secret indra -o jsonpath='{.data.token}' | base64 -d)"
+#
+# The Helm chart has the options (Ingress, settings, resources):
+# https://github.com/dmdhrumilmistry/helm-charts/tree/main/indra
+# Guide: docs/guides/docker-and-kubernetes.md
+apiVersion: v1
+kind: Service
+metadata:
+  name: indra
+  labels: { app.kubernetes.io/name: indra }
+spec:
+  selector: { app.kubernetes.io/name: indra }
+  ports:
+    - name: http
+      port: 7878
+      targetPort: http
+---
+# One replica on purpose: running agents and the database belong to one process.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: indra
+  labels: { app.kubernetes.io/name: indra }
+spec:
+  replicas: 1
+  serviceName: indra
+  selector:
+    matchLabels: { app.kubernetes.io/name: indra }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: indra }
+    spec:
+      # indra does not talk to the Kubernetes API.
+      automountServiceAccountToken: false
+      # Kubernetes would add INDRA_* variables for the Service.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: indra
+          image: ghcr.io/dmdhrumilmistry/indra:0.25.0
+          env:
+            # The password of the console.
+            - name: INDRA_TOKEN
+              valueFrom:
+                secretKeyRef: { name: indra, key: token }
+          ports:
+            - name: http
+              containerPort: 7878
+          startupProbe:
+            httpGet: { path: /api/session, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /api/session, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/session, port: http }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 2Gi }
+---
+# Only pods in this namespace may reach the console. An Ingress controller or
+# machines that join through it need their own rule here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: indra
+  labels: { app.kubernetes.io/name: indra }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: indra }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: http

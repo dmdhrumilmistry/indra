@@ -1,0 +1,52 @@
+name: image-check
+
+# Pull requests that touch the Dockerfile or the Kubernetes files: build the
+# image from source, start it locked down the way the Kubernetes files do, and
+# check that the console answers. release.yml publishes the image.
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "deploy/**"
+      - ".github/workflows/image-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The Kubernetes file names this version
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"/\1/p' tools/indra/Cargo.toml | head -n 1)"
+          grep -q "image: ghcr.io/dmdhrumilmistry/indra:$ver\$" deploy/kubernetes/indra.yaml \
+            || { echo "::error::deploy/kubernetes/indra.yaml does not use $ver"; exit 1; }
+      - name: Build
+        run: docker build -t indra:check .
+      - name: Start it and ask it
+        run: |
+          token="$(openssl rand -hex 24)"
+          docker run -d --name indra --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges -e INDRA_TOKEN="$token" \
+            -p 127.0.0.1:7878:7878 -v indra:/data indra:check
+          url=http://127.0.0.1:7878
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$url/api/session"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/overview")" = 401
+          curl -fsS -o /dev/null -H "Authorization: Bearer $token" "$url/api/overview"
+          docker logs indra
+          if docker logs indra 2>&1 | grep -q "$token"; then
+            echo "::error::the token is in the logs"; exit 1
+          fi
+          docker stop -t 10 indra
+          test "$(docker inspect -f '{{.State.ExitCode}}' indra)" = 0

@@ -98,6 +98,7 @@ All of these are in the console.
 |---|---|---|
 | Give each person a login | `indra user add alice` | [Users and roles](guides/users-and-roles.md) |
 | Install skills others made | Console: **Library > Marketplace** | [Marketplace](guides/marketplace.md) |
+| Run the console on a server | `docker run`, a Kubernetes file, or a Helm chart | [Docker and Kubernetes](guides/docker-and-kubernetes.md) |
 | Set up many computers at once | Console: **Settings > Machines**, **Add many machines** | [MDM](guides/mdm.md) |
 
 ## What indra will not do by itself

@@ -253,6 +253,14 @@ description = "Jamf, Intune and other MDM tools: one enrollment key for many mac
 file = "docs/guides/mdm.md"
 
 [[page]]
+group = "Teams"
+slug = "docker-and-kubernetes"
+title = "Docker, Kubernetes and Helm"
+description = "Run the indra console on a server: one docker command, a Kubernetes file, or the Helm chart."
+[[page.source]]
+file = "docs/guides/docker-and-kubernetes.md"
+
+[[page]]
 group = "Look things up"
 slug = "commands"
 title = "Commands"

@@ -57,6 +57,16 @@ indra --version
 indra serve --open
 ```
 
+### With Docker, Kubernetes or Helm
+
+For a server that is always on. See [Docker and Kubernetes](guides/docker-and-kubernetes.md).
+
+```bash
+docker run --rm -p 127.0.0.1:7878:7878 -v indra:/data ghcr.io/dmdhrumilmistry/indra
+```
+
+Open the address it prints, with `127.0.0.1` as the host.
+
 ### With Rust
 
 If you have [Rust](https://rustup.rs) 1.89 or newer:
@@ -81,6 +91,7 @@ The [changelog](../CHANGELOG.md) says which version added what.
 | Part | How |
 |---|---|
 | The indra program | `indra update`. To let it update itself: `indra update --auto on` |
+| The container | Start the new version of the image ([how](guides/docker-and-kubernetes.md#update)) |
 | Claude Code plugin | `/plugin marketplace update indra` |
 | Gemini CLI extension | `gemini extensions update indra` |
 | Copied skills | `git pull` in the clone, then `indra skills install` again |
