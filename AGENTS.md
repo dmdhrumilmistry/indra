@@ -107,6 +107,26 @@ Write `README.md` and `docs/` for someone who has never used indra:
 
 Check the site and its links with `indra dev site --out _site`.
 
+## Keep docs and MCP servers updated
+
+Every change to what indra does updates these too, in the same commit or PR. Go through the list
+before you push:
+
+| What changed | Update |
+|---|---|
+| Anything a user sees or types | its guide in `docs/guides/`, the row in `docs/features.md`, `tools/indra/README.md` |
+| Any release-worthy change | `CHANGELOG.md`, under **Unreleased** |
+| A console page a screenshot shows | the picture in `assets/screenshots/` |
+| A setting in `indra.toml` | the guide that shows it, and the form in **Settings** |
+| A feature an agent could use | a tool in `indra mcp` (`src/deck/mcp.rs`) or, for log data, `indra siem mcp` (`src/deck/siem.rs`) |
+| A feature that has an MCP tool | that tool's description, input schema and test |
+| Any MCP tool | the lists in `docs/guides/mcp.md` |
+
+An MCP tool has the same limits as the console: it never returns a secret, frames text from
+repositories and logs as untrusted, and does nothing that needs a person's yes without saying so in
+its description. A tool that changes or sends something is not in `WORKFLOW_TOOLS`, the list an
+agent may call without asking.
+
 ## indra (Rust)
 
 `tools/indra` is one Rust crate and one binary: `src/mem/` is the graph memory
