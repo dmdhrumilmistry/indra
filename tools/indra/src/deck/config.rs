@@ -1894,7 +1894,7 @@ fn none_if_empty(v: &Option<String>) -> Option<String> {
 #[serde(deny_unknown_fields)]
 pub struct ConnectorCfg {
     pub name: String,
-    /// jira | github | clickup | linear | custom
+    /// jira | github | clickup | linear | custom | mcp
     pub kind: String,
     /// Who works on its tickets, as the Findings page shows it ("Payments").
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1927,11 +1927,18 @@ pub struct ConnectorCfg {
     /// Custom: more request headers ("secret:<name>" for keys).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub headers: std::collections::BTreeMap<String, String>,
+    /// MCP: the server's name in MCP & tools (`[[tool]]`), and its tool that
+    /// creates a ticket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
     /// Custom: the JSON to send, with {title}, {body}, {severity}, ...
     /// filled in inside its strings (default: every field, by name).
+    /// MCP: arguments to add to those indra fills in by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// Custom: where the reply holds the ticket's key and its address, as
+    /// Custom and MCP: where the reply holds the ticket's key and its address, as
     /// JSON pointers ("/result/number").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_path: Option<String>,
@@ -3100,10 +3107,10 @@ pub fn build_settings(
                 crate::deck::trackers::KINDS.join(", ")
             )));
         }
-        let custom = c.kind == "custom";
+        let one_way = crate::deck::trackers::one_way(&c.kind);
         match crate::deck::secrets::reference(&c.token) {
             Some(n) => crate::deck::secrets::validate_name(n).map_err(at)?,
-            None if custom && c.token.is_empty() => {}
+            None if one_way && c.token.is_empty() => {}
             None => return Err(at("token must be a secret reference, \"secret:<name>\" (set it in Settings > Secrets), never the token itself".into())),
         }
         if c.kind == "jira" && (c.url.is_none() || c.email.is_none()) {
@@ -3116,12 +3123,20 @@ pub fn build_settings(
                 return Err(at("url must start with https://".into()));
             }
         }
-        if c.project.trim().is_empty() && !custom {
+        if c.project.trim().is_empty() && !one_way {
             return Err(at(
                 "project is required (Jira key, GitHub owner/repo, or ClickUp list id)".into(),
             ));
         }
         crate::deck::trackers::validate_ticket_options(c).map_err(at)?;
+        if let Some(n) = &c.server {
+            if !file.tool.iter().any(|t| &t.name == n && t.kind == "mcp") {
+                return Err(at(format!(
+                    "no MCP server named '{}' (Settings > MCP & tools)",
+                    n
+                )));
+            }
+        }
         for k in c.states.keys() {
             if !["running", "review", "done", "failed"].contains(&k.as_str()) {
                 return Err(at(format!(

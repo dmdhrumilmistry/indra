@@ -32,7 +32,7 @@
 
 use crate::deck::api_util::{self, bad, internal, not_found, ApiError, ApiResult, App};
 use crate::deck::config::Harness;
-use crate::deck::trackers::NewTicket;
+use crate::deck::trackers::{key_from, one_way, NewTicket};
 use crate::findings::{field, fingerprint};
 use crate::mem::time::{format_unix, now_iso};
 use axum::extract::{Query, Request, State};
@@ -126,56 +126,105 @@ pub struct Record {
     pub events: Vec<Event>,
 }
 
-/// `findings.json` in the data folder.
+/// `findings.json` in the data folder. The console and `indra mcp` may both
+/// have it open: it is read again when it changed, and locked while one of
+/// them writes it.
 pub struct Store {
     path: PathBuf,
-    data: Mutex<BTreeMap<String, Record>>,
+    data: Mutex<Kept>,
     /// One request creates tickets at a time, so a double click does not
     /// create two.
     creating: tokio::sync::Mutex<()>,
 }
 
+/// The records, and the file's size and time when they were read.
+#[derive(Default)]
+struct Kept {
+    stamp: Option<(u64, SystemTime)>,
+    records: BTreeMap<String, Record>,
+}
+
 impl Store {
     pub fn open(path: PathBuf) -> Store {
-        let data = match std::fs::read_to_string(&path) {
-            Ok(t) => serde_json::from_str(&t).unwrap_or_else(|e| {
+        let s = Store {
+            path,
+            data: Mutex::default(),
+            creating: tokio::sync::Mutex::new(()),
+        };
+        drop(s.fresh());
+        s
+    }
+
+    fn stamp(&self) -> Option<(u64, SystemTime)> {
+        let m = std::fs::metadata(&self.path).ok()?;
+        Some((m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+    }
+
+    /// The records as the file has them now.
+    fn fresh(&self) -> std::sync::MutexGuard<'_, Kept> {
+        let mut d = self.data.lock().unwrap();
+        let stamp = self.stamp();
+        if stamp.is_none() || stamp == d.stamp {
+            return d;
+        }
+        if let Ok(t) = std::fs::read_to_string(&self.path) {
+            d.records = serde_json::from_str(&t).unwrap_or_else(|e| {
                 // Never write over what could not be read: keep a copy.
-                let kept = path.with_extension("json.unreadable");
+                let kept = self.path.with_extension("json.unreadable");
                 eprintln!(
                     "indra: {} cannot be read ({}); kept as {}",
-                    path.display(),
+                    self.path.display(),
                     e,
                     kept.display()
                 );
-                let _ = std::fs::rename(&path, kept);
+                let _ = std::fs::rename(&self.path, kept);
                 BTreeMap::new()
-            }),
-            Err(_) => BTreeMap::new(),
-        };
-        Store {
-            path,
-            data: Mutex::new(data),
-            creating: tokio::sync::Mutex::new(()),
+            });
+            d.stamp = stamp;
         }
+        d
+    }
+
+    /// A lock other processes see, held until the file is dropped.
+    fn lock_file(&self, name: &str) -> Result<std::fs::File, String> {
+        let p = self.path.with_file_name(name);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("{}: {}", d.display(), e))?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&p)
+            .map_err(|e| format!("{}: {}", p.display(), e))
+    }
+
+    /// Held while tickets are created, here or by another indra.
+    async fn create_lock(
+        &self,
+    ) -> Result<(tokio::sync::MutexGuard<'_, ()>, std::fs::File), String> {
+        let one = self.creating.lock().await;
+        let f = self.lock_file("findings-tickets.lock")?;
+        f.try_lock().map_err(|_| {
+            "another indra on this computer is creating tickets: try again in a moment".to_string()
+        })?;
+        Ok((one, f))
     }
 
     fn get(&self, id: &str) -> Record {
-        self.data
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .unwrap_or_default()
+        self.fresh().records.get(id).cloned().unwrap_or_default()
     }
 
     fn all(&self) -> BTreeMap<String, Record> {
-        self.data.lock().unwrap().clone()
+        self.fresh().records.clone()
     }
 
     /// Change one record and save. Nothing changes when saving fails.
     fn edit(&self, id: &str, f: impl FnOnce(&mut Record)) -> ApiResult<Record> {
-        let mut d = self.data.lock().unwrap();
-        let mut next = d.clone();
+        let lock = self.lock_file("findings.lock").map_err(internal)?;
+        lock.lock().map_err(|e| internal(e.to_string()))?;
+        let mut d = self.fresh();
+        let mut next = d.records.clone();
         let r = next.entry(id.to_string()).or_default();
         f(r);
         let n = r.events.len();
@@ -185,7 +234,10 @@ impl Store {
         let out = r.clone();
         let text = serde_json::to_string_pretty(&next).map_err(|e| internal(e.to_string()))?;
         crate::deck::confedit::write_atomic(&self.path, &text).map_err(internal)?;
-        *d = next;
+        *d = Kept {
+            stamp: self.stamp(),
+            records: next,
+        };
         Ok(out)
     }
 }
@@ -554,7 +606,7 @@ fn connectors(app: &App) -> Value {
         .settings()
         .connectors
         .iter()
-        .map(|c| json!({ "name": c.name, "kind": c.kind, "project": c.project, "team": c.team }))
+        .map(|c| json!({ "name": c.name, "kind": c.kind, "project": c.project, "team": c.team, "server": c.server, "one_way": one_way(&c.kind) }))
         .collect::<Vec<_>>())
 }
 
@@ -890,8 +942,7 @@ async fn update(
         })?;
         done += 1;
         if let (true, Some(to), Some(t)) = (r.tell_ticket, &to, rec.ticket) {
-            if t.kind != "custom"
-                && (before.state != to.state || before.resolution != to.resolution)
+            if !one_way(&t.kind) && (before.state != to.state || before.resolution != to.resolution)
             {
                 tell.push((id.clone(), t, to.clone()));
             }
@@ -1037,29 +1088,53 @@ async fn ticket(
     // Held while tickets are created; a preview need not wait.
     let _one = match r.dry_run {
         true => None,
-        false => Some(app.findings.creating.lock().await),
+        false => Some(app.findings.create_lock().await.map_err(bad)?),
     };
     let (groups, _, _) = load(&app, r.h.as_deref()).await?;
     let tracker = match r.dry_run {
         true => None,
         false => Some(crate::deck::board::tracker(&app, c).map_err(bad)?),
     };
+    let results = create_tickets(
+        &app.findings,
+        &groups,
+        c,
+        tracker.as_ref(),
+        &r.ids,
+        (&title, &note),
+        &who.user,
+    )
+    .await;
+    Ok(Json(json!({ "results": results })))
+}
+
+/// Create a ticket for each finding, or link the one it has already. Without
+/// a tracker: only what would be sent. The caller holds the create lock.
+async fn create_tickets(
+    store: &Store,
+    groups: &[Group],
+    c: &crate::deck::config::ConnectorCfg,
+    tracker: Option<&crate::deck::trackers::Tracker<'_>>,
+    ids: &[String],
+    (title, note): (&str, &str),
+    by: &str,
+) -> Vec<Value> {
     let mut results = vec![];
     let mut seen = HashSet::new();
-    for id in r.ids.iter().filter(|i| seen.insert(i.as_str())) {
+    for id in ids.iter().filter(|i| seen.insert(i.as_str())) {
         let Some(g) = groups.iter().find(|g| &g.id == id) else {
             results.push(json!({ "id": id, "ok": false, "error": "no such finding" }));
             continue;
         };
-        let rec = app.findings.get(id);
-        let t = match new_ticket(g, &rec, &title, &note) {
+        let rec = store.get(id);
+        let t = match new_ticket(g, &rec, title, note) {
             Ok(t) => t,
             Err(e) => {
                 results.push(json!({ "id": id, "ok": false, "error": e }));
                 continue;
             }
         };
-        let Some(tracker) = &tracker else {
+        let Some(tracker) = tracker else {
             results.push(json!({ "id": id, "ok": true, "title": t.title, "body": t.body, "severity": t.severity }));
             continue;
         };
@@ -1079,15 +1154,15 @@ async fn ticket(
             }
         };
         let was_new = now_of(g, &rec).state == "new";
-        let saved = app.findings.edit(id, |rec| {
-            let name = if c.kind == "custom" {
+        let saved = store.edit(id, |rec| {
+            let name = if one_way(&c.kind) {
                 c.name.as_str()
             } else {
                 kind_name(&c.kind)
             };
             rec.events.push(Event {
                 at: now_iso(),
-                by: who.user.clone(),
+                by: by.to_string(),
                 text: format!(
                     "Ticket {} {} {}",
                     x.key,
@@ -1119,7 +1194,205 @@ async fn ticket(
             Err(e) => json!({ "id": id, "ok": false, "error": format!("created {} but could not save the link: {}", x.key, e.1) }),
         });
     }
-    Ok(Json(json!({ "results": results })))
+    results
+}
+
+// ---- for `indra mcp` ------------------------------------------------------------------
+
+/// The same findings, for an agent in any MCP client (see `mcp.rs`). It reads
+/// them and creates tickets; people move and close them in the console.
+pub(crate) struct ForAgents {
+    settings: crate::deck::config::Settings,
+    store: Store,
+}
+
+impl ForAgents {
+    pub(crate) fn open(settings: crate::deck::config::Settings) -> ForAgents {
+        let store = Store::open(settings.data_dir.join("findings.json"));
+        ForAgents { settings, store }
+    }
+
+    fn groups(&self, harness: Option<&str>) -> Result<Vec<Group>, String> {
+        let h = match harness {
+            Some(n) => self.settings.harnesses.iter().find(|h| h.name == n),
+            None => self.settings.harnesses.first(),
+        }
+        .ok_or("no such harness")?;
+        Ok(collect(h, &self.settings.data_dir).0)
+    }
+
+    /// One finding by its id, or by the name a review gave it when only one
+    /// has that name.
+    fn one<'a>(&self, groups: &'a [Group], id: &str) -> Result<&'a Group, String> {
+        if let Some(g) = groups.iter().find(|g| g.id == id) {
+            return Ok(g);
+        }
+        let hits: Vec<&Group> = groups
+            .iter()
+            .filter(|g| g.fingerprint == id || field(&g.seen[0].finding, "id") == id)
+            .collect();
+        match hits[..] {
+            [g] => Ok(g),
+            [] => Err(format!("no finding '{}': see list_findings", id)),
+            _ => Err(format!(
+                "{} findings are called '{}': use the id from list_findings",
+                hits.len(),
+                id
+            )),
+        }
+    }
+
+    pub(crate) fn list(&self, args: &Value) -> Result<String, String> {
+        let want = |k: &str| args[k].as_str().filter(|v| !v.is_empty());
+        let state = want("state").unwrap_or("open");
+        if state != "open" && !STATES.contains(&state) {
+            return Err(format!("state must be open, {}", STATES.join(", ")));
+        }
+        let kept = self.store.all();
+        let none = Record::default();
+        let mut all: Vec<Value> = self
+            .groups(want("harness"))?
+            .iter()
+            .map(|g| brief(g, kept.get(&g.id).unwrap_or(&none), &[]))
+            .filter(|f| match state {
+                "open" => f["state"] != "closed",
+                s => f["state"] == s,
+            })
+            .filter(|f| want("severity").is_none_or(|s| f["severity"] == s))
+            .filter(|f| {
+                want("project").is_none_or(|p| f["target"]["name"] == p || f["target"]["path"] == p)
+            })
+            .collect();
+        let rank = |f: &Value| {
+            ["critical", "high", "medium", "low"]
+                .iter()
+                .position(|s| f["severity"] == *s)
+                .unwrap_or(4)
+        };
+        all.sort_by_key(rank);
+        let total = all.len();
+        all.truncate(100);
+        let keep = [
+            "id", "finding", "title", "severity", "class", "file", "line", "state", "owner", "due",
+            "overdue",
+        ];
+        let rows: Vec<Value> = all
+            .iter()
+            .map(|f| {
+                let mut o: serde_json::Map<String, Value> = keep
+                    .iter()
+                    .map(|k| (k.to_string(), f[*k].clone()))
+                    .collect();
+                o.insert("project".into(), f["target"]["path"].clone());
+                o.insert("ticket".into(), f["ticket"]["key"].clone());
+                Value::Object(o)
+            })
+            .collect();
+        let to: Vec<Value> = self
+            .settings
+            .connectors
+            .iter()
+            .map(|c| json!({ "name": c.name, "kind": c.kind, "team": c.team }))
+            .collect();
+        serde_json::to_string_pretty(
+            &json!({ "total": total, "shown": rows.len(), "findings": rows, "connectors": to }),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn get(&self, args: &Value) -> Result<String, String> {
+        let groups = self.groups(args["harness"].as_str())?;
+        let g = self.one(&groups, args["id"].as_str().ok_or("id is required")?)?;
+        serde_json::to_string_pretty(&full(g, &self.store.get(&g.id), &[]))
+            .map_err(|e| e.to_string())
+    }
+
+    /// The tracker for a finding: the one asked for, the only one, or the
+    /// one of the team that owns it.
+    fn goes_to(
+        &self,
+        asked: Option<&str>,
+        owner: &str,
+    ) -> Result<&crate::deck::config::ConnectorCfg, String> {
+        let all = &self.settings.connectors;
+        let names = || {
+            all.iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match (asked, &all[..]) {
+            (_, []) => Err(
+                "no ticket tracker is connected: add one in the console, Settings > Connectors"
+                    .into(),
+            ),
+            (Some(n), _) => self
+                .settings
+                .connector(n)
+                .ok_or_else(|| format!("no connector named '{}', only {}", n, names())),
+            (None, [c]) => Ok(c),
+            (None, _) => all
+                .iter()
+                .find(|c| !owner.is_empty() && c.team.as_deref() == Some(owner))
+                .ok_or_else(|| format!("connector is required: one of {}", names())),
+        }
+    }
+
+    pub(crate) async fn ticket(&self, args: &Value) -> Result<String, String> {
+        let dry = args["dry_run"].as_bool().unwrap_or(false);
+        if self.settings.read_only && !dry {
+            return Err("indra is set to read-only (indra.toml): it creates no tickets".into());
+        }
+        let said = |k: &str| args[k].as_str().unwrap_or("");
+        let title = one_line("title", said("title"), 250).map_err(|e| e.1)?;
+        let note = text("the note", said("note")).map_err(|e| e.1)?;
+        let groups = self.groups(args["harness"].as_str())?;
+        let g = self.one(&groups, args["id"].as_str().ok_or("id is required")?)?;
+        let c = self.goes_to(args["connector"].as_str(), &self.store.get(&g.id).owner)?;
+        let vault = crate::deck::secrets::Vault::open(self.settings.data_dir.join("secrets"));
+        let (_one, tracker) = match dry {
+            true => (None, None),
+            false => (
+                Some(self.store.create_lock().await?),
+                Some(crate::deck::board::tracker_with(&self.settings, &vault, c)?),
+            ),
+        };
+        let made = create_tickets(
+            &self.store,
+            &groups,
+            c,
+            tracker.as_ref(),
+            std::slice::from_ref(&g.id),
+            (&title, &note),
+            "indra mcp",
+        )
+        .await;
+        let x = made.first().ok_or("nothing was created")?;
+        if x["ok"] != true {
+            return Err(format!("no ticket: {}", field(x, "error")));
+        }
+        if dry {
+            return Ok(format!(
+                "Nothing was sent. {} would get:\n\n# {}\n\n{}",
+                c.name,
+                field(x, "title"),
+                field(x, "body")
+            ));
+        }
+        Ok(format!(
+            "{} {} in {}. {}",
+            if x["existed"] == true {
+                "Linked the ticket that exists already:"
+            } else {
+                "Created"
+            },
+            field(&x["ticket"], "key"),
+            c.name,
+            field(&x["ticket"], "url")
+        )
+        .trim_end()
+        .to_string())
+    }
 }
 
 fn kind_name(k: &str) -> &str {
@@ -1141,23 +1414,6 @@ struct LinkReq {
     connector: String,
     #[serde(default)]
     key: String,
-}
-
-/// A ticket's key as people paste it: `#12`, or the ticket's address.
-fn key_from(v: &str) -> String {
-    let v = v.trim();
-    let Some((_, rest)) = v.split_once("://") else {
-        return v.trim_start_matches('#').to_string();
-    };
-    let path = rest.split(['?', '#']).next().unwrap_or("");
-    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-    // Linear puts the title behind the key: /issue/ENG-12/the-title
-    let after = parts.iter().position(|p| *p == "issue").map(|i| i + 1);
-    after
-        .and_then(|i| parts.get(i))
-        .or(parts.last().filter(|_| parts.len() > 1))
-        .unwrap_or(&"")
-        .to_string()
 }
 
 async fn link(
@@ -1222,7 +1478,7 @@ async fn sync(State(app): State<Arc<App>>, Json(r): Json<SyncReq>) -> ApiResult<
         .filter_map(|g| {
             let rec = app.findings.get(&g.id);
             let open = now_of(g, &rec).state != "closed";
-            let t = rec.ticket.filter(|t| open && t.kind != "custom")?;
+            let t = rec.ticket.filter(|t| open && !one_way(&t.kind))?;
             Some((g, t))
         })
         .collect();
@@ -1687,6 +1943,29 @@ mod tests {
     }
 
     #[test]
+    fn two_programs_share_the_store() {
+        let dir = std::env::temp_dir().join(format!("indra-findings-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("findings.json");
+        let (a, b) = (Store::open(p.clone()), Store::open(p));
+        a.edit("x", |r| r.owner = "me".into()).unwrap();
+        assert_eq!(b.get("x").owner, "me");
+        // Each keeps what the other wrote, also when both write at once.
+        std::thread::scope(|s| {
+            for (st, who) in [(&a, "a"), (&b, "b")] {
+                s.spawn(move || {
+                    for i in 0..40 {
+                        st.edit(&format!("{}{}", who, i), |r| r.owner = who.into())
+                            .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!((a.all().len(), b.all().len()), (81, 81));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_broken_store_is_kept_aside() {
         let dir =
             std::env::temp_dir().join(format!("indra-findings-broken-{}", std::process::id()));
@@ -1828,6 +2107,44 @@ mod tests {
         assert_eq!(v["results"][0]["ticket"]["url"], "https://desk.example/77");
         assert_eq!(sent.lock().unwrap()[1]["summary"], "Hash");
         assert_eq!(sent.lock().unwrap()[1]["where"], "app/b.py:7");
+
+        // The same for an agent, through `indra mcp`: it sees what the
+        // console did, and the console sees what it does.
+        let f = ForAgents::open((*fx.app.settings()).clone());
+        let v: Value = serde_json::from_str(&f.list(&json!({})).unwrap()).unwrap();
+        let seen: Vec<(String, String)> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (field(x, "id"), field(x, "ticket")))
+            .collect();
+        assert!(seen.contains(&(a.clone(), "SEC-1".into())), "{}", v);
+        assert_eq!(v["connectors"][0]["name"], "j");
+        assert!(f.list(&json!({ "state": "nope" })).is_err());
+        let one = f.get(&json!({ "id": a })).unwrap();
+        assert!(one.contains("bind it") && one.contains("Ticket SEC-1 created in Jira"));
+        let again = f.ticket(&json!({ "id": a, "connector": "j" })).await;
+        assert!(again.unwrap_err().contains("already has a ticket"));
+        // Two trackers and no owner: it has to say which.
+        fx.app
+            .findings
+            .edit(&b, |r| {
+                r.ticket = None;
+                r.owner.clear()
+            })
+            .unwrap();
+        let e = f.ticket(&json!({ "id": b })).await.unwrap_err();
+        assert!(e.contains("one of j, desk"), "{}", e);
+        let before = sent.lock().unwrap().len();
+        let dry = f
+            .ticket(&json!({ "id": b, "connector": "desk", "dry_run": true }))
+            .await
+            .unwrap();
+        assert!(dry.starts_with("Nothing was sent"), "{}", dry);
+        assert_eq!(sent.lock().unwrap().len(), before);
+        let made = f.ticket(&json!({ "id": b, "connector": "desk" })).await;
+        assert_eq!(made.unwrap(), "Created 77 in desk. https://desk.example/77");
+        assert_eq!(rows(&fx).await["b"]["ticket"]["key"], "77");
 
         // Done in the tracker: to verify, once.
         let sync = || call(&fx, "POST", "/api/findings/sync", json!({}));

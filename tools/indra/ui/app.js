@@ -5739,6 +5739,8 @@
     { label: "Splunk", v: { name: "splunk", kind: "splunk", category: "siem", url: "https://splunk:8089", token: "secret:splunk-ro" } },
     { label: "Log files", v: { name: "logs", kind: "files", category: "siem", paths: ["/var/log/auth.log"] } }
   ];
+  // Trackers indra also imports from and follows, and those it only sends to.
+  var TWO_WAY = ["jira", "github", "clickup", "linear"], ONE_WAY = ["custom", "mcp"];
   // Starting points for "Add profile".
   var PROFILE_TEMPLATES = [
     { label: "Planner (Opus, read-only)", v: { name: "planner", description: "Reads and plans; changes nothing", runner: "claude", model: "opus", permission_mode: "dontAsk", effort: "high",
@@ -5814,27 +5816,37 @@
       } },
     connector: { tab: "connectors", noun: "connector", fields: function (c) { return [
       { k: "name", label: "Name", req: true },
-      { k: "kind", label: "Tracker", type: "select", req: true, options: [["jira", "Jira (Cloud)"], ["github", "GitHub Issues"], ["clickup", "ClickUp"], ["linear", "Linear"], ["custom", "Custom: any tool with a web address (webhook)"]] },
+      { k: "kind", label: "Tracker", type: "select", req: true, options: [["jira", "Jira (Cloud)"], ["github", "GitHub Issues"], ["clickup", "ClickUp"], ["linear", "Linear"], ["mcp", "MCP: a tool of any MCP server"], ["custom", "Custom: any tool with a web address (webhook)"]] },
       { k: "team", label: "Team", placeholder: "Payments", help: "Who fixes what is sent here. Findings show it when you create a ticket, and it becomes their owner." },
-      { k: "url", label: "Site URL", placeholder: "https://acme.atlassian.net", help: "Jira: your site. Custom: the address each ticket is posted to. GitHub, ClickUp and Linear: leave empty for the public API (set it for GitHub Enterprise)." },
-      { k: "project", label: "Project", help: "Jira project key (SEC), GitHub owner/repo, ClickUp list id, or Linear team key (ENG). Custom: optional." },
-      { k: "query", label: "Filter", help: "Jira: extra JQL (labels = agent). GitHub or Linear: a label. ClickUp: statuses, comma-separated. Imports follow the tracker's pages, up to 500 items." },
-      { k: "email", label: "Account email (Jira)" },
-      { k: "token", label: "Token", placeholder: "secret:jira", help: "A secret reference, never the token itself: add the token in the Secrets tab (scope it to connector:<this name>). Custom: optional, sent as a bearer token." },
-      { k: "issue_type", label: "New tickets: issue type (Jira)", placeholder: "Bug" },
+      { k: "server", on: ["mcp"], label: "MCP server", type: "select", options: opts((c.config.tool || []).filter(function (t) { return t.kind === "mcp"; }).map(function (t) { return t.name; }), "Choose one"), help: "Add it under MCP & tools first. Its address, command and keys stay there." },
+      { k: "tool", on: ["mcp"], label: "Its tool that creates a ticket", placeholder: "create_issue", help: "Press Test beside the server in MCP & tools to see the names of its tools." },
+      { k: "url", on: ["jira"], label: "Site URL", placeholder: "https://acme.atlassian.net" },
+      { k: "url", on: ["custom"], label: "Address", placeholder: "https://desk.example.com/api/requests", help: "Each ticket is posted here." },
+      { k: "url", on: ["github", "clickup", "linear"], label: "API address", placeholder: "the public one", help: "Leave it empty, unless you have a server of your own (GitHub Enterprise)." },
+      { k: "project", on: ["jira"], label: "Project key", placeholder: "SEC" },
+      { k: "project", on: ["github"], label: "Repository", placeholder: "owner/repo" },
+      { k: "project", on: ["clickup"], label: "List id" },
+      { k: "project", on: ["linear"], label: "Team key", placeholder: "ENG" },
+      { k: "project", on: ["mcp", "custom"], label: "Project (optional)", help: "The tool's own name or id for it: a Jira project key, owner/repo, a list id." },
+      { k: "query", on: TWO_WAY, label: "Filter", help: "Jira: extra JQL (labels = agent). GitHub or Linear: a label. ClickUp: statuses, comma-separated. Imports follow the tracker's pages, up to 500 items." },
+      { k: "email", on: ["jira"], label: "Account email" },
+      { k: "token", on: TWO_WAY, label: "Token", placeholder: "secret:jira", help: "A secret reference, never the token itself: add the token in the Secrets tab (scope it to connector:<this name>)." },
+      { k: "token", on: ["custom"], label: "Token (optional)", placeholder: "secret:desk", help: "Sent as a bearer token. A secret reference: add the token in the Secrets tab (scope it to connector:<this name>)." },
+      { k: "issue_type", on: ["jira", "mcp"], label: "New tickets: issue type", placeholder: "Bug" },
       { k: "labels", label: "New tickets: labels", type: "list", placeholder: "appsec", help: "One per line, on every ticket made from a finding." },
-      { k: "headers", label: "Custom: headers", type: "kv", help: "Name=value per line, e.g. X-Api-Key=secret:desk. Write a key as a secret reference." },
-      { k: "body", label: "Custom: what to send (JSON)", type: "textarea", placeholder: '{"summary": "{title}", "description": "{body}", "priority": "{priority}"}', help: "Names in braces are filled in: {title}, {body}, {severity}, {priority}, {fingerprint}, {labels}, {project}, {team}, {finding}, {file}, {line}, {class}, {run}. Empty: all of them as one JSON object." },
-      { k: "key_path", label: "Custom: where the answer has the ticket's number", placeholder: "/result/number" },
-      { k: "url_path", label: "Custom: where the answer has the ticket's address", placeholder: "/result/url" },
-      { k: "profile", label: "Run with profile", type: "select", options: opts(cfgProfileNames(c), "None") },
-      { k: "node", label: "Node", type: "select", options: opts(cfgNodeNames(c), "local") },
-      { k: "target", label: "Target", help: "The directory agents work in for these items (default: the harness's first target)." },
-      { k: "prompt", label: "Instructions", type: "textarea", help: "Optional. {title}, {key}, {url} and {body} are filled in." },
-      { k: "poll_minutes", label: "Import every N minutes", type: "number", placeholder: "only when asked" },
-      { k: "auto_run", label: "Start an agent on each new item (within the node's capacity)", type: "bool" },
-      { k: "states", label: "States in the tracker", type: "kv", help: "running=In Progress, review=In Review, done=Done, failed=... one per line (GitHub: a label, or open/closed)." }]; },
-      summary: function (x) { return (x.team ? x.team + ": " : "") + x.kind + " " + (x.project || x.url || "") + (x.query ? " (" + x.query + ")" : "") + (x.auto_run ? ", auto-run" : ""); } },
+      { k: "headers", on: ["custom"], label: "Headers", type: "kv", help: "Name=value per line, e.g. X-Api-Key=secret:desk. Write a key as a secret reference." },
+      { k: "body", on: ["custom"], label: "What to send (JSON)", type: "textarea", placeholder: '{"summary": "{title}", "description": "{body}", "priority": "{priority}"}', help: "Names in braces are filled in: {title}, {body}, {severity}, {priority}, {fingerprint}, {labels}, {project}, {team}, {finding}, {file}, {line}, {class}, {run}. Empty: all of them as one JSON object." },
+      { k: "body", on: ["mcp"], label: "More arguments (JSON, optional)", type: "textarea", placeholder: '{"cloudId": "acme.atlassian.net"}', help: "indra fills in the title, the text, the project and the labels by itself. Add what else the tool needs. Names in braces are filled in: {title}, {body}, {severity}, {priority}, {fingerprint}, {labels}, {project}, {team}, {finding}, {file}, {line}, {class}, {run}." },
+      { k: "key_path", on: ONE_WAY, label: "Where the answer has the ticket's number", placeholder: "/result/number", help: "A JSON pointer. MCP: leave it empty, unless the number is not found." },
+      { k: "url_path", on: ONE_WAY, label: "Where the answer has the ticket's address", placeholder: "/result/url" },
+      { k: "profile", on: TWO_WAY, label: "Run with profile", type: "select", options: opts(cfgProfileNames(c), "None") },
+      { k: "node", on: TWO_WAY, label: "Node", type: "select", options: opts(cfgNodeNames(c), "local") },
+      { k: "target", on: TWO_WAY, label: "Target", help: "The directory agents work in for these items (default: the harness's first target)." },
+      { k: "prompt", on: TWO_WAY, label: "Instructions", type: "textarea", help: "Optional. {title}, {key}, {url} and {body} are filled in." },
+      { k: "poll_minutes", on: TWO_WAY, label: "Import every N minutes", type: "number", placeholder: "only when asked" },
+      { k: "auto_run", on: TWO_WAY, label: "Start an agent on each new item (within the node's capacity)", type: "bool" },
+      { k: "states", on: TWO_WAY, label: "States in the tracker", type: "kv", help: "running=In Progress, review=In Review, done=Done, failed=... one per line (GitHub: a label, or open/closed)." }]; },
+      summary: function (x) { return (x.team ? x.team + ": " : "") + x.kind + " " + (x.server ? x.server + " " : "") + (x.project || x.url || "") + (x.query ? " (" + x.query + ")" : "") + (x.auto_run ? ", auto-run" : ""); } },
     profile: { tab: "profiles", noun: "profile", fields: function (c) { return [
       { k: "name", label: "Name", req: true, help: "Pick it on Run an agent, in presets, in workflow steps and on the board." },
       { k: "description", label: "Description" },
@@ -6038,12 +6050,17 @@
   }
 
   function itemForm(fields, item, title, onSave, onCancel) {
-    var ctl = fields.map(function (f) { return { k: f.k, c: control(f, item[f.k]) }; });
+    var ctl = fields.map(function (f) { return { k: f.k, on: f.on, c: control(f, item[f.k]) }; });
+    // A field with `on` belongs to those kinds only: the others neither show nor save it.
+    var kind = ctl.filter(function (x) { return x.k === "kind"; })[0];
+    function off(x) { return !!x.on && x.on.indexOf(kind.c.get()) < 0; }
+    function fit() { ctl.forEach(function (x) { if (x.on) x.c.el.hidden = off(x); }); }
+    if (kind) { kind.c.el.addEventListener("change", fit); fit(); }
     var err = h("div", { class: "note bad", hidden: true, role: "alert" });
     var save = h("button", { class: "primary", type: "submit" }, "Save");
     var form = h("form", { class: "form card cfgform", onsubmit: function (e) {
       e.preventDefault();
-      var o = keepUnshown(item, ctl); ctl.forEach(function (x) { var v = x.c.get(); if (v !== undefined) o[x.k] = v; });
+      var o = keepUnshown(item, ctl); ctl.forEach(function (x) { var v = off(x) ? undefined : x.c.get(); if (v !== undefined) o[x.k] = v; });
       save.disabled = true; err.hidden = true;
       onSave(o).catch(function (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; });
     } }, h("h2", { text: title }), ctl.map(function (x) { return x.c.el; }), err,

@@ -106,7 +106,7 @@ These fields matter when you press **Create ticket** on the [Findings](findings.
 | Field | What it does |
 |---|---|
 | `team` | The name people see under **Send to**. It also becomes the finding's owner |
-| `issue_type` | Jira: the type of a new ticket. `Bug` when empty |
+| `issue_type` | Jira and MCP: the type of a new ticket. `Bug` when empty |
 | `labels` | Put on every new ticket, such as `["appsec"]` |
 
 ### Any other tool
@@ -134,6 +134,9 @@ Names in braces are filled in: `{title}`, `{body}`, `{severity}`, `{priority}`, 
 as one JSON object. Keep `{fingerprint}` in it, so that your tool can tell a ticket it already has.
 
 A custom connector only creates tickets. It does not import work to the board, and **Sync tickets** skips it.
+
+`kind = "mcp"` creates them with a tool of an MCP server instead:
+[Create tickets through an MCP server](mcp.md#create-tickets-through-an-mcp-server).
 
 ### What goes over the network
 

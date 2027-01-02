@@ -22,7 +22,7 @@
   ];
   var WHY = { fixed: "Fixed", "false-positive": "False alarm", "accepted-risk": "Risk accepted", duplicate: "Duplicate" };
   var SEV = ["critical", "high", "medium", "low", "info"];
-  var KINDS = { jira: "Jira", github: "GitHub", clickup: "ClickUp", linear: "Linear", custom: "webhook" };
+  var KINDS = { jira: "Jira", github: "GitHub", clickup: "ClickUp", linear: "Linear", custom: "webhook", mcp: "MCP" };
   // What was chosen stays while the console is open.
   var st = { stage: null, sev: "", owner: "", q: "", sort: "sev", page: 0, id: null };
 
@@ -31,7 +31,9 @@
   function sev(s) { return h("span", { class: "sev sev-" + (s || "info"), text: s || "?" }); }
   function where(f) { return (f.file || "") + (f.line !== null && f.line !== undefined && f.line !== "" ? ":" + f.line : ""); }
   function day(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 10) : ""; }
-  function dest(c) { return (c.team || c.name) + " (" + (KINDS[c.kind] || c.kind) + (c.project ? " " + c.project : "") + ")"; }
+  function dest(c) { return (c.team || c.name) + " (" + (KINDS[c.kind] || c.kind) + (c.server ? " " + c.server : "") + (c.project ? " " + c.project : "") + ")"; }
+  // Only sent there: indra cannot ask such a tracker about a ticket later.
+  function oneWay(t) { return t.kind === "custom" || t.kind === "mcp"; }
   function text(v) { return v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v, null, 2) : String(v); }
 
   ui.page("findings", function (m, arg) {
@@ -76,7 +78,7 @@
     function drawActs(r) {
       acts.textContent = "";
       if (!r.total) return;
-      if (all.some(function (f) { return f.ticket && f.ticket.kind !== "custom" && f.state !== "closed"; }))
+      if (all.some(function (f) { return f.ticket && !oneWay(f.ticket) && f.state !== "closed"; }))
         acts.appendChild(h("button", { type: "button", disabled: !!noEdit, title: noEdit || "Ask the trackers how the tickets are doing. A ticket that is done moves its finding to To verify.", onclick: function (e) {
           var b = e.target; b.disabled = true;
           ui.api("/api/findings/sync", { method: "POST", body: { h: ui.S.h } }).then(function (x) {
@@ -145,7 +147,8 @@
             h("div", { class: "fi-where", text: (many ? f.target.name + "  " : "") + where(f) }),
             flags(f)),
           h("td", { class: "fi-own" + (f.owner ? "" : " muted"), text: f.owner || "No owner" }),
-          h("td", { class: "fi-tick" }, f.ticket ? f.ticket.key : h("span", { class: "muted", text: "-" })),
+          h("td", { class: "fi-tick" }, f.ticket ? f.ticket.key : noEdit || cannot(f) ? h("span", { class: "muted", text: "-" }) :
+            h("button", { type: "button", class: "small", "aria-label": "Create a ticket for " + (f.title || f.file), title: toWhom(f), onclick: function (e) { quickTicket(f, e.target); } }, "Create")),
           st.stage === null || st.stage === "closed" ? h("td", { class: "fi-state" }, stagePill(f)) : null);
         tr.addEventListener("click", function (e) { if (!e.target.closest("a, button, input, .fi-pick")) open(f.id); });
         return tr;
@@ -252,7 +255,13 @@
           if (p) ui.api("/api/findings/update", { method: "POST", body: { h: ui.S.h, ids: [f.id], state: "fixing", note: "An agent works on the fix (session " + p.id + ")", tell_ticket: !!f.ticket } }).catch(function () { /* the session runs; the stage can be set by hand */ });
         });
       }, "primary") : null;
-      var ticket = f.ticket ? null : btn("Create ticket", function () { ticketDlg([f]); });
+      var ticket = null;
+      if (!f.ticket) {
+        var why = cannot(f), to = btn("Create ticket", function (e) { quickTicket(f, e.target); }), more = btn("...", function () { ticketDlg([f]); });
+        to.title = noEdit || why || toWhom(f); to.disabled = more.disabled = !!(noEdit || why);
+        more.title = "Look at it first: another tracker, title, or a note"; more.setAttribute("aria-label", "Look at the ticket first");
+        ticket = h("span", { class: "fi-split" }, to, conns.length ? more : null);
+      }
       var close = btn("Close...", function () { closeDlg([f]); });
       var next = {
         "new": [btn("Confirm", function () { move(f, "confirmed", "Confirmed"); }, "primary"), btn("False alarm", function () { closeDlg([f], "false-positive"); }), ticket, close],
@@ -273,7 +282,7 @@
           ui.confirm("Unlink " + tk.key + "?", "The ticket itself stays as it is in the tracker.", "Unlink").then(function (ok) {
             if (ok) ui.api("/api/findings/link", { method: "POST", body: { h: ui.S.h, id: f.id } }).then(changed).catch(function (e) { ui.toast(e.message, true); });
           });
-        }, "Unlink")) : h("span", null, h("span", { class: "muted", text: "None" }), conns.some(function (c) { return c.kind !== "custom"; }) ? edit(function () { linkDlg(f); }, "Link one") : null)],
+        }, "Unlink")) : h("span", null, h("span", { class: "muted", text: "None" }), conns.some(function (c) { return !oneWay(c); }) ? edit(function () { linkDlg(f); }, "Link one") : null)],
         ["Where", h("code", { class: "fi-where", text: where(f) })],
         ["Project", h("span", { title: f.target.path, text: f.target.name })],
         ["Seen", h("span", null, (f.times > 1 ? plural(f.times, "time") + ", first " + day(f.first_seen) + ", last in " : "in "), h("a", { href: "#/run/" + encodeURIComponent(f.run.key), text: f.run.name }))]
@@ -318,7 +327,7 @@
     function closeDlg(list, first) {
       var R = [["fixed", "Fixed", "The problem is gone."], ["false-positive", "False alarm", "It was never a problem. The reason teaches the next review."], ["accepted-risk", "Risk accepted", "It is real, and somebody decided to live with it."], ["duplicate", "Duplicate", "Another finding covers it."]];
       var cur = first || "fixed", why = h("textarea", { rows: "3", "aria-label": "Why" }), until = h("input", { type: "date" }), need = h("small");
-      var untilBox = h("label", null, "Open it again after (optional)", until), linked = list.filter(function (f) { return f.ticket && f.ticket.kind !== "custom"; }).length;
+      var untilBox = h("label", null, "Open it again after (optional)", until), linked = list.filter(function (f) { return f.ticket && !oneWay(f.ticket); }).length;
       var tell = h("input", { type: "checkbox" }); tell.checked = true;
       function set() { need.textContent = cur === "fixed" ? "Optional." : { "false-positive": "Say what makes it safe.", "accepted-risk": "Say why, and who decided.", duplicate: "Name the other finding." }[cur]; why.required = cur !== "fixed"; untilBox.hidden = cur !== "accepted-risk"; }
       set();
@@ -348,22 +357,50 @@
       });
     }
     function linkDlg(f) {
-      var to = h("select", { "aria-label": "Tracker" }, conns.filter(function (c) { return c.kind !== "custom"; }).map(function (c) { return h("option", { value: c.name, text: dest(c) }); }));
+      var to = h("select", { "aria-label": "Tracker" }, conns.filter(function (c) { return !oneWay(c); }).map(function (c) { return h("option", { value: c.name, text: dest(c) }); }));
       var key = h("input", { type: "text", required: true, placeholder: "SEC-118, or its address" });
       sheet("Link a ticket", about([f]), [h("label", null, "Tracker", to), h("label", null, "Ticket", key)], "Link", function () {
         return ui.api("/api/findings/link", { method: "POST", body: { h: ui.S.h, id: f.id, connector: to.value, key: key.value } }).then(function (r) { ui.toast("Linked to " + r.ticket.key); return changed(); });
       });
     }
+    // ---- tickets
+    var KEY = "indra.findings.connector";
+    // Why a finding gets no ticket, if so.
+    function cannot(f) {
+      return f.ticket ? "It has a ticket already" : f.state === "closed" ? "It is closed" :
+        f.state === "new" && f.status !== "verified" && f.status !== "needs-runtime" ? "Nobody checked it yet: confirm it first" : "";
+    }
+    // Where its ticket goes without asking: the only tracker, its owner's, or the last one used.
+    function goesTo(f) {
+      var last = ui.store(KEY);
+      function by(test) { return conns.filter(test)[0]; }
+      return conns.length === 1 ? conns[0] : (f.owner && by(function (c) { return c.team === f.owner; })) || by(function (c) { return c.name === last; }) || null;
+    }
+    function toWhom(f) { var c = goesTo(f); return c ? "Goes to " + dest(c) : conns.length ? "You choose where it goes, once" : "Connect a tracker first"; }
+    function made(r, url, old) {
+      var said = (old ? "Linked to the ticket that exists: " : "Created ") + r.key;
+      if (url) ui.toastAction(said, "Open", function () { window.open(url, "_blank", "noopener,noreferrer"); }); else ui.toast(said);
+    }
+    // One click. Without a place to send it to, the window asks for one.
+    function quickTicket(f, b) {
+      var c = goesTo(f);
+      if (!c) { ticketDlg([f]); return; }
+      b.disabled = true; b.textContent = "Creating...";
+      ui.api("/api/findings/ticket", { method: "POST", body: { h: ui.S.h, ids: [f.id], connector: c.name } }).then(function (r) {
+        var x = r.results[0];
+        return changed().then(function () { if (!x.ok) throw new Error(x.error); made(x.ticket, ui.safeUrl(x.ticket.url), x.existed); });
+      }).catch(function (e) { ui.toast("No ticket: " + e.message, true); drawRows(); if (item && item.id === f.id) drawDetail(item); });
+    }
     function ticketDlg(list) {
       var todo = list.filter(function (f) { return !f.ticket && f.state !== "closed"; }), one = todo.length === 1;
       if (!conns.length) {
-        sheet("Connect a tracker first", "", [h("p", { text: "Tickets go to Jira, GitHub, ClickUp, Linear, or any tool with a web address. Set one up once, and each team can have its own." }),
+        sheet("Connect a tracker first", "", [h("p", { text: "Tickets go to Jira, GitHub, ClickUp, Linear, any MCP server, or any tool with a web address. Set one up once, and each team can have its own." }),
           ui.S.ov.is_admin ? h("a", { class: "btn primary", href: "#/settings/connectors", onclick: function (e) { e.target.closest("dialog").close(); }, text: "Add a connector" }) : h("p", { class: "muted", text: "Ask an admin of this console to add it in Settings > Connectors." })]);
         return;
       }
       if (!todo.length) { ui.toast("These findings have a ticket already, or are closed.", true); return; }
       if (todo.length > 25) { ui.toast("At most 25 tickets at a time: select fewer findings.", true); return; }
-      var KEY = "indra.findings.connector", last = ui.store(KEY);
+      var start = one && goesTo(todo[0]), last = start ? start.name : ui.store(KEY);
       var to = h("select", { onchange: show }, conns.map(function (c) { return h("option", { value: c.name, text: dest(c) }); }));
       if (conns.some(function (c) { return c.name === last; })) to.value = last;
       var title = h("input", { type: "text", maxlength: "250" }), note = h("textarea", { rows: "2" }), view = h("div", { class: "fi-view" });
@@ -379,7 +416,8 @@
           return changed().then(function () {
             if (!ok.length) throw new Error(bad[0].error);
             picked = {}; drawRows();
-            ui.toast(one ? (old ? "Linked to the ticket that exists: " : "Created ") + ok[0].ticket.key : plural(ok.length, "ticket") + (old ? " (" + old + " existed already)" : "") + (bad.length ? ". " + bad.length + " failed: " + bad[0].error : ""), bad.length > 0);
+            if (one) made(ok[0].ticket, ui.safeUrl(ok[0].ticket.url), old);
+            else ui.toast(plural(ok.length, "ticket") + (old ? " (" + old + " existed already)" : "") + (bad.length ? ". " + bad.length + " failed: " + bad[0].error : ""), bad.length > 0);
           });
         });
       });

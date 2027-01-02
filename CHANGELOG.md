@@ -18,17 +18,24 @@ until they are fixed.
 
 ### Tickets for the team
 
-- **Create ticket** in Jira, GitHub Issues, ClickUp, Linear, or any tool with a web address
-  (`kind = "custom"`, with your own JSON). Each team can have its own connector.
-- You see the ticket before it is sent. Evidence and payloads are never in it, and an existing ticket is
+- **One click** creates a ticket in Jira, GitHub Issues, ClickUp or Linear, through **any MCP server**
+  (`kind = "mcp"`), or in any tool with a web address (`kind = "custom"`, with your own JSON). Each team can
+  have its own connector, and the finding's owner decides which one is used.
+- **...** beside the button shows the ticket before it is sent. Evidence and payloads are never in it, and an existing ticket is
   linked, not doubled. **Sync tickets** brings back what is done.
+
+### More in `indra mcp`
+
+- `list_findings`, `get_finding` and `create_ticket`: ask your own agent what is open, or for a ticket.
+- **Create with Claude** may use only the workflow tools without asking.
 
 ### A console that is easier to use
 
 - A menu on the left with tabs, in place of the long one on top. Pages fit the screen; lists scroll
   by themselves.
 - A welcome page for the first visit, a checklist on Home, Help, and search with Ctrl + K.
-- A run's page has tabs, the Settings sections are in groups, and everything works on a phone.
+- A run's page has tabs, the Settings sections are in groups, a connector's form asks only what its tracker
+  needs, and everything works on a phone.
 - Old addresses (`#/runs`, `#/settings/...`) still work. Renamed: Status is **Live**, Results is **Review runs**.
 
 ## v0.24.0

@@ -448,7 +448,7 @@ Everything the config file holds can be changed from the console, without a rest
 | **Teams** | plan and delegate: the planner, worker and reviewer profiles |
 | **Marketplaces** | Claude Code plugin marketplaces and skill repositories to install from |
 | **Harnesses** | custom harnesses, or **Customize** a built-in profile |
-| **Connectors** | Jira, GitHub Issues, ClickUp and Linear boards to import work items from, report back to, and create tickets in from findings; `custom` posts tickets to any address (imports follow pages, up to 500 items) |
+| **Connectors** | Jira, GitHub Issues, ClickUp and Linear boards to import work items from, report back to, and create tickets in from findings; `mcp` creates them with a tool of an MCP server, `custom` posts them to any address (imports follow pages, up to 500 items) |
 | **Secrets** | tokens agents and connectors use, encrypted, scoped to profiles and machines |
 | **File** | the whole `indra.toml` as text, with **Check** before **Save** |
 
@@ -1401,7 +1401,7 @@ max_runs = 3                             # default 3, at most 20
 should do and where to save it, and Claude Code builds it with indra's MCP server. It reads the
 format and this machine's profiles, nodes, repositories and skills, looks at the repository if it
 needs to (build and test commands), validates the workflow until it is right, and saves it; the
-page then offers it in the editor. Claude Code runs with only the indra tools and read-only file
+page then offers it in the editor. Claude Code runs with only the workflow tools and read-only file
 tools allowed; anything else it asks for waits for your answer on its process page.
 
 **`indra mcp`** is that MCP server, for any MCP client. In your own Claude Code:
@@ -1413,7 +1413,8 @@ claude mcp add indra -- indra mcp        # then: "make me a workflow that ..."
 Its tools: `workflow_guide` (the format and what this machine has), `list_workflows`,
 `get_workflow`, `validate_workflow` (checked exactly as `indra serve` loads it) and
 `save_workflow` (to `indra.toml`, keeping its comments, or to a repository's
-`.indra/workflows/`). It never runs a workflow or a command.
+`.indra/workflows/`). It never runs a workflow or a command. It also has `list_findings`,
+`get_finding` and `create_ticket` for what the reviews found: [indra and MCP](../../docs/guides/mcp.md).
 
 **Workflows as code.** A workflow can live in the repository it works on, as
 `.indra/workflows/<name>.toml`, to be reviewed, committed and shared like any other code. Every

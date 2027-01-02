@@ -94,7 +94,7 @@ enum Cmd {
     Update(update::UpdateArgs),
     /// Tab completion for your shell: print the script, or --install it
     Completions(completions::CompletionsArgs),
-    /// MCP server for AI agents to design workflows (`claude mcp add indra -- indra mcp`)
+    /// MCP server for AI agents: workflows, findings and tickets (`claude mcp add indra -- indra mcp`)
     Mcp(deck::cli::McpArgs),
     /// SIEM and log sources (Wazuh, Elastic, OpenSearch, Splunk, files): list, test, search, mcp
     Siem(deck::cli::SiemArgs),

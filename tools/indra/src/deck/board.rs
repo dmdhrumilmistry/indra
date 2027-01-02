@@ -550,6 +550,15 @@ fn apply(it: &mut Item, p: Patch) -> Result<()> {
 /// A connector with its token taken from the secret store. A secret can be
 /// scoped to a connector with the profile entry `connector:<name>`.
 pub(crate) fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>> {
+    tracker_with(&app.settings(), app.procs.vault(), c)
+}
+
+/// The same outside the console (`indra mcp`).
+pub(crate) fn tracker_with<'a>(
+    settings: &Settings,
+    vault: &crate::deck::secrets::Vault,
+    c: &'a ConnectorCfg,
+) -> Result<Tracker<'a>> {
     // The custom headers go by "header <name>", which no variable is called.
     let env: std::collections::BTreeMap<String, String> = [("TOKEN".to_string(), c.token.clone())]
         .into_iter()
@@ -560,12 +569,26 @@ pub(crate) fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>>
         )
         .collect();
     let scope = format!("connector:{}", c.name);
-    let (resolved, _) = app
-        .procs
-        .vault()
-        .resolve(&env, Some(&scope), crate::deck::nodes::LOCAL)?;
+    let (resolved, _) = vault.resolve(&env, Some(&scope), crate::deck::nodes::LOCAL)?;
+    // An MCP connector borrows its server, secrets and all, from MCP & tools.
+    let server = match &c.server {
+        Some(n) => {
+            let t = settings
+                .tools
+                .iter()
+                .find(|t| &t.name == n && t.kind == "mcp")
+                .ok_or_else(|| format!("no MCP server named '{}' (MCP & tools)", n))?;
+            if t.disabled {
+                return Err(format!("the MCP server '{}' is switched off", n));
+            }
+            Some(crate::deck::integrations::server(t, vault)?)
+        }
+        None => None,
+    };
     Ok(Tracker {
         cfg: c,
+        server,
+        session: Default::default(),
         token: resolved["TOKEN"].clone(),
         headers: resolved
             .iter()
@@ -922,7 +945,7 @@ pub fn connectors_view(s: &Settings) -> serde_json::Value {
     serde_json::json!(s
         .connectors
         .iter()
-        .filter(|c| c.kind != "custom")
+        .filter(|c| !crate::deck::trackers::one_way(&c.kind))
         .map(|c| serde_json::json!({
             "name": c.name, "kind": c.kind, "project": c.project, "auto_run": c.auto_run,
             "poll_minutes": c.poll_minutes, "states": c.states, "profile": c.profile,

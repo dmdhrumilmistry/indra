@@ -4202,9 +4202,12 @@ async fn wf_generate(State(app): State<Arc<App>>, Json(r): Json<GenReq>) -> ApiR
          Do not run the workflow, and change no other file."
     );
     let agent = crate::deck::nodes::AgentOpts {
-        allowed_tools: ["mcp__indra", "Read", "Glob", "Grep"]
-            .map(String::from)
-            .to_vec(),
+        // Not the whole server: it also creates tickets.
+        allowed_tools: crate::deck::mcp::WORKFLOW_TOOLS
+            .iter()
+            .map(|t| format!("mcp__indra__{}", t))
+            .chain(["Read", "Glob", "Grep"].map(String::from))
+            .collect(),
         ..Default::default()
     };
     let pid = app

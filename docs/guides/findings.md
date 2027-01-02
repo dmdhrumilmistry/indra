@@ -52,14 +52,19 @@ words. To change many, tick them in the list: **Create tickets**, **Assign** and
 
 ## Create tickets
 
-Send a finding to the team that fixes it: Jira, GitHub Issues, ClickUp, Linear, or any other tool with a web
-address.
+Send a finding to the team that fixes it: Jira, GitHub Issues, ClickUp, Linear, any MCP server, or any other
+tool with a web address.
 
 1. Connect the tracker once, in **Settings > Connectors**: [how to](board.md#connect-a-tracker). Fill in
    **Team**, and the finding gets that team as its owner. Each team can have its own connector.
-2. Open a finding and press **Create ticket**.
-3. Choose where to send it, and read **What the team will see**. Add a note if you like.
-4. Press **Create ticket**.
+2. Press **Create** in the list, or **Create ticket** on a finding. That is all: one click, and the ticket is
+   there.
+
+Where does it go? To your only tracker. With several, to the one of the team that owns the finding, else to the
+one you used last. Hold the mouse over the button to see it. The first time, indra asks.
+
+**Want to look first?** Press **...** beside **Create ticket**. Choose the tracker, change the title, add a note,
+and read **What the team will see**.
 
 <p align="center"><img src="../../assets/screenshots/ticket.png" alt="The Create ticket window: where to send it, a note, and what the team will see" width="760"></p>
 
@@ -67,14 +72,19 @@ Good to know:
 
 - **The evidence stays on your computer.** The ticket has the problem, the place, what can go wrong and how to
   fix it. It never has the payload or the steps to exploit it.
-- **No double tickets.** When the tracker has a ticket for the finding already, indra links that one.
+- **No double tickets.** When the tracker has a ticket for the finding already, indra links that one. An MCP
+  server or a custom tool cannot be searched: there, indra knows only the tickets it created itself.
 - There is a ticket already? Press **Link one** and type its number or paste its address.
 - When you move the finding, indra writes a comment on its ticket. It never closes the ticket.
-- At most 25 tickets at a time. A finding no agent double-checked has to be confirmed first.
+- To create many, tick the findings and press **Create tickets**. At most 25 at a time. A finding no agent double-checked has to be confirmed first.
+- An agent can do it for you: `indra mcp` has [tools for findings and tickets](mcp.md#use-indra-from-your-own-agent).
 
 ## Your own tool
 
-Choose **Custom** as the tracker. indra posts each ticket as JSON to the **Site URL**. See
+Does it have an MCP server? Choose **MCP** as the tracker:
+[Create tickets through an MCP server](mcp.md#create-tickets-through-an-mcp-server).
+
+Else choose **Custom**. indra posts each ticket as JSON to the **Site URL**. See
 [Any other tool](board.md#any-other-tool) for the fields.
 
 ## Where it is kept

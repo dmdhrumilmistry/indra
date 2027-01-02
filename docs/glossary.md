@@ -70,4 +70,4 @@ Short meanings for the words you meet in indra.
 | **Memory vault** | A folder of notes that agents can look things up in |
 | **Learning** | Something an agent suggests remembering. You decide whether to keep it |
 | **Harness** or **setup** | A set of agents, skills and prompts for one kind of work |
-| **MCP server** | A small program that gives an agent an extra tool |
+| **MCP server** | A small program that gives an agent extra tools. See [indra and MCP](guides/mcp.md) |

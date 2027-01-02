@@ -34,7 +34,8 @@ Not sure which one to pick? Say it in plain words with `/indra`, or let
 |---|---|---|
 | See everything that is still open | Console: **Findings** | [Track findings](guides/findings.md) |
 | Give a finding an owner and a due date | Console: **Findings**, open it, **Change** | [Track findings](guides/findings.md#give-it-to-somebody) |
-| Create a ticket for the team that fixes it (Jira, GitHub, ClickUp, Linear or your own tool) | Console: **Findings**, open it, **Create ticket** | [Create tickets](guides/findings.md#create-tickets) |
+| Create a ticket for the team that fixes it (Jira, GitHub, ClickUp, Linear, an MCP server or your own tool) | Console: **Findings**, **Create** | [Create tickets](guides/findings.md#create-tickets) |
+| Ask your own agent about findings, or let it create tickets | `claude mcp add indra -- indra mcp` | [indra and MCP](guides/mcp.md) |
 | Fix what a review found | `/sh-fix` | [Fix what was found](usage.md#fix-what-was-found) |
 | Check that a fix worked | `/sh-retest` | [Retest a finding](guides/review-loop.md#retest-a-finding) |
 | Know what to fix first | `/sh-hardening` | [Blue team](guides/blue-team.md) |

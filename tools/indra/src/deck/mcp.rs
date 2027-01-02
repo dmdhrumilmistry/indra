@@ -1,18 +1,33 @@
 //! `indra mcp`: an MCP server (stdio, JSON-RPC 2.0) that lets an AI agent
 //! design workflows: read the format and what this machine has, look at the
 //! workflows there are, validate a draft, and save it to `indra.toml` or a
-//! repository's `.indra/workflows/`.
+//! repository's `.indra/workflows/`. It also reads the findings of the
+//! reviews and creates tickets for them, as the Findings page does.
+//!
+//! A new feature that an agent can use gets a tool here, and a line in
+//! `docs/guides/mcp.md`.
 //!
 //! Add it to Claude Code with `claude mcp add indra -- indra mcp`; the
 //! console's **Create with Claude** starts Claude Code with it. Nothing here
-//! runs a workflow or a command: it only reads and writes workflow
-//! definitions, each checked exactly as `indra serve` would load it.
+//! runs a workflow or a command. Workflow definitions are checked exactly as
+//! `indra serve` would load them, and a ticket goes only to a tracker that is
+//! connected already, without evidence or payloads.
 
 use crate::deck::config::{self, ConfigFile, LoadOptions, RepoFile, Settings, WorkflowCfg};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+/// The tools for designing workflows: what **Create with Claude** allows
+/// without asking. The others send something out, or read findings.
+pub const WORKFLOW_TOOLS: [&str; 5] = [
+    "workflow_guide",
+    "list_workflows",
+    "get_workflow",
+    "validate_workflow",
+    "save_workflow",
+];
 
 /// The format, for the agent that writes a workflow.
 pub const GUIDE: &str = r#"# indra workflows
@@ -315,7 +330,33 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {
               "toml": { "type": "string" },
               "location": { "type": "string" } },
-            "required": ["toml", "location"] } }
+            "required": ["toml", "location"] } },
+        { "name": "list_findings",
+          "description": "The security problems the reviews found, each once across all runs, worst first (at most 100), with stage, owner, due date and ticket. Also the connected ticket trackers.",
+          "inputSchema": { "type": "object", "properties": {
+              "state": { "type": "string", "enum": ["open", "new", "confirmed", "fixing", "verify", "closed"], "description": "default open: all but closed" },
+              "severity": { "type": "string", "enum": ["critical", "high", "medium", "low", "info"] },
+              "project": { "type": "string", "description": "a project's folder, or its name" },
+              "harness": { "type": "string", "description": "default: the first one" } } },
+          "annotations": { "readOnlyHint": true } },
+        { "name": "get_finding",
+          "description": "One finding in full: what can go wrong, how to fix it, the evidence, and its history.",
+          "inputSchema": { "type": "object", "properties": {
+              "id": { "type": "string", "description": "from list_findings" },
+              "harness": { "type": "string" } },
+            "required": ["id"] },
+          "annotations": { "readOnlyHint": true } },
+        { "name": "create_ticket",
+          "description": "Create a ticket for one finding in a connected tracker (Jira, GitHub, ClickUp, Linear, another MCP server, or a custom one). Other people see it. Evidence and payloads are left out; a ticket that exists already is linked. Use dry_run to show the text first.",
+          "inputSchema": { "type": "object", "properties": {
+              "id": { "type": "string", "description": "from list_findings" },
+              "connector": { "type": "string", "description": "which tracker; not needed when there is one, or when the finding's owner has one" },
+              "title": { "type": "string" },
+              "note": { "type": "string", "description": "a note for the team, above the text" },
+              "dry_run": { "type": "boolean", "description": "only show what would be sent" },
+              "harness": { "type": "string" } },
+            "required": ["id"] },
+          "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true } }
     ])
 }
 
@@ -585,6 +626,18 @@ fn call(opts: &LoadOptions, name: &str, args: &Value) -> Result<String, String> 
                 ),
             })
         }
+        "list_findings" | "get_finding" | "create_ticket" => {
+            let f = crate::deck::api_findings::ForAgents::open(config::load(opts.clone())?);
+            match name {
+                "list_findings" => f.list(args),
+                "get_finding" => f.get(args),
+                _ => tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?
+                    .block_on(f.ticket(args)),
+            }
+        }
         _ => Err(format!("no tool named '{}'", name)),
     }
 }
@@ -663,7 +716,7 @@ pub fn handle(opts: &LoadOptions, msg: &Value) -> Option<Value> {
             "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "indra", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Design indra workflows: call workflow_guide first, write the TOML, validate_workflow until it is valid, then save_workflow.",
+            "instructions": "Design indra workflows: call workflow_guide first, write the TOML, validate_workflow until it is valid, then save_workflow. Findings of security reviews: list_findings, get_finding, and create_ticket when the person asks for a ticket.",
         })),
         "ping" => ok(json!({})),
         "tools/list" => ok(json!({ "tools": tools() })),
@@ -671,8 +724,17 @@ pub fn handle(opts: &LoadOptions, msg: &Value) -> Option<Value> {
             let name = msg["params"]["name"].as_str().unwrap_or("");
             let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
             let (text, is_error) = match call(opts, name, &args) {
-                // Workflow files can come from any repository: framed as data.
-                Ok(t) if name == "get_workflow" || name == "list_workflows" => {
+                // Workflow files and findings quote any repository: framed as data.
+                Ok(t)
+                    if [
+                        "get_workflow",
+                        "list_workflows",
+                        "list_findings",
+                        "get_finding",
+                        "create_ticket",
+                    ]
+                    .contains(&name) =>
+                {
                     (crate::deck::untrusted::frame(name, &t), false)
                 }
                 Ok(t) => (t, false),
@@ -730,6 +792,25 @@ pub fn client_config(dir: &Path, opts: &LoadOptions) -> Result<PathBuf, String> 
 mod tests {
     use super::*;
 
+    /// A new tool goes into the guide too (see AGENTS.md).
+    #[test]
+    fn the_guide_lists_every_mcp_tool() {
+        let guide = include_str!("../../../../docs/guides/mcp.md");
+        for t in tools()
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(crate::deck::siem::tools().as_array().unwrap())
+        {
+            let n = t["name"].as_str().unwrap();
+            assert!(
+                guide.contains(&format!("`{}`", n)),
+                "docs/guides/mcp.md does not list {}",
+                n
+            );
+        }
+    }
+
     #[test]
     fn the_mcp_server_designs_and_saves_workflows() {
         let dir = std::env::temp_dir().join(format!("indra-mcp-{}", std::process::id()));
@@ -775,9 +856,13 @@ mod tests {
                 "list_workflows",
                 "get_workflow",
                 "validate_workflow",
-                "save_workflow"
+                "save_workflow",
+                "list_findings",
+                "get_finding",
+                "create_ticket"
             ]
         );
+        assert_eq!(names[..WORKFLOW_TOOLS.len()], WORKFLOW_TOOLS);
         let tool = |name: &str, args: Value| {
             let r = rpc("tools/call", json!({ "name": name, "arguments": args }));
             (
@@ -843,6 +928,11 @@ mod tests {
             "{}",
             text
         );
+        // What is listed can be called.
+        for t in &names {
+            let (msg, _) = tool(t, json!({}));
+            assert!(!msg.contains("no tool named"), "{}: {}", t, msg);
+        }
         // Only known repositories.
         let (msg, e) = tool(
             "save_workflow",

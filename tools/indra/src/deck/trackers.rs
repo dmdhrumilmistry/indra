@@ -1,15 +1,18 @@
-//! Tracker connectors: Jira, GitHub Issues, ClickUp, Linear, and a custom one.
+//! Tracker connectors: Jira, GitHub Issues, ClickUp, Linear, a custom one, and
+//! any MCP server.
 //!
 //! A connector lists open items matching a filter, comments on one, moves one
 //! to a named state, creates tickets (for findings a team should fix) and
 //! says whether a ticket is done. A `custom` connector only creates tickets:
 //! it posts JSON, shaped by a template, to any address (ServiceNow, a chat
-//! webhook, an in-house tool). Requests go through the system `curl` (Linux, macOS
+//! webhook, an in-house tool). An `mcp` connector creates them too, by calling
+//! a tool of an MCP server from MCP & tools. Requests go through the system `curl` (Linux, macOS
 //! and Windows 10+ ship it), so indra carries no TLS stack of its own; the
 //! request, credentials included, is passed on curl's stdin as a config file,
 //! never as arguments other processes could read.
 
 use crate::deck::config::ConnectorCfg;
+use crate::deck::integrations::{Client, McpServer};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::process::Stdio;
@@ -17,7 +20,12 @@ use tokio::io::AsyncWriteExt;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-pub const KINDS: [&str; 5] = ["jira", "github", "clickup", "linear", "custom"];
+pub const KINDS: [&str; 6] = ["jira", "github", "clickup", "linear", "custom", "mcp"];
+
+/// It only creates tickets: nothing to import, to search or to ask later.
+pub fn one_way(kind: &str) -> bool {
+    matches!(kind, "custom" | "mcp")
+}
 
 /// The most items one import reads, across pages.
 pub const MAX_ITEMS: usize = 500;
@@ -38,6 +46,10 @@ pub struct Tracker<'a> {
     pub token: String,
     /// The custom headers, their `secret:` references replaced.
     pub headers: BTreeMap<String, String>,
+    /// The server of an MCP connector, and the session with it while several
+    /// tickets are created.
+    pub server: Option<McpServer>,
+    pub session: tokio::sync::Mutex<Option<Client>>,
 }
 
 /// A ticket to create. `body` is Markdown and never holds evidence, payloads
@@ -136,27 +148,38 @@ pub fn validate_ticket_options(c: &ConnectorCfg) -> Result<()> {
     if c.team.as_deref().is_some_and(|t| t.chars().count() > 80) {
         return Err("team is longer than 80 characters".into());
     }
-    if c.issue_type.is_some() && c.kind != "jira" {
-        return Err("issue_type is for Jira".into());
+    if c.issue_type.is_some() && !["jira", "mcp"].contains(&c.kind.as_str()) {
+        return Err("issue_type is for Jira and MCP".into());
     }
-    if c.kind != "custom" {
-        if !c.headers.is_empty() || c.body.is_some() || c.key_path.is_some() || c.url_path.is_some()
-        {
-            return Err(
-                "headers, body, key_path and url_path are for a custom connector (kind = \"custom\")"
-                    .into(),
-            );
+    if c.kind != "mcp" && (c.server.is_some() || c.tool.is_some()) {
+        return Err("server and tool are for an MCP connector (kind = \"mcp\")".into());
+    }
+    if c.kind != "custom" && !c.headers.is_empty() {
+        return Err("headers are for a custom connector (kind = \"custom\")".into());
+    }
+    if !one_way(&c.kind) {
+        if c.body.is_some() || c.key_path.is_some() || c.url_path.is_some() {
+            return Err("body, key_path and url_path are for a custom or an MCP connector".into());
         }
         return Ok(());
     }
-    if c.url.as_deref().unwrap_or("").is_empty() {
+    if c.kind == "custom" && c.url.as_deref().unwrap_or("").is_empty() {
         return Err("a custom connector needs url: the address tickets are posted to".into());
     }
+    if c.kind == "mcp" {
+        let set = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+        if !set(&c.server) || !set(&c.tool) {
+            return Err("an MCP connector needs server (its name in MCP & tools) and tool (the one that creates a ticket)".into());
+        }
+        if c.url.is_some() || c.email.is_some() || !c.token.is_empty() {
+            return Err("an MCP connector has no url, email or token: they belong to the server in MCP & tools".into());
+        }
+    }
     if c.poll_minutes.is_some() || c.auto_run || c.query.is_some() || !c.states.is_empty() {
-        return Err(
-            "a custom connector only creates tickets: no query, poll_minutes, auto_run or states"
-                .into(),
-        );
+        return Err(format!(
+            "a connector of kind {} only creates tickets: no query, poll_minutes, auto_run or states",
+            c.kind
+        ));
     }
     for (k, v) in &c.headers {
         let name_ok = !k.is_empty()
@@ -172,6 +195,9 @@ pub fn validate_ticket_options(c: &ConnectorCfg) -> Result<()> {
     }
     if let Some(b) = &c.body {
         let v: Value = serde_json::from_str(b).map_err(|e| format!("body is not JSON: {}", e))?;
+        if c.kind == "mcp" && !v.is_object() {
+            return Err("body: an MCP tool takes a JSON object, {\"name\": \"value\"}".into());
+        }
         let mut bad = Vec::new();
         unknown_names(&v, &mut bad);
         if !bad.is_empty() {
@@ -191,6 +217,194 @@ pub fn validate_ticket_options(c: &ConnectorCfg) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The arguments for an MCP tool that creates a ticket. indra fills in what it
+/// recognises in the tool's own description of its input; the connector's
+/// `body` adds the rest, and wins.
+fn mcp_arguments(
+    schema: &Value,
+    cfg: &ConnectorCfg,
+    vars: &BTreeMap<String, String>,
+    labels: &[String],
+) -> Result<Value> {
+    let none = serde_json::Map::new();
+    let props = schema["properties"].as_object().unwrap_or(&none);
+    let takes = |p: &Value, kind: &str| match &p["type"] {
+        Value::String(x) => x == kind,
+        Value::Array(a) => a.iter().any(|x| x == kind),
+        // Not said, or said in a way not worth reading: a string will do.
+        _ => kind == "string",
+    };
+    // The first of these names the tool has, however it spells it.
+    let named = |names: &[&str]| {
+        names.iter().find_map(|n| {
+            props.iter().find(|(k, _)| {
+                let plain: String = k.chars().filter(char::is_ascii_alphanumeric).collect();
+                plain.eq_ignore_ascii_case(n)
+            })
+        })
+    };
+    let mut args = serde_json::Map::new();
+    let mut text = |names: &[&str], v: &str| {
+        let Some((k, p)) = named(names).filter(|_| !v.is_empty()) else {
+            return;
+        };
+        if takes(p, "string") {
+            args.insert(k.clone(), json!(v));
+        } else if let Some(n) = v
+            .parse::<i64>()
+            .ok()
+            .filter(|_| takes(p, "integer") || takes(p, "number"))
+        {
+            args.insert(k.clone(), json!(n));
+        }
+    };
+    text(
+        &["title", "summary", "subject", "issuetitle", "name"],
+        &vars["title"],
+    );
+    text(
+        &[
+            "markdowndescription",
+            "description",
+            "body",
+            "content",
+            "details",
+        ],
+        &vars["body"],
+    );
+    match cfg.project.split_once('/') {
+        Some((owner, repo)) if named(&["owner"]).is_some() => {
+            text(&["owner"], owner);
+            text(&["repo", "repository"], repo);
+        }
+        _ => text(
+            &[
+                "projectkey",
+                "projectid",
+                "listid",
+                "teamid",
+                "teamkey",
+                "team",
+                "repo",
+                "project",
+            ],
+            &cfg.project,
+        ),
+    }
+    text(
+        &["issuetypename", "issuetype"],
+        cfg.issue_type.as_deref().unwrap_or("Bug"),
+    );
+    if let Some((k, p)) = named(&["labels", "tags"]) {
+        if takes(p, "array") {
+            args.insert(k.clone(), json!(labels));
+        }
+    }
+    if let Some(tpl) = &cfg.body {
+        let tpl = serde_json::from_str(tpl)
+            .map_err(|e| format!("the connector's arguments are not JSON: {}", e))?;
+        if let Value::Object(own) = fill(&tpl, vars) {
+            args.extend(own);
+        }
+        // null: leave out what indra would fill in.
+        args.retain(|_, v| !v.is_null());
+    }
+    let missing: Vec<&str> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|k| !args.contains_key(*k))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "it also needs {}: add it to the connector's arguments",
+            missing.join(", ")
+        ));
+    }
+    Ok(Value::Object(args))
+}
+
+/// The key and the address of the ticket an MCP tool says it created.
+fn mcp_ticket(got: &Value, cfg: &ConnectorCfg) -> Result<(String, String)> {
+    let said = got["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if got["isError"] == true {
+        let why: String = said.trim().chars().take(300).collect();
+        return Err(if why.is_empty() {
+            "it could not create the ticket".into()
+        } else {
+            why
+        });
+    }
+    let v = match &got["structuredContent"] {
+        Value::Null => serde_json::from_str(&said).unwrap_or(Value::Null),
+        x => x.clone(),
+    };
+    // The ticket itself, or one level down ({"issue": {...}}).
+    let inner = ["issue", "ticket", "task", "result", "data"];
+    let places: Vec<&Value> = std::iter::once(&v)
+        .chain(inner.iter().filter_map(|k| v.get(*k)))
+        .collect();
+    let first = |path: &Option<String>, names: &[&str]| -> String {
+        match path {
+            Some(p) => v.pointer(p).map(crate::findings::text),
+            None => names.iter().find_map(|n| {
+                places
+                    .iter()
+                    .filter_map(|p| p.get(*n))
+                    .find(|x| x.is_string() || x.is_number())
+                    .map(crate::findings::text)
+            }),
+        }
+        .unwrap_or_default()
+    };
+    let mut url = first(
+        &cfg.url_path,
+        &["html_url", "webUrl", "web_url", "permalink", "url"],
+    );
+    if url.is_empty() && cfg.url_path.is_none() && !v.is_object() {
+        // Words, not JSON: "Created SEC-12: https://..."
+        url = said
+            .split(|c: char| c.is_whitespace() || "<>()[]\"'`".contains(c))
+            .find(|w| w.starts_with("https://") || w.starts_with("http://"))
+            .unwrap_or("")
+            .trim_end_matches(['.', ',', ';', ':'])
+            .to_string();
+    }
+    let mut key = first(&cfg.key_path, &["key", "identifier", "number"]);
+    if key.is_empty() && !url.is_empty() {
+        key = key_from(&url);
+    }
+    if key.is_empty() {
+        key = first(&cfg.key_path, &["id"]);
+    }
+    let key: String = key.chars().filter(|c| !c.is_control()).take(120).collect();
+    Ok((if key.is_empty() { "sent".into() } else { key }, url))
+}
+
+/// A ticket's key as people paste it: `#12`, or the ticket's address.
+pub fn key_from(v: &str) -> String {
+    let v = v.trim();
+    let Some((_, rest)) = v.split_once("://") else {
+        return v.trim_start_matches('#').to_string();
+    };
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    // Linear puts the title behind the key: /issue/ENG-12/the-title
+    let after = parts.iter().position(|p| *p == "issue").map(|i| i + 1);
+    after
+        .and_then(|i| parts.get(i))
+        .or(parts.last().filter(|_| parts.len() > 1))
+        .unwrap_or(&"")
+        .to_string()
 }
 
 /// Escape a value for a curl config file (a double-quoted string).
@@ -733,7 +947,7 @@ impl Tracker<'_> {
                     })
                     .collect())
             }
-            "custom" => Err("a custom connector only creates tickets: nothing to import".into()),
+            k if one_way(k) => Err("this connector only creates tickets: nothing to import".into()),
             k => Err(format!("unknown connector kind '{}'", k)),
         }
     }
@@ -908,23 +1122,7 @@ impl Tracker<'_> {
                 ))
             }
             "custom" => {
-                let mut vars = t.fields.clone();
-                for (k, v) in [
-                    ("title", title.clone()),
-                    ("body", t.body.clone()),
-                    ("severity", t.severity.clone()),
-                    ("priority", word.to_string()),
-                    ("fingerprint", t.fingerprint.clone()),
-                    ("labels", labels.join(", ")),
-                    ("project", p.clone()),
-                    ("team", self.cfg.team.clone().unwrap_or_default()),
-                ] {
-                    vars.insert(k.into(), v);
-                }
-                // A name the finding has no value for is left empty.
-                for k in TEMPLATE {
-                    vars.entry(k.into()).or_default();
-                }
+                let vars = self.vars(t, &title, &labels);
                 let body = match &self.cfg.body {
                     Some(tpl) => fill(
                         &serde_json::from_str(tpl)
@@ -957,12 +1155,84 @@ impl Tracker<'_> {
                 let key = if key.is_empty() { "sent".into() } else { key };
                 Ok(made(key, at(&self.cfg.url_path), String::new()))
             }
+            "mcp" => {
+                let (key, url) = self.mcp_create(t, &title, &labels).await?;
+                Ok(made(key, url, String::new()))
+            }
             k => Err(format!("unknown connector kind '{}'", k)),
         }
     }
 
+    /// What a template can name.
+    fn vars(&self, t: &NewTicket, title: &str, labels: &[String]) -> BTreeMap<String, String> {
+        let mut vars = t.fields.clone();
+        for (k, v) in [
+            ("title", title.to_string()),
+            ("body", t.body.clone()),
+            ("severity", t.severity.clone()),
+            ("priority", priority(&t.severity).0.to_string()),
+            ("fingerprint", t.fingerprint.clone()),
+            ("labels", labels.join(", ")),
+            ("project", self.cfg.project.clone()),
+            ("team", self.cfg.team.clone().unwrap_or_default()),
+        ] {
+            vars.insert(k.into(), v);
+        }
+        // A name the finding has no value for is left empty.
+        for k in TEMPLATE {
+            vars.entry(k.into()).or_default();
+        }
+        vars
+    }
+
+    /// Create a ticket with an MCP server's tool: its key and its address.
+    async fn mcp_create(
+        &self,
+        t: &NewTicket,
+        title: &str,
+        labels: &[String],
+    ) -> Result<(String, String)> {
+        let name = self.cfg.tool.as_deref().unwrap_or("");
+        let at = |e: String| {
+            format!(
+                "MCP server '{}': {}",
+                self.cfg.server.as_deref().unwrap_or(""),
+                e
+            )
+        };
+        let server = self.server.as_ref().ok_or("no MCP server")?;
+        let mut held = self.session.lock().await;
+        let mut client = match held.take() {
+            Some(c) => c,
+            None => Client::open(server).await.map_err(at)?,
+        };
+        let tools = client.tools().await.map_err(at)?;
+        let tool = tools.iter().find(|x| x["name"] == name).ok_or_else(|| {
+            let names: Vec<&str> = tools.iter().filter_map(|x| x["name"].as_str()).collect();
+            at(format!(
+                "it has no tool '{}', only {}",
+                name,
+                names.join(", ")
+            ))
+        })?;
+        let args = mcp_arguments(
+            &tool["inputSchema"],
+            self.cfg,
+            &self.vars(t, title, labels),
+            labels,
+        )
+        .map_err(|e| at(format!("{}: {}", name, e)))?;
+        // From here on it may have been created, whatever goes wrong.
+        let got = client
+            .call(name, &args)
+            .await
+            .map_err(|e| at(format!("{} (look in the tracker before you try again)", e)))?;
+        *held = Some(client);
+        mcp_ticket(&got, self.cfg).map_err(|e| at(format!("{}: {}", name, e)))
+    }
+
     /// The ticket that already exists for a finding, by its fingerprint. A
-    /// custom connector cannot be searched: none.
+    /// custom or MCP connector cannot be searched: none.
     pub async fn find(&self, fingerprint: &str) -> Result<Option<Remote>> {
         if fingerprint.len() < 8 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err("not a fingerprint".into());
@@ -1035,7 +1305,7 @@ impl Tracker<'_> {
                     // Markdown may come back with the dash escaped.
                     || r.body.contains(&mark.replace('-', "\\-"))
             })),
-            "custom" => Ok(None),
+            k if one_way(k) => Ok(None),
             k => Err(format!("unknown connector kind '{}'", k)),
         }
     }
@@ -1102,7 +1372,7 @@ impl Tracker<'_> {
                     done,
                 )
             }
-            "custom" => return Err("a custom connector cannot be asked for a ticket".into()),
+            k if one_way(k) => return Err("this connector cannot be asked for a ticket".into()),
             k => return Err(format!("unknown connector kind '{}'", k)),
         };
         Ok((
@@ -1296,6 +1566,8 @@ mod tests {
                 cfg: c,
                 token: "lin_api_k".into(),
                 headers: Default::default(),
+                server: None,
+                session: Default::default(),
             }
         }
         let gh = cfg("github", &url, "o/r", None);
@@ -1396,13 +1668,225 @@ mod tests {
             ),
             (json!({ "key_path": "id" }), "JSON pointer"),
             (json!({ "auto_run": true }), "only creates tickets"),
-            (json!({ "kind": "jira", "body": "{}" }), "custom connector"),
+            (
+                json!({ "kind": "jira", "body": "{}" }),
+                "a custom or an MCP",
+            ),
             (json!({ "kind": "github", "issue_type": "Bug" }), "for Jira"),
+            (json!({ "server": "s" }), "for an MCP connector"),
+            (
+                json!({ "kind": "mcp", "url": null, "server": "s" }),
+                "and tool",
+            ),
+            (
+                json!({ "kind": "mcp", "server": "s", "tool": "t" }),
+                "no url",
+            ),
+            (
+                json!({ "kind": "mcp", "url": null, "server": "s", "tool": "t", "body": "[]" }),
+                "JSON object",
+            ),
+            (
+                json!({ "kind": "mcp", "url": null, "server": "s", "tool": "t", "auto_run": true }),
+                "only creates tickets",
+            ),
             (json!({ "labels": [" "] }), "labels"),
         ] {
             let e = c(bad.clone()).unwrap_err();
             assert!(e.contains(why), "{}: {}", bad, e);
         }
+    }
+
+    #[test]
+    fn an_mcp_tool_gets_the_arguments_it_describes() {
+        let c = |v: Value| -> ConnectorCfg {
+            let mut b =
+                json!({ "name": "c", "kind": "mcp", "server": "s", "tool": "t", "project": "SEC" });
+            for (k, x) in v.as_object().unwrap() {
+                b[k] = x.clone();
+            }
+            serde_json::from_value(b).unwrap()
+        };
+        let vars: BTreeMap<String, String> = [("title", "T"), ("body", "B"), ("severity", "high")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into();
+        let labels = vec!["security".to_string()];
+        // The way Jira servers describe it: one thing only a person knows.
+        let jira = json!({ "properties": {
+            "cloudId": { "type": "string" }, "projectKey": { "type": "string" }, "issueTypeName": { "type": "string" },
+            "summary": { "type": "string" }, "description": { "type": ["string", "null"] }, "parent": { "type": "string" } },
+            "required": ["cloudId", "projectKey", "issueTypeName", "summary"] });
+        let e = mcp_arguments(&jira, &c(json!({})), &vars, &labels).unwrap_err();
+        assert!(e.contains("needs cloudId:"), "{}", e);
+        assert_eq!(
+            mcp_arguments(&jira, &c(json!({ "body": "{\"cloudId\": \"c1\", \"summary\": \"[{severity}] {title}\"}" })), &vars, &labels).unwrap(),
+            json!({ "cloudId": "c1", "projectKey": "SEC", "issueTypeName": "Bug", "summary": "[high] T", "description": "B" })
+        );
+        // GitHub's way, with labels; null leaves one out.
+        let gh = json!({ "properties": { "owner": { "type": "string" }, "repo": { "type": "string" }, "title": { "type": "string" },
+            "body": { "type": "string" }, "labels": { "type": "array" } }, "required": ["owner", "repo", "title"] });
+        assert_eq!(
+            mcp_arguments(&gh, &c(json!({ "project": "o/r" })), &vars, &labels).unwrap(),
+            json!({ "owner": "o", "repo": "r", "title": "T", "body": "B", "labels": ["security"] })
+        );
+        assert_eq!(
+            mcp_arguments(
+                &gh,
+                &c(json!({ "project": "o/r", "body": "{\"labels\": null}" })),
+                &vars,
+                &labels
+            )
+            .unwrap()["labels"],
+            Value::Null
+        );
+        // A number where the tool wants one, and a tool that says nothing.
+        let n = json!({ "properties": { "project_id": { "type": "integer" }, "name": {} } });
+        assert_eq!(
+            mcp_arguments(&n, &c(json!({ "project": "42" })), &vars, &labels).unwrap(),
+            json!({ "project_id": 42, "name": "T" })
+        );
+        assert_eq!(
+            mcp_arguments(&Value::Null, &c(json!({})), &vars, &labels).unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn an_mcp_tool_says_what_it_created() {
+        let c: ConnectorCfg = serde_json::from_value(
+            json!({ "name": "c", "kind": "mcp", "server": "s", "tool": "t" }),
+        )
+        .unwrap();
+        let text = |t: &str| json!({ "content": [{ "type": "text", "text": t }] });
+        for (got, key, url) in [
+            (text("{\"id\": \"10001\", \"key\": \"SEC-4\"}"), "SEC-4", ""),
+            (
+                json!({ "structuredContent": { "issue": { "number": 7, "html_url": "https://g.example/o/r/issues/7" } } }),
+                "7",
+                "https://g.example/o/r/issues/7",
+            ),
+            // An internal id is no use to people when the address says more.
+            (
+                text("{\"id\": \"998877\", \"url\": \"https://g.example/o/r/issues/8\"}"),
+                "8",
+                "https://g.example/o/r/issues/8",
+            ),
+            (
+                text("Created ENG-5 (https://l.example/acme/issue/ENG-5/a-title)."),
+                "ENG-5",
+                "https://l.example/acme/issue/ENG-5/a-title",
+            ),
+            (text("Done."), "sent", ""),
+        ] {
+            assert_eq!(mcp_ticket(&got, &c).unwrap(), (key.into(), url.into()));
+        }
+        let own = ConnectorCfg {
+            key_path: Some("/a/0/ref".into()),
+            ..c.clone()
+        };
+        assert_eq!(
+            mcp_ticket(&text("{\"key\": \"x\", \"a\": [{\"ref\": \"R-1\"}]}"), &own)
+                .unwrap()
+                .0,
+            "R-1"
+        );
+        let refused =
+            json!({ "isError": true, "content": [{ "type": "text", "text": "no such project" }] });
+        assert_eq!(mcp_ticket(&refused, &c).unwrap_err(), "no such project");
+    }
+
+    /// Over HTTP, as a remote server does it: a session, an event stream, and
+    /// one session for several tickets.
+    #[tokio::test]
+    async fn tickets_through_an_mcp_server() {
+        if crate::deck::config::which("curl").is_none() {
+            return;
+        }
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        let log: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+        let l2 = log.clone();
+        let app = axum::Router::new().route("/mcp", axum::routing::post(move |h: HeaderMap, axum::Json(b): axum::Json<Value>| {
+            let log = l2.clone();
+            async move {
+                let head = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                let m = b["method"].as_str().unwrap().to_string();
+                if head("authorization") != "Bearer k" || (m != "initialize" && (head("mcp-session-id") != "s1" || head("mcp-protocol-version") != "2025-03-26")) {
+                    return (StatusCode::UNAUTHORIZED, "who are you?").into_response();
+                }
+                log.lock().unwrap().push(b.clone());
+                let ok = |r: Value| json!({ "jsonrpc": "2.0", "id": b["id"], "result": r });
+                match m.as_str() {
+                    "initialize" => ([("mcp-session-id", "s1")], axum::Json(ok(json!({ "protocolVersion": "2025-03-26" })))).into_response(),
+                    "notifications/initialized" => StatusCode::ACCEPTED.into_response(),
+                    // Two pages: the tool is on the second.
+                    "tools/list" if b["params"]["cursor"].is_null() => axum::Json(ok(json!({ "tools": [{ "name": "search" }], "nextCursor": "p2" }))).into_response(),
+                    "tools/list" => axum::Json(ok(json!({ "tools": [{ "name": "create_issue", "inputSchema": { "properties": { "title": { "type": "string" }, "description": { "type": "string" }, "team": { "type": "string" } }, "required": ["title", "team"] } }] }))).into_response(),
+                    _ => ([("content-type", "text/event-stream")], format!("event: message\ndata: {}\n\n", ok(json!({ "content": [{ "type": "text", "text": "{\"identifier\":\"ENG-3\",\"url\":\"https://l.example/issue/ENG-3\"}" }] })))).into_response(),
+                }
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let c: ConnectorCfg = serde_json::from_value(
+            json!({ "name": "c", "kind": "mcp", "server": "lin", "tool": "create_issue", "project": "ENG" }),
+        )
+        .unwrap();
+        let tr = |c, key: &str| Tracker {
+            cfg: c,
+            token: String::new(),
+            headers: Default::default(),
+            server: Some(McpServer {
+                url: url.clone(),
+                headers: [("Authorization".to_string(), format!("Bearer {}", key))].into(),
+                ..Default::default()
+            }),
+            session: Default::default(),
+        };
+        let t = NewTicket {
+            title: "a \"title\"".into(),
+            body: "line 1\nline 2".into(),
+            severity: "high".into(),
+            fingerprint: "0123456789ab".into(),
+            ..Default::default()
+        };
+        let good = tr(&c, "k");
+        for _ in 0..2 {
+            let r = good.create(&t).await.unwrap();
+            assert_eq!(
+                (r.key.as_str(), r.url.as_str()),
+                ("ENG-3", "https://l.example/issue/ENG-3")
+            );
+        }
+        {
+            let log = log.lock().unwrap();
+            let count = |m: &str| log.iter().filter(|b| b["method"] == m).count();
+            assert_eq!((count("initialize"), count("tools/call")), (1, 2));
+            assert_eq!(
+                log.last().unwrap()["params"],
+                json!({ "name": "create_issue", "arguments": { "title": "a \"title\"", "description": "line 1\nline 2", "team": "ENG" } })
+            );
+        }
+        // It can neither be searched nor asked.
+        assert!(good.find("0123456789ab").await.unwrap().is_none());
+        assert!(good.status("ENG-3").await.is_err());
+        let e = tr(&c, "wrong").create(&t).await.unwrap_err();
+        assert!(e.contains("'lin'") && e.contains("401"), "{}", e);
+        let other = ConnectorCfg {
+            tool: Some("make_issue".into()),
+            ..c.clone()
+        };
+        let e = tr(&other, "k").create(&t).await.unwrap_err();
+        assert!(e.contains("only search, create_issue"), "{}", e);
+        assert_eq!(
+            log.lock()
+                .unwrap()
+                .iter()
+                .filter(|b| b["method"] == "tools/call")
+                .count(),
+            2
+        );
     }
 
     /// Creating, finding and following a ticket in each tracker.
@@ -1481,6 +1965,8 @@ mod tests {
                 cfg: &c,
                 token: "k".into(),
                 headers: Default::default(),
+                server: None,
+                session: Default::default(),
             };
             assert_eq!(tr.create(&t).await.unwrap().key, key, "{}", kind);
             let (r, done) = tr.status(key).await.unwrap();

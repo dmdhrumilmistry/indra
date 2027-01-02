@@ -1181,7 +1181,7 @@ pub fn run_accounts(a: AccountsArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `indra mcp`: the MCP server for designing workflows (stdio).
+/// `indra mcp`: the MCP server for workflows, findings and tickets (stdio).
 #[derive(Args)]
 pub struct McpArgs {
     #[command(flatten)]
