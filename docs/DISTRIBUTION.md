@@ -169,8 +169,9 @@ installers and `indra update` understand both):
    adds `SHA256SUMS`, `install.sh` and `install.ps1` to the release, and only then marks it the
    repository's **Latest** release (it is created as not-latest, so a half-uploaded release never
    is). Then it puts the two Linux binaries into the container image
-   `ghcr.io/dmdhrumilmistry/indra:<version>` (and `latest`). Last, it publishes the crate to
-   crates.io (`cargo install indra`) with the
+   `ghcr.io/dmdhrumilmistry/indra:<version>` (and `latest`). To publish only the image of an
+   existing release, run **Actions > image > Run workflow** with its version. Last, it publishes
+   the crate to crates.io (`cargo install indra`) with the
    `CARGO_REGISTRY_TOKEN` repository secret (a crates.io API token with the publish-new and
    publish-update scopes); without the secret it says so and skips it, and a version already on
    crates.io is left alone.

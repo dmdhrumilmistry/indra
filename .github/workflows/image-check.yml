@@ -2,7 +2,7 @@ name: image-check
 
 # Pull requests that touch the Dockerfile or the Kubernetes files: build the
 # image from source, start it locked down the way the Kubernetes files do, and
-# check that the console answers. release.yml publishes the image.
+# check that the console answers, on Intel and ARM. image.yml publishes it.
 
 on:
   pull_request:
@@ -10,6 +10,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "deploy/**"
+      - ".github/workflows/image.yml"
       - ".github/workflows/image-check.yml"
   workflow_dispatch:
 
@@ -22,7 +23,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: image (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v4
         with:
