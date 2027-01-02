@@ -199,12 +199,25 @@ Agents share what they learn through the same memory vaults reviews use (`indra 
   process records which notes it was given.
 - **Out:** with `reflect`, when an interactive agent's last turn ends, the hub sends one more
   user message asking for learnings as JSON before it closes the agent's input. The answer is
-  parsed into proposals in an inbox (`learnings.json`), with the process, session, profile and
+  parsed into proposals in an inbox, with the process, session, profile and
   directory they came from. A person accepts a proposal into a vault (a `learning` note, merged
   into a note of the same title) or discards it; nothing an agent says becomes memory unreviewed.
 - **Context size:** the hub tracks the tokens of the agent's last top-level turn and the model's
   context window from Claude Code's stream, and shows them on the process page and in
   `indra attach`.
+
+## The database (built)
+
+- One SQLite file, `indra.db` in the data directory, built into the binary (`src/deck/db.rs`). WAL mode: the
+  console, `indra mcp` and `indra run` use it at the same time; writes are short transactions that wait for each other.
+- **A graph** for findings: `node(id, kind, label, props)` and `edge(src, rel, dst, props)`. Agents keep writing
+  plain files in the run folder. `api_findings::collect` reads a run again when a file's size or time changed, and
+  answers from the database, so a finding outlives its run.
+- **Rows** for the console's records: `row(kind, id, pos, body)`, JSON in `body`. The console may hold a copy in
+  memory, and never the only one. What cannot be resumed after a restart (a running workflow or agent) comes back
+  as failed, with the reason.
+- **Not in it:** secrets, users and node keys, append-only logs, and the memory notes.
+- A newer schema gets a step in `Db::migrate`; an older indra refuses a newer database.
 
 ## Terminals (built)
 

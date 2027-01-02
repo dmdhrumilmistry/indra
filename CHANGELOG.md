@@ -3,6 +3,49 @@
 What each release of the indra CLI adds, in short. Each release page on GitHub starts with its
 section from this file.
 
+## Unreleased
+
+A new console: less on the screen, everything one or two clicks away, and findings you can follow
+until they are fixed.
+
+### Findings, from new to closed
+
+- **One list for all runs.** A problem several reviews reported is one line, with its stage, owner, due date,
+  ticket and history.
+- **Stages:** new, confirmed, in progress, to verify, closed (fixed, false alarm, risk accepted, duplicate).
+  A finding opens again when a newer review or a retest still finds it, or when an accepted risk ends.
+- **The next step is a button:** start a fix, retest, close. Change many at once, or download the list.
+
+### Tickets for the team
+
+- **One click** creates a ticket in Jira, GitHub Issues, ClickUp or Linear, through **any MCP server**
+  (`kind = "mcp"`), or in any tool with a web address (`kind = "custom"`, with your own JSON). Each team can
+  have its own connector, and the finding's owner decides which one is used.
+- **...** beside the button shows the ticket before it is sent. Evidence and payloads are never in it, and an existing ticket is
+  linked, not doubled. **Sync tickets** brings back what is done.
+
+### One database, and nothing only in memory
+
+- Findings, boards, workflow runs, plans, sessions and the rest are in one file, `indra.db`. It is built in: nothing
+  to install. Workflow runs, plans and dependency checks used to be gone after a restart.
+- Findings are a **graph** with their run, project, file, kind of problem, team and ticket. A finding shows
+  **Related findings**, and stays when the folder of its run is deleted.
+- `indra db info`, `backup` and `export`. The files of an older version are read in once, and stay as they were.
+
+### More in `indra mcp`
+
+- `list_findings`, `get_finding` and `create_ticket`: ask your own agent what is open, or for a ticket.
+- **Create with Claude** may use only the workflow tools without asking.
+
+### A console that is easier to use
+
+- A menu on the left with tabs, in place of the long one on top. Pages fit the screen; lists scroll
+  by themselves.
+- A welcome page for the first visit, a checklist on Home, Help, and search with Ctrl + K.
+- A run's page has tabs, the Settings sections are in groups, a connector's form asks only what its tracker
+  needs, and everything works on a phone.
+- Old addresses (`#/runs`, `#/settings/...`) still work. Renamed: Status is **Live**, Results is **Review runs**.
+
 ## v0.24.0
 
 Red-teaming an AI agent, and a second round of instruction fixes from small-model runs.

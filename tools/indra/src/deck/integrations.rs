@@ -287,16 +287,7 @@ pub fn servers_for(
         .collect();
     let mut out = BTreeMap::new();
     for t in chosen.iter().filter(|t| !t.is_source()) {
-        out.insert(
-            t.name.clone(),
-            McpServer {
-                command: t.command.clone(),
-                args: t.args.clone(),
-                env: t.env.clone(),
-                url: t.url.clone(),
-                headers: t.headers.clone(),
-            },
-        );
+        out.insert(t.name.clone(), McpServer::from(*t));
     }
     let sources: Vec<&str> = chosen
         .iter()
@@ -390,101 +381,190 @@ pub fn resolve(
     Ok((out, red))
 }
 
-/// Start an MCP server (or call it at its URL), ask it for its tools, and
-/// stop it: does it work as configured?
-pub async fn probe(
-    t: &ToolCfg,
-    vault: &crate::deck::secrets::Vault,
-) -> Result<Vec<String>, String> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    let one: BTreeMap<String, McpServer> = [(
-        t.name.clone(),
+impl From<&ToolCfg> for McpServer {
+    fn from(t: &ToolCfg) -> Self {
         McpServer {
             command: t.command.clone(),
             args: t.args.clone(),
             env: t.env.clone(),
             url: t.url.clone(),
             headers: t.headers.clone(),
-        },
-    )]
-    .into_iter()
-    .collect();
-    let (one, _) = resolve(&one, vault, crate::deck::nodes::LOCAL)?;
-    let s = &one[&t.name];
-    let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "indra", "version": env!("CARGO_PKG_VERSION") } } });
-    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
-    let names = |v: &Value| -> Vec<String> {
-        v["result"]["tools"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|t| t["name"].as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    if s.url.is_empty() {
-        let program =
-            crate::deck::config::which(&s.command).unwrap_or_else(|| PathBuf::from(&s.command));
-        let mut child = tokio::process::Command::new(program)
-            .args(&s.args)
-            .envs(&s.env)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {}", s.command, e))?;
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        let mut lines = tokio::io::BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
-        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        let send = format!("{}\n{}\n{}\n", init, initialized, list);
-        stdin
-            .write_all(send.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        let found = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            while let Ok(Some(l)) = lines.next_line().await {
-                if let Ok(v) = serde_json::from_str::<Value>(&l) {
-                    if v["id"] == 2 {
-                        return if v.get("error").is_some() {
-                            Err(format!("tools/list: {}", v["error"]))
-                        } else {
-                            Ok(names(&v))
-                        };
+        }
+    }
+}
+
+/// How long a server may take to start, to list its tools, or to run one.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A session with an MCP server, started here (stdio) or reached at its URL.
+/// Dropping it stops the one that was started.
+pub struct Client {
+    link: Link,
+    last: u64,
+}
+
+enum Link {
+    Stdio {
+        _child: Box<tokio::process::Child>,
+        stdin: tokio::process::ChildStdin,
+        lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    },
+    Http {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
+}
+
+impl Client {
+    /// Start it and say hello. Its secrets are resolved already ([`resolve`]).
+    pub async fn open(s: &McpServer) -> Result<Client, String> {
+        use tokio::io::AsyncBufReadExt;
+        let link = if s.url.is_empty() {
+            let program =
+                crate::deck::config::which(&s.command).unwrap_or_else(|| PathBuf::from(&s.command));
+            let mut child = tokio::process::Command::new(program)
+                .args(&s.args)
+                .envs(&s.env)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| format!("cannot start {}: {}", s.command, e))?;
+            Link::Stdio {
+                stdin: child.stdin.take().ok_or("no stdin")?,
+                lines: tokio::io::BufReader::new(child.stdout.take().ok_or("no stdout")?).lines(),
+                _child: Box::new(child),
+            }
+        } else {
+            Link::Http {
+                url: s.url.clone(),
+                headers: s.headers.clone(),
+            }
+        };
+        let mut c = Client { link, last: 0 };
+        let hello = c
+            .request(
+                "initialize",
+                json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "indra", "version": env!("CARGO_PKG_VERSION") } }),
+            )
+            .await?;
+        if let Link::Http { headers, .. } = &mut c.link {
+            // Later requests name the version the server settled on.
+            if let Some(v) = hello["protocolVersion"]
+                .as_str()
+                .filter(|v| !v.contains(['\r', '\n']))
+            {
+                headers.insert("MCP-Protocol-Version".into(), v.into());
+            }
+        }
+        c.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            .await?;
+        Ok(c)
+    }
+
+    /// Send one message. Over HTTP the answer comes back with it.
+    async fn send(&mut self, msg: &Value) -> Result<Vec<Value>, String> {
+        use tokio::io::AsyncWriteExt;
+        match &mut self.link {
+            Link::Stdio { stdin, .. } => {
+                stdin
+                    .write_all(format!("{}\n", msg).as_bytes())
+                    .await
+                    .map_err(|_| "it exited before answering".to_string())?;
+                Ok(vec![])
+            }
+            Link::Http { url, headers } => {
+                let (head, msgs) = http_post(url, headers, msg).await?;
+                let session = head.lines().find_map(|l| {
+                    l.split_once(':')
+                        .filter(|(k, _)| k.trim().eq_ignore_ascii_case("mcp-session-id"))
+                        .map(|(_, v)| v.trim().to_string())
+                });
+                if let Some(s) = session {
+                    headers.insert("Mcp-Session-Id".into(), s);
+                }
+                Ok(msgs)
+            }
+        }
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.last += 1;
+        let id = self.last;
+        let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let answer = async {
+            let got = self.send(&msg).await?;
+            if let Some(v) = got.into_iter().find(|v| v["id"] == id) {
+                return Ok(v);
+            }
+            if let Link::Stdio { lines, .. } = &mut self.link {
+                while let Ok(Some(l)) = lines.next_line().await {
+                    // Notifications and log lines are not for us.
+                    match serde_json::from_str::<Value>(&l) {
+                        Ok(v) if v["id"] == id && v.get("method").is_none() => return Ok(v),
+                        _ => {}
                     }
                 }
+                return Err("it exited before answering".to_string());
             }
-            Err("it exited before answering".to_string())
-        })
-        .await
-        .map_err(|_| "no answer in 30 seconds".to_string())?;
-        let _ = child.kill().await;
-        found
-    } else {
-        // Streamable HTTP: initialize, then list with the session it gave.
-        let (head, body) = http_post(&s.url, &s.headers, &init, None).await?;
-        if !body
-            .iter()
-            .any(|v| v["id"] == 1 && v.get("result").is_some())
-        {
-            return Err(format!(
-                "initialize: no result ({})",
-                head.lines().next().unwrap_or("")
-            ));
+            Err(format!("{}: no result", method))
+        };
+        let v = tokio::time::timeout(ANSWER, answer)
+            .await
+            .map_err(|_| format!("no answer in {} seconds", ANSWER.as_secs()))??;
+        match v.get("error") {
+            Some(e) => Err(format!(
+                "{}: {}",
+                method,
+                e["message"].as_str().unwrap_or("it answered with an error")
+            )),
+            None => Ok(v["result"].clone()),
         }
-        let session = head.lines().find_map(|l| {
-            l.split_once(':')
-                .filter(|(k, _)| k.trim().eq_ignore_ascii_case("mcp-session-id"))
-                .map(|(_, v)| v.trim().to_string())
-        });
-        let (_, body) = http_post(&s.url, &s.headers, &list, session.as_deref()).await?;
-        body.iter()
-            .find(|v| v["id"] == 2)
-            .map(names)
-            .ok_or_else(|| "tools/list: no result".to_string())
     }
+
+    /// Its tools as it describes them: name, description, inputSchema.
+    pub async fn tools(&mut self) -> Result<Vec<Value>, String> {
+        let (mut out, mut params) = (Vec::new(), json!({}));
+        // A server that never stops paging is not followed forever.
+        for _ in 0..20 {
+            let v = self.request("tools/list", params).await?;
+            out.extend(v["tools"].as_array().cloned().unwrap_or_default());
+            match v["nextCursor"].as_str().filter(|c| !c.is_empty()) {
+                Some(c) => params = json!({ "cursor": c }),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    /// Run one tool. What it returns, its own errors included (`isError`).
+    pub async fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        self.request("tools/call", json!({ "name": name, "arguments": args }))
+            .await
+    }
+}
+
+/// The MCP server behind a `[[tool]]`, its secrets resolved.
+pub fn server(t: &ToolCfg, vault: &crate::deck::secrets::Vault) -> Result<McpServer, String> {
+    let one = BTreeMap::from([(t.name.clone(), McpServer::from(t))]);
+    let (mut one, _) = resolve(&one, vault, crate::deck::nodes::LOCAL)?;
+    one.remove(&t.name).ok_or_else(|| "no such tool".into())
+}
+
+/// Start an MCP server (or call it at its URL), ask it for its tools, and
+/// stop it: does it work as configured?
+pub async fn probe(
+    t: &ToolCfg,
+    vault: &crate::deck::secrets::Vault,
+) -> Result<Vec<String>, String> {
+    let mut c = Client::open(&server(t, vault)?).await?;
+    Ok(c.tools()
+        .await?
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(String::from))
+        .collect())
 }
 
 /// POST one JSON-RPC message through curl (headers on stdin, never on the
@@ -494,23 +574,16 @@ async fn http_post(
     url: &str,
     headers: &BTreeMap<String, String>,
     msg: &Value,
-    session: Option<&str>,
 ) -> Result<(String, Vec<Value>), String> {
     use tokio::io::AsyncWriteExt;
     let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
     let mut cfg = String::from(
-        "silent\nshow-error\nconnect-timeout = 10\nmax-time = 30\ninclude\nrequest = \"POST\"\n",
+        "silent\nshow-error\nconnect-timeout = 10\nmax-time = 60\ninclude\nsuppress-connect-headers\nrequest = \"POST\"\n",
     );
     cfg.push_str(&format!("url = {}\n", q(url)));
-    cfg.push_str("header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\n");
+    cfg.push_str("header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"Expect:\"\n");
     for (k, v) in headers {
         cfg.push_str(&format!("header = {}\n", q(&format!("{}: {}", k, v))));
-    }
-    if let Some(s) = session {
-        cfg.push_str(&format!(
-            "header = {}\n",
-            q(&format!("Mcp-Session-Id: {}", s))
-        ));
     }
     cfg.push_str(&format!("data-binary = {}\n", q(&msg.to_string())));
     let curl = crate::deck::config::which("curl").ok_or("curl is not installed")?;

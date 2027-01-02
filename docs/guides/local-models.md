@@ -172,7 +172,7 @@ each step as well.
 
 ## A default Ollama server
 
-If Ollama runs on another machine (a GPU box), type its address under **More > Tools > Local
+If Ollama runs on another machine (a GPU box), type its address under **Settings > Tools > Local
 models (Ollama)** and click **Save as default**. Agents set to run on Ollama then use that server
 whenever their profile names none, and the model list shows its models. Leave the address empty
 and save to go back to `http://localhost:11434`. The default is kept in indra's data folder, so it

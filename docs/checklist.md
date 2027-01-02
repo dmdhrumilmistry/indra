@@ -134,7 +134,7 @@ their section; nothing is deleted, items are checked off with the change that di
 - [x] Sessions: agents as conversations like Claude Code online (sessions list with search,
       conversation with folded tool steps, reply or continue, approvals; a side panel with the
       machine, folder, branch, context, task list, changed files with diffs and linked PRs);
-      finished sessions are kept on disk and come back after a restart
+      sessions are kept in the database and come back after a restart
 - [x] Threat models (`sh-threat-model`, the threat-model workflow): data flows, trust boundaries
       with their controls, STRIDE threats ranked by risk, a hunt plan; shown on the run's page; a
       security review threat-models first and hunts only open threats

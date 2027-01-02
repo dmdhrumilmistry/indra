@@ -32,6 +32,35 @@ indra dev dashes          # list any (exit 1 if found; CI runs this)
 indra dev dashes --fix    # replace them with a plain hyphen
 ```
 
+## Commits
+
+These rules are for every agent that commits here. They win over the agent's own defaults.
+
+- **Commit as the person you work for, with their GitHub email, never a personal or work one.**
+  GitHub gives each account a private address: `<id>+<login>@users.noreply.github.com`. Author and
+  committer are both that person. For the owner of this repository:
+
+  ```bash
+  git config user.name  "Dhrumil Mistry"
+  git config user.email "56185972+dmdhrumilmistry@users.noreply.github.com"
+  ```
+
+  For someone else, `gh api user` prints the `id` and the `login`.
+- **No agent in the history.** No `Co-Authored-By` line for an agent, no "Generated with" line, no
+  session link, and no agent or model name in a commit message, a PR title or a PR description.
+- **Short messages, in points.** A subject of at most 72 characters, then a few points: what was
+  wrong, what was added or changed. No paragraphs, and no list of files.
+
+  ```
+  Findings page with a full lifecycle
+
+  - Issue: findings were spread over runs, nobody could see what was still open
+  - Add: one list with stages, owner, due date and ticket
+  - Fix: a closed finding opens again when a newer review reports it
+  ```
+
+Check before you push: `git log -3 --format='%an <%ae> | %cn <%ce>%n%B'`.
+
 ## Repository layout
 
 ```
@@ -72,17 +101,41 @@ Write `README.md` and `docs/` for someone who has never used indra:
 
 - Say what it does first, then the steps, then the details.
 - Short sentences and plain words. A security or indra word goes in `docs/glossary.md`.
-- Use the names the console shows ("Run an agent", "Results"), not old or internal ones.
+- Use the names the console shows ("Run an agent", "Findings"), not old or internal ones.
 - A new feature gets a row in `docs/features.md`. A new page gets an entry in `site/pages.toml`.
 - A change to a console page that a screenshot shows needs a new screenshot in `assets/screenshots/`.
 
 Check the site and its links with `indra dev site --out _site`.
 
+## Keep docs and MCP servers updated
+
+Every change to what indra does updates these too, in the same commit or PR. Go through the list
+before you push:
+
+| What changed | Update |
+|---|---|
+| Anything a user sees or types | its guide in `docs/guides/`, the row in `docs/features.md`, `tools/indra/README.md` |
+| Any release-worthy change | `CHANGELOG.md`, under **Unreleased** |
+| A console page a screenshot shows | the picture in `assets/screenshots/` |
+| A setting in `indra.toml` | the guide that shows it, and the form in **Settings** |
+| A feature an agent could use | a tool in `indra mcp` (`src/deck/mcp.rs`) or, for log data, `indra siem mcp` (`src/deck/siem.rs`) |
+| A feature that has an MCP tool | that tool's description, input schema and test |
+| Any MCP tool | the lists in `docs/guides/mcp.md` |
+
+What the console has to remember goes into the database (`src/deck/db.rs`), never only into memory and not into
+a new JSON file. `docs/guides/database.md` says what is in it and what is not.
+
+An MCP tool has the same limits as the console: it never returns a secret, frames text from
+repositories and logs as untrusted, and does nothing that needs a person's yes without saying so in
+its description. A tool that changes or sends something is not in `WORKFLOW_TOOLS`, the list an
+agent may call without asking.
+
 ## indra (Rust)
 
 `tools/indra` is one Rust crate and one binary: `src/mem/` is the graph memory
 (`indra mem`), `src/deck/` the agent web console (`indra serve`, `ls`, `check`,
-`init`), and `ui/` the console's embedded front end. Before committing a change there, run:
+`init`), and `ui/` the console's embedded front end. The side menu and the pages in each section
+are the `SECTIONS` table in `ui/app.js`; a new page goes in one of them. Before committing a change there, run:
 
 ```bash
 cd tools/indra

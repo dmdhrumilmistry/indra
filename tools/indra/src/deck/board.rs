@@ -8,13 +8,14 @@
 //! move is reported back: a comment, and the mapped state.
 
 use crate::deck::config::{ConnectorCfg, Settings};
+use crate::deck::db::Db;
 use crate::deck::procs::{Launch, StartOpts};
 use crate::deck::trackers::{Remote, Tracker};
 use crate::deck::web::App;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -167,7 +168,7 @@ fn slug(name: &str) -> String {
 }
 
 pub struct Board {
-    path: PathBuf,
+    db: Arc<Db>,
     data: Mutex<Data>,
     /// When each connector last imported (for poll_minutes).
     polled: Mutex<HashMap<String, u64>>,
@@ -189,25 +190,18 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 impl Board {
-    pub fn open(path: PathBuf) -> Board {
-        let data = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+    pub fn open(db: Arc<Db>) -> Board {
         Board {
-            path,
-            data: Mutex::new(data),
+            data: Mutex::new(db.load("board", "items")),
+            db,
             polled: Mutex::new(HashMap::new()),
             ticking: tokio::sync::Mutex::new(()),
         }
     }
 
     fn save(&self, d: &Data) {
-        if let Ok(text) = serde_json::to_string_pretty(d) {
-            if let Some(dir) = self.path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = crate::deck::confedit::write_atomic(&self.path, &text);
+        if let Err(e) = self.db.save("board", "items", d) {
+            eprintln!("indra: cannot save the board: {}", e);
         }
     }
 
@@ -549,18 +543,54 @@ fn apply(it: &mut Item, p: Patch) -> Result<()> {
 
 /// A connector with its token taken from the secret store. A secret can be
 /// scoped to a connector with the profile entry `connector:<name>`.
-fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>> {
+pub(crate) fn tracker<'a>(app: &App, c: &'a ConnectorCfg) -> Result<Tracker<'a>> {
+    tracker_with(&app.settings(), app.procs.vault(), c)
+}
+
+/// The same outside the console (`indra mcp`).
+pub(crate) fn tracker_with<'a>(
+    settings: &Settings,
+    vault: &crate::deck::secrets::Vault,
+    c: &'a ConnectorCfg,
+) -> Result<Tracker<'a>> {
+    // The custom headers go by "header <name>", which no variable is called.
     let env: std::collections::BTreeMap<String, String> = [("TOKEN".to_string(), c.token.clone())]
         .into_iter()
+        .chain(
+            c.headers
+                .iter()
+                .map(|(k, v)| (format!("header {}", k), v.clone())),
+        )
         .collect();
     let scope = format!("connector:{}", c.name);
-    let (resolved, _) = app
-        .procs
-        .vault()
-        .resolve(&env, Some(&scope), crate::deck::nodes::LOCAL)?;
+    let (resolved, _) = vault.resolve(&env, Some(&scope), crate::deck::nodes::LOCAL)?;
+    // An MCP connector borrows its server, secrets and all, from MCP & tools.
+    let server = match &c.server {
+        Some(n) => {
+            let t = settings
+                .tools
+                .iter()
+                .find(|t| &t.name == n && t.kind == "mcp")
+                .ok_or_else(|| format!("no MCP server named '{}' (MCP & tools)", n))?;
+            if t.disabled {
+                return Err(format!("the MCP server '{}' is switched off", n));
+            }
+            Some(crate::deck::integrations::server(t, vault)?)
+        }
+        None => None,
+    };
     Ok(Tracker {
         cfg: c,
+        server,
+        session: Default::default(),
         token: resolved["TOKEN"].clone(),
+        headers: resolved
+            .iter()
+            .filter_map(|(k, v)| {
+                k.strip_prefix("header ")
+                    .map(|n| (n.to_string(), v.clone()))
+            })
+            .collect(),
     })
 }
 
@@ -903,11 +933,13 @@ impl App {
     }
 }
 
-/// Settings a board view needs alongside the items.
+/// Settings a board view needs alongside the items: the trackers it can
+/// import from (a custom connector only creates tickets).
 pub fn connectors_view(s: &Settings) -> serde_json::Value {
     serde_json::json!(s
         .connectors
         .iter()
+        .filter(|c| !crate::deck::trackers::one_way(&c.kind))
         .map(|c| serde_json::json!({
             "name": c.name, "kind": c.kind, "project": c.project, "auto_run": c.auto_run,
             "poll_minutes": c.poll_minutes, "states": c.states, "profile": c.profile,
@@ -933,8 +965,7 @@ mod tests {
     fn boards_hold_items_and_trackers_feed_one_each() {
         let dir = std::env::temp_dir().join(format!("indra-boards-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("board.json");
-        let b = Board::open(path.clone());
+        let b = Board::open(Db::open(&dir).unwrap());
         // Out of the box: one board, and items land on it.
         assert_eq!(b.boards().len(), 1);
         assert_eq!(b.boards()[0].id, MAIN);
@@ -1000,7 +1031,7 @@ mod tests {
             },
         )
         .unwrap();
-        let b = Board::open(path);
+        let b = Board::open(Db::open(&dir).unwrap());
         assert_eq!(b.boards()[0].name, "Inbox");
         assert_eq!(b.get(first).unwrap().board, api);
         // Deleting: never the first board; items move or go with it.

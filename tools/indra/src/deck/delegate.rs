@@ -16,6 +16,7 @@
 //! roles can mix providers (Claude plans, a local model builds).
 
 use crate::deck::config::{Settings, TaskCfg, TeamCfg, WorkflowCfg};
+use crate::deck::db::{Db, Word};
 use crate::deck::nodes::LOCAL;
 use crate::deck::procs::{Launch, StartOpts};
 use crate::deck::web::App;
@@ -23,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Where the planner's instructions start, after the task.
 pub const PLAN_MARK: &str = "\n\n---\nYou are the planner.";
@@ -101,7 +102,7 @@ impl From<&TeamCfg> for Roles {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Delegation {
     pub id: u64,
     pub created: u64,
@@ -112,7 +113,8 @@ pub struct Delegation {
     pub team: Option<String>,
     pub roles: Roles,
     /// planning | review | running | done | failed | cancelled
-    pub status: &'static str,
+    #[serde(deserialize_with = "crate::deck::db::de_word")]
+    pub status: Word,
     pub error: Option<String>,
     pub planner_proc: Option<u64>,
     pub plan: Option<Plan>,
@@ -120,8 +122,8 @@ pub struct Delegation {
     pub workflow: Option<u64>,
 }
 
-#[derive(Default)]
 pub struct Delegations {
+    db: Arc<Db>,
     items: Mutex<BTreeMap<u64, Delegation>>,
 }
 
@@ -417,6 +419,20 @@ pub fn check_roles(settings: &Settings, r: &Roles) -> Result<(), String> {
 }
 
 impl Delegations {
+    pub fn open(db: Arc<Db>) -> Delegations {
+        let items = db.newest::<Delegation>("plan", 300);
+        Delegations {
+            items: Mutex::new(items.into_iter().map(|d| (d.id, d)).collect()),
+            db,
+        }
+    }
+
+    fn save(&self, d: &Delegation) {
+        if let Err(e) = self.db.put("plan", &d.id.to_string(), d.id, d) {
+            eprintln!("indra: cannot save plan #{}: {}", d.id, e);
+        }
+    }
+
     pub fn list(&self) -> Vec<Delegation> {
         self.items.lock().unwrap().values().rev().cloned().collect()
     }
@@ -428,6 +444,7 @@ impl Delegations {
     fn edit(&self, id: u64, f: impl FnOnce(&mut Delegation)) {
         if let Some(d) = self.items.lock().unwrap().get_mut(&id) {
             f(d);
+            self.save(d);
         }
     }
 
@@ -446,7 +463,8 @@ impl Delegations {
         check_roles(&app.settings(), &roles)?;
         let id = {
             let mut items = self.items.lock().unwrap();
-            let id = items.keys().next_back().copied().unwrap_or(0) + 1;
+            let last = items.keys().next_back().copied().unwrap_or(0);
+            let id = self.db.next_id("plan", last).unwrap_or(last + 1);
             items.insert(
                 id,
                 Delegation {
@@ -477,6 +495,7 @@ impl Delegations {
             }
             Err(e) => {
                 self.items.lock().unwrap().remove(&id);
+                let _ = self.db.remove("plan", &id.to_string());
                 Err(e)
             }
         }
@@ -586,6 +605,36 @@ pub fn tick(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plans_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("indra-plans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let all = Delegations::open(Db::open(&dir).unwrap());
+        let d = Delegation {
+            id: 3,
+            created: 5,
+            task: "add a flag".into(),
+            harness: "h".into(),
+            node: LOCAL.into(),
+            target: "/t".into(),
+            team: None,
+            roles: Roles::default(),
+            status: "planning",
+            error: None,
+            planner_proc: Some(9),
+            plan: None,
+            workflow: None,
+        };
+        all.items.lock().unwrap().insert(3, d);
+        all.edit(3, |d| d.status = "review");
+        let again = Delegations::open(Db::another(&dir));
+        let d = again.get(3).unwrap();
+        assert_eq!((d.status, d.planner_proc), ("review", Some(9)));
+        assert_eq!(again.list().len(), 1);
+        drop((all, again));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn plans_are_found_in_chatty_answers_and_made_safe() {

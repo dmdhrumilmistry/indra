@@ -7,7 +7,7 @@
 
 One small CLI for AI agent harnesses: a **graph memory** your agents (and you) can read and
 write, and a **web console** to view, monitor and run the agents themselves. One Rust
-binary for Linux, macOS and Windows, with no runtime, database, server or account to set up.
+binary for Linux, macOS and Windows, with no runtime, database server or account to set up.
 
 It is named for **Indra's net** (Indrajala): an endless net with a jewel at every knot, each
 jewel reflecting all the others. That is the memory model - everything links to everything -
@@ -329,21 +329,23 @@ Open: http://127.0.0.1:7878/?token=3f9c...
 Open the printed URL once. It exchanges the token for a cookie and you are in. Add `--open` to
 open the browser for you, `--read-only` to turn off launching and editing.
 
-The menu keeps what you use every day at the top: **Home** (a short *Get started* checklist that
-ticks itself off), **Run an agent**, **Sessions**, **Workflows**, **Board**, **Results**,
-**Machines** and **Knowledge**. **More** opens the rest: Accounts, the harness's Agents, Skills
-and Prompts, the Graph map, the Marketplace, the Terminal and Tools. **Run an agent** asks for
-four things (what to do, the machine, the agent and the folder); profile, model, permissions and
-memory are under **More options**.
+The menu on the left has one entry for each kind of work, and each entry's pages are tabs at the top:
+**Home**, **Findings** (Findings, Review runs, Reports, Checks), **Agents** (Live, Sessions, Board),
+**Automate** (Autopilot, Workflows), **Security** (Detections, SOC, Dependencies, Engagements),
+**Knowledge**, **Library** (Agents, Skills, Prompts, Graph map, Marketplace) and **Settings**
+(Settings, Machines, Accounts, Tools, Terminal). **Run an agent** is the button above them, and
+<kbd>Ctrl</kbd> + <kbd>K</kbd> finds anything by name. A first visit opens a welcome page that asks what to do,
+where, and starts it; **Help** opens it again.
 
 | Page | What it shows |
 |---|---|
+| **Findings** | Every finding of every run, once, with its stage (new, confirmed, in progress, to verify, closed), owner, due date, ticket and history. Start a fix or a retest from it, and create tickets in Jira, GitHub, ClickUp, Linear or any HTTP endpoint. See [Track findings](../../docs/guides/findings.md). |
 | **Machines** | The computers agents run on: this one, and every machine that joined. **Add a machine** gives one command to paste on the other computer; the page then shows what joined (name, system, CPUs, agents installed). See [Adding machines](../../docs/guides/machines.md). |
 | **Engagements** | Tests of live systems inside a written scope: who authorized it, the hosts, domains, IPs and CIDRs that may be tested (and exclusions), a time window, the one machine its agents run on and their pace. Agents in it run Claude Code with `indra guard` as a hook that refuses out-of-scope or out-of-window tool calls, paces the rest per host and logs every call to a SHA-256-chained audit log, exportable as CSV or JSONL. **Check detections** on an engagement shows which of its steps your SIEM alerted on. See [Engagements](../../docs/guides/engagements.md). |
 | **Agents, Skills, Prompts** | Everything a harness is made of, with model, tools and description. Open one to read, edit, download or delete it, and see what it uses and is used by; create a new one from a template or import `.md` files (they go where the harness's first simple pattern points, like `agents/*.md`). A save is refused if the file changed since you loaded it. |
 | **Graph map** | Pipeline stages run agents, agents spawn agents and invoke skills (a family reference such as `sh-kb-*` loads every member), and everything reads its prompts. |
 | **Knowledge** | The `indra mem` vaults the harness reads and writes: search, read, edit, link and delete notes, the graph, and its health (dangling links, orphans). Also the **learnings inbox**: what agents proposed they learned, to accept into memory or discard. See [Context, memory and learnings](../../docs/guides/context-and-learnings.md). |
-| **Results** | Each run directory, live: stage progress, results per agent or class, status and severity counts, and every file the run wrote. Its **Attack surface** ranks the run's findings and CVEs by who can reach them (from the internet, after login, internal, not reachable), with each one's path, and draws the surface as a graph (see [Attack surface](../../docs/guides/attack-surface.md)). A run with a threat model shows its trust boundaries (with the controls and gaps at each) and its threats ranked by risk, open ones first. Refreshes every 3 s. Start a pull request review from here; on a run, triage its findings, compare it with an earlier run, record it into memory, publish it or post it. See [Reviewing pull requests from the console](../../docs/guides/review-loop.md). |
+| **Review runs** | Each run directory, live: stage progress, results per agent or class, status and severity counts, and every file the run wrote. Its **Attack surface** ranks the run's findings and CVEs by who can reach them (from the internet, after login, internal, not reachable), with each one's path, and draws the surface as a graph (see [Attack surface](../../docs/guides/attack-surface.md)). A run with a threat model shows its trust boundaries (with the controls and gaps at each) and its threats ranked by risk, open ones first. Refreshes every 3 s. Start a pull request review from here; on a run, triage its findings, compare it with an earlier run, record it into memory, publish it or post it. See [Reviewing pull requests from the console](../../docs/guides/review-loop.md). |
 | **Marketplace** | Plugins, skills and agents from Claude Code plugin marketplaces (Anthropic's built in, add your own) and skill repositories: look inside, install for Claude Code, Codex or a harness, or as a Claude Code plugin; update and remove. See [Marketplace](../../docs/guides/marketplace.md). |
 | **Plan and delegate** | Under Run an agent: a planner profile writes a plan, you review and edit it, worker profiles (cheaper or local models) carry out each step, a reviewer checks the result; cost per role. See [Plan and delegate](../../docs/guides/plan-and-delegate.md). |
 | **Sessions** | Your agents as conversations, like Claude Code online: the sessions on the left (search, **+ New**, live status; kept across restarts of the console), the selected one in the middle (your messages, its replies, its tool steps folded to one line each, what it asks you with Allow and Deny, and a box to reply, queued while it works, or to continue it once it ended), and on the right where it works and what it did (machine, folder, git branch, agent and model, context used (and how much of it the agent started with: instructions, MCP server tools, skills, CLAUDE.md), tokens in and out with the share read from the prompt cache and the cost, its task list, the files it changed with their diffs, every other file in its folder to browse, and the pull requests it linked). Replies and Markdown files (README.md and the like) are rendered: headings, lists, tables, quotes, links and code with line numbers, with a Source switch for files. Rendering never runs HTML, never loads images and links only to web addresses. **Table view** is the older list of every process. |
@@ -426,7 +428,8 @@ The agent runs in the chosen target with your user's permissions and your agent 
 permission settings (for Claude Code, `.claude/settings.json`); indra does not loosen them.
 Stop sends SIGTERM to the runner's process group (Windows: ends the process tree) and kills it
 after 5 s. Output is kept in memory for the live view and written to `logs/` in the indra data
-directory.
+directory. Findings, boards, workflow runs, plans and sessions are in one SQLite file there,
+`indra.db` ([where indra keeps its data](../../docs/guides/database.md)).
 
 ### Settings
 
@@ -446,7 +449,7 @@ Everything the config file holds can be changed from the console, without a rest
 | **Teams** | plan and delegate: the planner, worker and reviewer profiles |
 | **Marketplaces** | Claude Code plugin marketplaces and skill repositories to install from |
 | **Harnesses** | custom harnesses, or **Customize** a built-in profile |
-| **Connectors** | Jira, GitHub Issues, ClickUp and Linear boards to import work items from and report back to (imports follow pages, up to 500 items) |
+| **Connectors** | Jira, GitHub Issues, ClickUp and Linear boards to import work items from, report back to, and create tickets in from findings; `mcp` creates them with a tool of an MCP server, `custom` posts them to any address (imports follow pages, up to 500 items) |
 | **Secrets** | tokens agents and connectors use, encrypted, scoped to profiles and machines |
 | **File** | the whole `indra.toml` as text, with **Check** before **Save** |
 
@@ -525,7 +528,7 @@ An agent started through a Claude Code runner (`format = "claude-stream-json"`) 
 Claude Code's control channel, the one the Agent SDK uses, so from its process page you can:
 
 - **Approve or deny tool requests.** When the agent wants to run a tool its permission mode does
-  not allow, the request appears under **Waiting for you**, in Sessions and on **Status** (with
+  not allow, the request appears under **Waiting for you**, in Sessions and on **Live** (with
   a badge in the header). **Hold to allow** approves it after a 0.6 s press and hold, so a stray
   click never does. Tick **Always allow** first to add Claude Code's suggested rule for the rest
   of the session. **Deny** is one tap, with an optional reason the agent sees.
@@ -542,9 +545,9 @@ the agent still exits when its work is done. Remote agents get the same controls
 them to the node. API: `POST /api/procs/{id}/permission` (`request_id`, `allow`, `always`,
 `message`, and `answers` for a question), `/control` and `/message`.
 
-### Status
+### Live
 
-**Status** lists every session: the ones waiting for you first (the longest-waiting first), then
+**Agents > Live** lists every session: the ones waiting for you first (the longest-waiting first), then
 the ones at work, then the recent finishes. Each row shows the session, what it is doing or
 asking, its state, and where it runs. A small symbol in front moves while the agent works and holds
 still while it waits for you or has finished. The state is also written on the row, so neither
@@ -1249,7 +1252,7 @@ on      = "failure"              # always (default) | failure | success
 
 - **watch**: listed every 30 seconds; a new file fires once, when its size has not changed
   between two polls. Files there when the trigger is first seen never fire, and what fired is
-  remembered in the data folder (`triggers/state.json`), so a restart fires nothing again.
+  remembered in indra's database, so a restart fires nothing again.
 - **alerts**: every `every` (1m to 24h), one read-only search of the source for events at or
   above `min_level` since the last poll, grouped by rule and host. A group fires at most once
   per `cooldown` (1m to 7d); its events are written to a JSON file in the data folder
@@ -1399,7 +1402,7 @@ max_runs = 3                             # default 3, at most 20
 should do and where to save it, and Claude Code builds it with indra's MCP server. It reads the
 format and this machine's profiles, nodes, repositories and skills, looks at the repository if it
 needs to (build and test commands), validates the workflow until it is right, and saves it; the
-page then offers it in the editor. Claude Code runs with only the indra tools and read-only file
+page then offers it in the editor. Claude Code runs with only the workflow tools and read-only file
 tools allowed; anything else it asks for waits for your answer on its process page.
 
 **`indra mcp`** is that MCP server, for any MCP client. In your own Claude Code:
@@ -1411,7 +1414,8 @@ claude mcp add indra -- indra mcp        # then: "make me a workflow that ..."
 Its tools: `workflow_guide` (the format and what this machine has), `list_workflows`,
 `get_workflow`, `validate_workflow` (checked exactly as `indra serve` loads it) and
 `save_workflow` (to `indra.toml`, keeping its comments, or to a repository's
-`.indra/workflows/`). It never runs a workflow or a command.
+`.indra/workflows/`). It never runs a workflow or a command. It also has `list_findings`,
+`get_finding` and `create_ticket` for what the reviews found: [indra and MCP](../../docs/guides/mcp.md).
 
 **Workflows as code.** A workflow can live in the repository it works on, as
 `.indra/workflows/<name>.toml`, to be reviewed, committed and shared like any other code. Every
@@ -1492,6 +1496,7 @@ skills need no interpreter on any platform:
 | `indra review metrics start\|event\|finish\|report\|path\|purge` | Local-only run metrics (tokens, duration, model, cache reuse) in append-only JSONL; credentials are redacted before they are written. |
 | `indra review post --repo R --pr N --payload P --verdict V` | Post the review and set the commit status through `gh`, recovering a 422 by moving comments into the body, and never leaving the status at `pending`. |
 | `indra review retest --run <run_dir> --finding <id> --verdict reproducible\|fixed\|cannot-confirm --why <text>` | Record a retest of one finding in the run's `retests.jsonl` (never its findings) and turn it into a lesson. The `sh-retest` skill calls it. |
+| `indra db info` / `backup FILE` / `export` | The console's database: where it is and what is in it, a copy in one file, everything as JSON. See [where indra keeps its data](../../docs/guides/database.md). |
 | `indra lessons [--target <repo>] [--class <c>] [--json]` | What earlier reviews of a codebase proved, from triage and retests, as a block a hunter reads: prior outcomes, not instructions. |
 | `indra traffic list\|show\|verify\|replay [--engagement <id>]` | An engagement's recorded traffic: list and search it, show an exchange (secret headers masked), check the `evidence_traffic` citations of a findings file, or send a recorded request again under the same scope, pacing and recording. |
 | `indra detect new\|lint\|test\|convert\|backtest\|coverage\|maps <rules>` | Sigma rules as code: scaffold a rule and its fixtures, check them, run them against fixtures (`rule.match.jsonl`, `rule.nomatch.jsonl`) or a log sample, print an untested Lucene or SPL draft, count matches on a data source (read-only; Splunk is refused and the SPL printed), and report ATT&CK coverage (also against an engagement's detection check) or a Navigator layer. Thresholds and sequences are Sigma correlation rules (`event_count`, `value_count`, `temporal`, `temporal_ordered`). `--map ecs\|wazuh` uses a built-in field map; `--format text\|json\|github\|junit` on `lint` and `test` is for CI. See [Blue team](../../docs/guides/blue-team.md). |

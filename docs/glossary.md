@@ -60,6 +60,9 @@ Short meanings for the words you meet in indra.
 | **Trigger** | What starts a workflow by itself, such as a time or a new file |
 | **Profile** | Saved settings for an agent: its model, its permissions and its tools |
 | **Permission mode** | How much an agent may do before it asks you |
+| **Stage** | Where a finding is on its way from new to closed |
+| **Ticket** | A task in your team's tracker (Jira, GitHub, ClickUp, Linear) that says what to fix |
+| **Connector** | The link from indra to a ticket tracker |
 | **Pivot** | Give an agent a new direction and keep what it learned |
 | **Machine** or **node** | A computer that agents run on |
 | **Hub** | The computer that runs the console for the other machines |
@@ -67,4 +70,5 @@ Short meanings for the words you meet in indra.
 | **Memory vault** | A folder of notes that agents can look things up in |
 | **Learning** | Something an agent suggests remembering. You decide whether to keep it |
 | **Harness** or **setup** | A set of agents, skills and prompts for one kind of work |
-| **MCP server** | A small program that gives an agent an extra tool |
+| **Database** | The one file, `indra.db`, where indra keeps findings, boards, runs and sessions. See [Where indra keeps its data](guides/database.md) |
+| **MCP server** | A small program that gives an agent extra tools. See [indra and MCP](guides/mcp.md) |

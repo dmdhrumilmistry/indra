@@ -6,32 +6,29 @@ The console is indra in your browser. Open it from your project's folder:
 indra serve --open
 ```
 
-This page goes through the menu at the top, from left to right.
+The menu is on the left. Each part of it has a few pages, shown as tabs at the top. This page goes through
+the menu from top to bottom.
+
+- **Search** (or <kbd>Ctrl</kbd> + <kbd>K</kbd>) finds any page, finding, session or skill by name.
+- **Help**, at the bottom left, shows how to start and explains words.
+
+## The first time
+
+The console asks what you want to do: check your code, review a pull request, sort scanner results, or just
+look around. It then asks for the folder and starts the work. You can skip it, and **Help** brings it back.
+
+<p align="center"><img src="../assets/screenshots/welcome.png" alt="The welcome page: what do you want to do first?" width="760"></p>
 
 ## Home
 
-Start here. It has a short checklist for new users and shows which agents are working now.
+What needs you now: an agent that waits for an answer, the worst open findings, and what is running. New
+users also get a short checklist. It ticks itself off, and you can hide it.
 
 <p align="center"><img src="../assets/screenshots/overview.png" alt="The Home page" width="760"></p>
 
-## Status
-
-Every agent on one page, with the ones that **wait for you** first. You can answer them right there. A
-number next to **Status** in the menu means somebody is waiting.
-
-## Sessions
-
-Each agent as a chat. Read what it did, reply to it, answer its questions, and see which files it changed.
-
-<p align="center"><img src="../assets/screenshots/live-agents.png" alt="An agent at work: its messages, its tool calls and a question waiting for an answer" width="760"></p>
-
-- **Stop** ends an agent.
-- **Steer now** gives it a message while it works.
-- **Pivot** gives it a new direction. It keeps what it learned. See [Pivoting](guides/pivoting.md).
-
 ## Run an agent
 
-Start a new agent.
+The big button. Start a new agent:
 
 1. Say what it should do, or pick a ready-made job under **Start from**.
 2. Pick the **Folder** it works in.
@@ -47,42 +44,63 @@ Two helpful switches:
 The **Plan and delegate** tab lets a strong model plan and a cheaper one build. See
 [Plan and delegate](guides/plan-and-delegate.md).
 
-## Workflows
+## Findings
 
-Several steps in a row, such as review, then fix, then test.
+Every problem the reviews found, once, and what happens to it until it is closed. The number in the menu
+is how many are new.
 
-<p align="center"><img src="../assets/screenshots/workflow.png" alt="A workflow run: three steps and how each one went" width="760"></p>
+<p align="center"><img src="../assets/screenshots/findings.png" alt="The Findings page: the stages, the list, and one finding with how to fix it" width="760"></p>
 
-- **Workflows**: the list. Press **Run** to start one.
-- **Templates**: 22 ready-made ones.
-- **Automations**: the ones that start by themselves. They stay off until you turn them on.
+A finding goes from **New** to **Confirmed**, **In progress**, **To verify** and **Closed**. You can give it
+an owner and a due date, start an agent that fixes it, and create a ticket for the team. See
+[Track findings](guides/findings.md).
 
-See [Workflows and automations](guides/workflows-and-automations.md).
-
-## Board
-
-A to-do list that agents work on. A card goes from **To do** to **Running** to **Review**. Only you can move
-it to **Done**. Cards can come from Jira, GitHub, ClickUp or Linear. See [The board](guides/board.md).
-
-## Engagements
-
-For testing **live** systems, with written permission. You say what may be tested and until when, and indra
-checks and logs every step. See [Engagements](guides/engagements.md).
-
-## Results
-
-What the reviews found. Open a run to see its problems, worst first.
+| Tab | What it is for |
+|---|---|
+| **Findings** | The list |
+| **Review runs** | Each time a review ran: its steps, the attack surface, the threat model and its files |
+| **Reports** | Every report the skills wrote |
+| **Checks** | Import scanner results, work out a CVSS score, check a run |
 
 <p align="center"><img src="../assets/screenshots/run.png" alt="A review run and its findings" width="760"></p>
 
-On a run's page you can:
+## Agents
 
-- mark a problem as real or as a false alarm,
-- **Retest** a problem after you fixed it,
-- compare with an earlier run,
-- send problems to Jira, GitHub, Confluence or Notion.
+A number here means an agent **waits for you**.
 
-See [Review pull requests in the console](guides/review-loop.md).
+- **Live**: every agent on one page, the waiting ones first. You can answer them right there.
+- **Sessions**: each agent as a chat. Read what it did, reply to it, and see which files it changed.
+- **Board**: a to-do list that agents work on. A card goes from **To do** to **Running** to **Review**. Only
+  you can move it to **Done**. Cards can come from Jira, GitHub, ClickUp or Linear. See
+  [The board](guides/board.md).
+
+<p align="center"><img src="../assets/screenshots/live-agents.png" alt="An agent at work: its messages, its tool calls and a question waiting for an answer" width="760"></p>
+
+In a session:
+
+- **Stop** ends an agent.
+- **Steer now** gives it a message while it works.
+- **Pivot** gives it a new direction. It keeps what it learned. See [Pivoting](guides/pivoting.md).
+
+## Automate
+
+- **Autopilot**: say what you want. It picks the steps. See [Autopilot](guides/autopilot.md).
+- **Workflows**: several steps in a row, such as review, then fix, then test. **Templates** has 22 ready-made
+  ones. **Automations** start by themselves, and stay off until you turn them on. See
+  [Workflows and automations](guides/workflows-and-automations.md).
+
+<p align="center"><img src="../assets/screenshots/workflow.png" alt="A workflow run: three steps and how each one went" width="760"></p>
+
+## Security
+
+For daily security work. [The security pages](guides/console-security-pages.md) shows each one.
+
+| Tab | What it is for |
+|---|---|
+| **Detections** | Your detection rules: do they work, what do they miss |
+| **SOC** | What happened in your logs |
+| **Dependencies** | Packages with known holes, and which version fixes them |
+| **Engagements** | Tests of **live** systems, with written permission. indra checks and logs every step. See [Engagements](guides/engagements.md) |
 
 ## Knowledge
 
@@ -92,31 +110,23 @@ What agents remember. When an agent suggests something to remember, it waits her
 
 See [Memory and learnings](guides/context-and-learnings.md).
 
-## Security
+## Library
 
-Six pages for daily security work. [The security pages](guides/console-security-pages.md) shows each one.
-
-| Page | What it is for |
+| Tab | What it is for |
 |---|---|
-| **Autopilot** | Say what you want. It picks the steps |
-| **Detections** | Your detection rules: do they work, what do they miss |
-| **SOC** | What happened in your logs |
-| **Dependencies** | Packages with known holes, and which version fixes them |
-| **Reports** | Every report the skills wrote |
-| **Checks** | Import scanner results, work out a CVSS score, check a run |
-
-## More
-
-| Page | What it is for |
-|---|---|
-| **Machines** | Run agents on other computers. See [Add a machine](guides/machines.md) |
-| **Accounts** | The accounts agents use, and how much they used |
 | **Agents**, **Skills**, **Prompts** | The instructions indra is made of. You can read and change them |
 | **Graph map** | A picture of how those parts connect |
 | **Marketplace** | Get skills other people made. See [Marketplace](guides/marketplace.md) |
-| **Terminal** | A terminal in the browser. Only there if you started with `indra serve --shell` |
+
+## Settings
+
+| Tab | What it is for |
+|---|---|
+| **Settings** | Everything you can change, including secrets, users, ticket trackers and connected tools |
+| **Machines** | Run agents on other computers. See [Add a machine](guides/machines.md) |
+| **Accounts** | The accounts agents use, and how much they used |
 | **Tools** | Small chores: caches, metrics, installing skills |
-| **Settings** | Everything you can change, including secrets, users and connected tools |
+| **Terminal** | A terminal in the browser. Only there if you started with `indra serve --shell` |
 
 <p align="center"><img src="../assets/screenshots/settings.png" alt="The Settings page" width="760"></p>
 

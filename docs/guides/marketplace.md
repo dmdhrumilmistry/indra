@@ -2,7 +2,7 @@
 
 > **In short:** Get skills and plugins that other people made. Only install from people you trust.
 >
-> **Try it:** in the console open **More > Marketplace**.
+> **Try it:** in the console open **Library > Marketplace**.
 
 The console's **Marketplace** page browses Claude Code plugin marketplaces and skill
 repositories, and installs what they hold for Claude Code, Codex or an indra harness. Three are
@@ -60,7 +60,7 @@ Code then manages it (`/plugin`).
 The **Installed** tab lists every install indra made: the plugin, where, which items, the
 version and commit. **Update** fetches the marketplace (and the plugin) again and installs the
 same items in the same place; **Remove** deletes exactly the files that install wrote and
-nothing else. The record lives in `installed.json` in the data directory.
+nothing else. The record is in indra's [database](database.md).
 
 ## Trust
 

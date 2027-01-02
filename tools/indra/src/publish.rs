@@ -149,6 +149,43 @@ fn body_markdown(f: &Value, fp: &str, run: &str) -> String {
     lines.join("\n")
 }
 
+/// One finding as a record for a tracker: title, Markdown body, labels and
+/// fingerprint. Refused when evidence, a payload or steps to exploit would
+/// be in it.
+pub fn record(f: &Value, run: &str) -> Result<Value, String> {
+    let fp = fingerprint(f);
+    let sev = or(f, "severity", "info").to_lowercase();
+    let cls = or(f, "class", "security");
+    let what = if truthy(f, "title") {
+        field(f, "title")
+    } else {
+        or(f, "file", "finding")
+    };
+    let rec = json!({
+        "fingerprint": fp,
+        "dedupe_query": format!("indra-fingerprint: {}", fp),
+        "finding_id": f.get("id").cloned().unwrap_or(Value::Null),
+        "severity": sev,
+        "title": format!("[{}] {}: {}", sev.to_uppercase(), cls, clip(&what, 120)),
+        "body_markdown": body_markdown(f, &fp, run),
+        "labels": ["security", "indra", cls, format!("severity:{}", sev)],
+    });
+    // A defensive check: nothing sensitive may leave through the record.
+    let blob = format!("{}\n{}\n{}", rec, title_of(&rec), body_of(&rec));
+    for k in NEVER {
+        if let Some(Value::String(v)) = f.get(k) {
+            if v.chars().count() >= 8 && blob.contains(v.as_str()) {
+                return Err(format!(
+                    "refusing to publish: {} of {} leaked into the record",
+                    k,
+                    field(f, "id")
+                ));
+            }
+        }
+    }
+    Ok(rec)
+}
+
 /// The plan for `run_dir`.
 pub fn plan(
     run_dir: &std::path::Path,
@@ -180,25 +217,8 @@ pub fn plan(
 
     let mut records = Vec::new();
     for f in &picked {
-        let fp = fingerprint(f);
         let sev = sev_of(f);
-        let cls = or(f, "class", "security");
-        let what = if truthy(f, "title") {
-            field(f, "title")
-        } else {
-            or(f, "file", "finding")
-        };
-        let title = format!("[{}] {}: {}", sev.to_uppercase(), cls, clip(&what, 120));
-        let body = body_markdown(f, &fp, &run);
-        let mut rec = json!({
-            "fingerprint": fp,
-            "dedupe_query": format!("indra-fingerprint: {}", fp),
-            "finding_id": f.get("id").cloned().unwrap_or(Value::Null),
-            "severity": sev,
-            "title": title,
-            "body_markdown": body,
-            "labels": ["security", "indra", cls, format!("severity:{}", sev)],
-        });
+        let mut rec = record(f, &run)?;
         if to == Dest::Jira {
             let priority = match sev.as_str() {
                 "critical" => "Highest",
@@ -209,19 +229,6 @@ pub fn plan(
                 _ => "Medium",
             };
             rec["jira"] = json!({ "issue_type": "Bug", "priority": priority });
-        }
-        // A defensive check: nothing sensitive may leave through the plan.
-        let blob = format!("{}\n{}", rec, [title_of(&rec), body_of(&rec)].join("\n"));
-        for k in NEVER {
-            if let Some(Value::String(v)) = f.get(k) {
-                if v.chars().count() >= 8 && blob.contains(v.as_str()) {
-                    return Err(format!(
-                        "refusing to publish: {} of {} leaked into the record",
-                        k,
-                        field(f, "id")
-                    ));
-                }
-            }
         }
         records.push(rec);
     }

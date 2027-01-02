@@ -44,7 +44,8 @@ inside it:
 | `findings.json` | Your own scripts |
 
 Each problem in the report says where it is, how someone could use it, how sure indra is, how bad it is, and
-how to fix it. In the console, open **Results** to see the same thing.
+how to fix it. In the console, open **Findings** to see the same thing, and to
+[follow each problem until it is fixed](guides/findings.md).
 
 ## Fix what was found
 

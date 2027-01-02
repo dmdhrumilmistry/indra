@@ -65,11 +65,11 @@ scheduled with the system, so it stops when the binary is gone.
 
 ## What indra wrote on this machine
 
-Delete these folders to remove settings, secrets, logs, the default memory vault and the review cache.
+Delete these folders to remove findings, settings, secrets, logs, the default memory vault and the review cache.
 
 | What | Linux | macOS | Windows |
 |---|---|---|---|
-| Data (memory vault, logs, secrets, metrics, update state) | `~/.local/share/indra` (or `$XDG_DATA_HOME/indra`) | `~/Library/Application Support/indra` | `%LOCALAPPDATA%\indra` |
+| Data ([the database](guides/database.md), memory vault, logs, secrets, metrics, update state) | `~/.local/share/indra` (or `$XDG_DATA_HOME/indra`) | `~/Library/Application Support/indra` | `%LOCALAPPDATA%\indra` |
 | Settings (`indra.toml`) | `~/.config/indra` (or `$XDG_CONFIG_HOME/indra`) | `~/.config/indra` | `~/.config/indra` and `%APPDATA%\indra` |
 | PR review cache | `~/.cache/indra` (or `$XDG_CACHE_HOME/indra`) | `~/Library/Caches/indra` | `%LOCALAPPDATA%\indra\cache` |
 

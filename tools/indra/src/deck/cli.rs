@@ -367,6 +367,8 @@ async fn serve(
     if open {
         open_browser(&url);
     }
+    // Everything the console keeps is in there: it does not run without it.
+    let _db = crate::deck::db::Db::open(&s.data_dir)?;
     let app = web::App::with_config(
         s,
         token,
@@ -1181,7 +1183,7 @@ pub fn run_accounts(a: AccountsArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `indra mcp`: the MCP server for designing workflows (stdio).
+/// `indra mcp`: the MCP server for workflows, findings and tickets (stdio).
 #[derive(Args)]
 pub struct McpArgs {
     #[command(flatten)]

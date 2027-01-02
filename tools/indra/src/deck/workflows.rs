@@ -21,10 +21,11 @@
 //!     (the `after` triggers) hears of it.
 
 use crate::deck::config::{self, TaskCfg, WorkflowCfg};
+use crate::deck::db::{Db, Word};
 use crate::deck::nodes::LOCAL;
 use crate::deck::procs::{Launch, Procs};
 use crate::deck::runs::now;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,7 +33,7 @@ use std::sync::{Arc, Mutex};
 
 pub const TICK_MS: u64 = 500;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRun {
     pub id: String,
     /// A shell command instead of an agent.
@@ -67,7 +68,7 @@ pub struct TaskRun {
     pub branch: Option<String>,
     /// Skipped because an If went the other way: a step that both sides
     /// lead to still runs after the side that ran.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_branch: bool,
     pub node: String,
     pub target: String,
@@ -83,7 +84,8 @@ pub struct TaskRun {
     pub retries: u32,
     pub attempts: u32,
     /// waiting | queued | running | succeeded | failed | skipped | cancelled
-    pub state: &'static str,
+    #[serde(deserialize_with = "crate::deck::db::de_word")]
+    pub state: Word,
     /// The current (or last) agent process for this task.
     pub proc_id: Option<u64>,
     /// Every process this task started, one per attempt.
@@ -101,7 +103,7 @@ impl TaskRun {
 
 /// What started a run by itself (`deck::triggers`): its kind, where it came
 /// from, and the file that holds what it brought. Never log text itself.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TriggerInfo {
     /// watch | alerts | webhook | after | schedule
     pub kind: String,
@@ -152,7 +154,7 @@ pub fn fill_trigger(mut wf: WorkflowCfg, t: Option<&TriggerInfo>) -> WorkflowCfg
     wf
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WfRun {
     pub id: u64,
     pub name: String,
@@ -160,7 +162,8 @@ pub struct WfRun {
     pub started: u64,
     pub ended: Option<u64>,
     /// running | succeeded | failed | cancelled
-    pub status: &'static str,
+    #[serde(deserialize_with = "crate::deck::db::de_word")]
+    pub status: Word,
     pub tasks: Vec<TaskRun>,
     /// The inputs it was started with.
     pub inputs: BTreeMap<String, String>,
@@ -177,8 +180,12 @@ pub struct WfRun {
     pub spent_usd: f64,
     /// "wrap-up" (90% spent: agents were told to finish) or "stopped" (100%:
     /// agents stopped, the run failed).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub budget: Option<&'static str>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::deck::db::de_word_opt"
+    )]
+    pub budget: Option<Word>,
     /// The notify POST: sending | sent | not sent (on = ...) | failed: <why>.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notify: Option<String>,
@@ -192,6 +199,35 @@ pub struct WfRun {
     #[serde(skip)]
     pub settled: bool,
 }
+
+impl WfRun {
+    /// A run from the database. Nothing drives one that had not finished when
+    /// indra stopped: its agents stopped too. It is not started again by
+    /// itself, because its steps may have changed things already.
+    fn restore(mut self) -> WfRun {
+        self.settled = true;
+        if self.status != "running" {
+            return self;
+        }
+        for t in &mut self.tasks {
+            match t.state {
+                "running" => {
+                    t.state = "failed";
+                    t.error = Some("indra stopped while it ran".into());
+                }
+                "waiting" | "queued" => t.state = "cancelled",
+                _ => {}
+            }
+        }
+        let last = self.tasks.iter().filter_map(|t| t.ended.max(t.started));
+        self.ended = last.max().or(Some(self.started));
+        self.status = "failed";
+        self
+    }
+}
+
+/// The finished runs that come back when indra starts.
+const KEEP_RUNS: usize = 300;
 
 /// A step's result, as conditions and later steps see it.
 #[derive(Clone)]
@@ -333,6 +369,7 @@ pub struct Engine {
     runs: Mutex<BTreeMap<u64, Arc<Mutex<WfRun>>>>,
     cancelled: Mutex<HashSet<u64>>,
     next: AtomicU64,
+    db: Arc<Db>,
     procs: Arc<Procs>,
     settings: config::Shared,
     /// Every run that finishes, for the `after` triggers.
@@ -350,10 +387,18 @@ fn wrap_up_text(name: &str, spent: f64, budget: f64) -> String {
 impl Engine {
     pub fn new(procs: Arc<Procs>, settings: config::Shared) -> Arc<Engine> {
         let (done, _) = tokio::sync::broadcast::channel(64);
+        let db = Db::at(&settings.get().data_dir);
+        let runs: BTreeMap<u64, Arc<Mutex<WfRun>>> = db
+            .newest::<WfRun>("workflow_run", KEEP_RUNS)
+            .into_iter()
+            .map(|r| (r.id, Arc::new(Mutex::new(r.restore()))))
+            .collect();
+        let last = runs.keys().next_back().copied().unwrap_or(0);
         Arc::new(Engine {
-            runs: Mutex::new(BTreeMap::new()),
+            runs: Mutex::new(runs),
             cancelled: Mutex::new(HashSet::new()),
-            next: AtomicU64::new(1),
+            next: AtomicU64::new(last + 1),
+            db,
             procs,
             settings,
             done,
@@ -486,6 +531,9 @@ impl Engine {
             .or_else(|| settings.harnesses.first().map(|h| h.name.clone()))
             .unwrap_or_default();
         let id = self.next.fetch_add(1, Ordering::SeqCst);
+        // Another indra may have started one meanwhile.
+        let id = self.db.next_id("workflow_run", id - 1).unwrap_or(id);
+        self.next.fetch_max(id + 1, Ordering::SeqCst);
         let run = WfRun {
             id,
             name: wf.name.clone(),
@@ -507,17 +555,39 @@ impl Engine {
         };
         let run = Arc::new(Mutex::new(run));
         self.runs.lock().unwrap().insert(id, run.clone());
+        let mut saved = self.keep(&run, String::new());
         let me = self.clone();
         tokio::spawn(async move {
             loop {
-                if me.tick(id, &run) {
+                let over = me.tick(id, &run);
+                saved = me.keep(&run, saved);
+                if over {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
             }
             me.finished(&run).await;
+            me.keep(&run, saved);
         });
         Ok(id)
+    }
+
+    /// Save a run when it is not as it was `saved`; what is saved now.
+    fn keep(&self, run: &Arc<Mutex<WfRun>>, saved: String) -> String {
+        let (id, body) = {
+            let r = run.lock().unwrap();
+            (r.id, serde_json::to_string(&*r).unwrap_or_default())
+        };
+        if body.is_empty() || body == saved {
+            return saved;
+        }
+        let put = self
+            .db
+            .write(|t| crate::deck::db::put(t, "workflow_run", &id.to_string(), id, &body));
+        if let Err(e) = put {
+            eprintln!("indra: cannot save workflow run #{}: {}", id, e);
+        }
+        body
     }
 
     /// A run finished: send its notify POST (a failure is logged, never

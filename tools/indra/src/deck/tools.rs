@@ -596,9 +596,25 @@ pub async fn triage(
         return Err(bad("the reason is too long or has control characters"));
     }
     let dir = run_dir(&app, r.h.as_deref(), &r.key)?;
-    let mut lines = lines_of(&dir)?;
-    let f = match lines.get_mut(r.index) {
-        Some(Ok(f)) if crate::findings::fingerprint(f) == r.fingerprint => f,
+    set_status(&app, &dir, r.index, &r.fingerprint, &r.status, &reason).map(Json)
+}
+
+/// Write a finding's new status into the run, with what it was and why, and
+/// record what it teaches. Shared with the Findings page.
+pub(crate) fn set_status(
+    app: &App,
+    dir: &Path,
+    index: usize,
+    fingerprint: &str,
+    status: &str,
+    reason: &str,
+) -> ApiResult<Value> {
+    // Two saves at once would each write the file they read.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut lines = lines_of(dir)?;
+    let f = match lines.get_mut(index) {
+        Some(Ok(f)) if crate::findings::fingerprint(f) == fingerprint => f,
         _ => return Err(bad("that finding changed or moved; reload the run")),
     };
     let from = crate::findings::field(f, "status");
@@ -606,24 +622,24 @@ pub async fn triage(
     let lesson_err = app
         .lessons
         .record(
-            &crate::deck::lessons::target_of(&dir),
+            &crate::deck::lessons::target_of(dir),
             &dir.file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default(),
             f,
             "triage",
-            &r.status,
-            &reason,
+            status,
+            reason,
         )
         .err();
     if let Some(o) = f.as_object_mut() {
-        o.insert("status".into(), json!(r.status));
+        o.insert("status".into(), json!(status));
         o.insert(
             "triage".into(),
-            json!({ "from": from, "to": r.status, "reason": reason, "at": crate::mem::time::now_iso(), "by": "console" }),
+            json!({ "from": from, "to": status, "reason": reason, "at": crate::mem::time::now_iso(), "by": "console" }),
         );
     }
-    let mut out = brief(r.index, f);
+    let mut out = brief(index, f);
     if let Some(e) = lesson_err {
         out["lesson_error"] = json!(e);
     }
@@ -639,7 +655,7 @@ pub async fn triage(
     let tmp = dir.join(".verified.jsonl.tmp");
     std::fs::write(&tmp, text).map_err(|e| internal(e.to_string()))?;
     std::fs::rename(&tmp, &p).map_err(|e| internal(e.to_string()))?;
-    Ok(Json(out))
+    Ok(out)
 }
 
 #[derive(Deserialize)]

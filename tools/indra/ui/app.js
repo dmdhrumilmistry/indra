@@ -417,7 +417,12 @@
   function header(title, sub, actions) {
     return h("div", { class: "head" }, h("div", null, h("h1", { text: title }), sub ? h("p", { text: sub }) : null), actions ? h("div", { class: "row" }, actions) : null);
   }
-  function empty(msg) { return h("div", { class: "empty", text: msg }); }
+  // An empty place: what would be here, and with `o` what to do next:
+  // {title, actions: [Element]}.
+  function empty(msg, o) {
+    if (!o) return h("div", { class: "empty", text: msg });
+    return h("div", { class: "empty" }, h("b", { text: o.title }), h("p", { text: msg }), o.actions ? h("div", { class: "row" }, o.actions) : null);
+  }
   function every(ms, fn) { var t = setInterval(fn, ms); S.cleanup.push(function () { clearInterval(t); }); }
 
   function stagePipe(stages) {
@@ -429,28 +434,90 @@
     return h("div", { class: "pipe" }, out);
   }
 
+  // ---- home ----------------------------------------------------------------------
+  // The stages of a finding, in order (src/deck/api_findings.rs).
+  var STAGES = [["new", "New"], ["confirmed", "Confirmed"], ["fixing", "In progress"], ["verify", "To verify"], ["closed", "Closed"]];
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
+  var SVG = "http://www.w3.org/2000/svg";
+  function icon(d) {
+    var s = document.createElementNS(SVG, "svg"), p = document.createElementNS(SVG, "path");
+    s.setAttribute("class", "ico"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
+    p.setAttribute("d", d); s.appendChild(p);
+    return s;
+  }
+  function lifeBar(counts) {
+    return h("div", { class: "life" }, STAGES.map(function (s) {
+      var n = counts[s[0]] || 0;
+      var a = h("a", { class: "c-" + s[0], href: "#/findings/" + s[0], title: "Show them" }, h("b", { text: String(n) }), h("span", { text: s[1] }));
+      // The more findings in a stage, the wider it is.
+      a.style.flexGrow = String(1 + Math.min(4, n / 2));
+      return a;
+    }));
+  }
+
   function pageOverview(m) {
-    var ov = S.ov;
-    m.appendChild(header("Home", "indra runs AI coding agents (Claude Code, Codex, Gemini) on your code, on this computer or others you add, and shows what they do and find."));
-    m.appendChild(getStarted(ov));
-    var running = ov.procs.filter(function (p) { return p.status === "running"; });
-    if (running.length) {
-      var waiting = running.filter(function (p) { return WAITING[phaseOf(p)]; }).length;
-      m.appendChild(h("a", { class: "card home-status", href: "#/pad" },
-        h("span", { class: "sym " + (waiting ? "s-approval" : "s-thinking"), "data-sym": waiting ? "approval" : "thinking", "aria-hidden": "true", text: waiting ? "!" : "\u280b" }),
-        h("span", { class: "grow" }, h("b", { text: waiting ? waiting + " waiting for you" : "Nothing is waiting for you" }),
-          h("span", { class: "muted", text: ", " + (running.length - waiting) + " working." })), h("span", { text: "Open Status" })));
+    var ov = S.ov, hs = harness();
+    m.appendChild(header("Home", null));
+    var box = h("div", { class: "home" }); m.appendChild(box);
+    var wait = h("div"), cols = h("div", { class: "home-cols" }), todo = h("div"), found = h("div"), now = h("div");
+    box.appendChild(wait); box.appendChild(cols); box.appendChild(now);
+
+    function agents(procs) {
+      var chains = sessionChains(procs), q = waitingQueue(chains);
+      wait.textContent = ""; now.textContent = "";
+      wait.hidden = !q.length;
+      if (q.length) wait.appendChild(h("button", { type: "button", class: "attention", onclick: function () { answerQueue(null, refresh); } },
+        h("b", { text: q.length === 1 ? "1 agent is waiting for your answer" : q.length + " requests are waiting for your answer" }),
+        h("span", { class: "clip1", text: "It wants: " + askLine(q[0].a).slice(0, 90) }), h("span", { class: "go", text: "Answer" })));
+      var live = chains.filter(function (c) { return c.last.status === "running"; });
+      var rest = chains.filter(function (c) { return c.last.status !== "running"; })
+        .sort(function (a, b) { return (b.last.ended || b.last.started) - (a.last.ended || a.last.started); });
+      var list = live.concat(rest).slice(0, Math.max(5, live.length));
+      if (!list.length) return;
+      now.appendChild(h("section", { class: "card", "aria-label": "Agents" },
+        h("div", { class: "headrow" }, h("h2", { text: live.length ? "Working now" : "Last sessions" }), h("a", { href: "#/pad", text: "See all agents" })),
+        h("ul", { class: "rows" }, list.map(function (c) {
+          var p = c.last;
+          return h("li", null, h("button", { type: "button", class: "prow", onclick: function () { if (WAITING[phaseOf(p)]) answerQueue(p.id, refresh); else location.hash = "#/sessions/" + p.id; } },
+            sym(p), h("span", { class: "m" }, h("span", { class: "t", text: chainTitle(c) })), phaseTag(p), h("span", { class: "w", text: p.node === "local" ? "" : p.node }),
+            h("span", { class: "a", text: (p.status === "running" ? ago(p.started) : ago(p.ended || p.started)).replace(" ago", "") }), h("span")));
+        }))));
     }
-    m.appendChild(h("h2", { text: "Running now" }));
-    m.appendChild(running.length ? procTable(running) : empty("Nothing running. Start one with Run an agent."));
-    var about = h("details", { class: "card", keep: "home-about" }, h("summary", { text: "About this setup: agents, skills and what they are made of" }),
-      h("p", { class: "muted small", text: "A setup (harness) is a set of agents, skills and prompts for one kind of work. Pick one under Setup; More shows its parts." }));
-    m.appendChild(about);
-    m = about;
-    var grid = h("div", { class: "grid" });
-    ov.harnesses.forEach(function (x) {
+    function refresh() { return api("/api/procs").then(function (p) { ov.procs = p; agents(p); }).catch(function () { /* next time */ }); }
+    agents(ov.procs); every(4000, refresh);
+
+    function draw(f) {
+      todo.textContent = ""; found.textContent = "";
+      var steps = getStarted(f, function () { draw(f); });
+      if (steps) todo.appendChild(steps);
+      if (f) {
+        var open = f.findings.filter(function (x) { return x.state !== "closed"; })
+          .sort(function (a, b) { return sevRank(a.severity) - sevRank(b.severity) || b.last_seen - a.last_seen; });
+        found.appendChild(h("section", { class: "card", "aria-label": "Findings" },
+          h("div", { class: "headrow" }, h("h2", { text: "Findings" }), f.total ? h("a", { href: "#/findings", text: "See all" }) : null),
+          f.total ? lifeBar(f.counts) : h("div", null, h("p", { class: "muted", text: "No findings yet. They appear here when a review finds something." }), h("a", { class: "btn", href: "#/welcome", text: "Check my code" })),
+          open.length ? h("div", { class: "toplist" }, open.slice(0, 5).map(function (x) {
+            return h("a", { href: "#/findings/" + encodeURIComponent(x.id) }, h("span", { class: "sev sev-" + x.severity, text: x.severity }), h("span", { class: "clip1", text: x.title || x.file }));
+          })) : f.total ? h("p", { class: "muted", text: "Nothing is open. Well done." }) : null));
+      }
+      cols.textContent = "";
+      if (steps) cols.appendChild(todo);
+      if (f) cols.appendChild(found);
+      cols.hidden = !cols.childNodes.length;
+    }
+    if (hs && hs.has_runs) api("/api/findings" + hq()).then(draw).catch(function () { draw(null); });
+    else draw(null);
+
+    if (!ov.harnesses.length) box.appendChild(empty("No setup found. Run indra inside a project, pass --target, or create a config with `indra init`."));
+    else box.appendChild(aboutSetup(ov, hs));
+  }
+  function sevRank(s) { var r = SEV_ORDER[s]; return r === undefined ? 9 : r; }
+
+  // What this console is made of: closed until somebody wants to know.
+  function aboutSetup(ov, hs) {
+    var grid = h("div", { class: "grid" }, ov.harnesses.map(function (x) {
       var c = x.counts;
-      var card = h("div", { class: "card click" + (x.name === S.h ? " sel" : ""), tabindex: "0", role: "button",
+      return h("div", { class: "card click" + (x.name === S.h ? " sel" : ""), tabindex: "0", role: "button",
         onclick: function () { setHarness(x.name); }, onkeydown: function (e) { if (e.key === "Enter") setHarness(x.name); } },
         h("div", { class: "row" }, h("h4", { text: x.name }), x.builtin ? h("span", { class: "pill", text: "built-in" }) : null,
           c.active_runs ? h("span", { class: "pill run live", text: c.active_runs + " live" }) : null),
@@ -459,43 +526,179 @@
           [["agents", c.agents], ["skills", c.skills], ["prompts", c.prompts], ["runs", c.runs], ["memory", c.memory]].map(function (s) {
             return h("div", { class: "stat" }, h("b", { text: String(s[1]) }), h("span", { text: s[0] }));
           })));
-      grid.appendChild(card);
-    });
-    if (!ov.harnesses.length) grid.appendChild(empty("No harness found. Run indra inside a project, pass --target, or create a config with `indra init`."));
-    m.appendChild(grid);
-
-    var hs = harness();
-    if (hs && hs.stages.length) {
-      m.appendChild(h("h2", { text: "Pipeline: " + hs.name }));
-      m.appendChild(stagePipe(hs.stages));
-    }
-    m.appendChild(h("h2", { text: "Agents installed here" }));
-    m.appendChild(h("div", { class: "chips" }, ov.runners.map(function (r) {
-      return h("span", { class: "pill " + (r.available ? "ok" : ""), title: r.program || (r.command + " is not on PATH"), text: r.name + (r.available ? "" : " (not installed)") });
-    })));
-
+    }));
+    return h("details", { class: "card", keep: "home-about" }, h("summary", { text: "About this setup: its agents, skills and steps" }),
+      h("p", { class: "muted small", text: "A setup (harness) is a set of agents, skills and prompts for one kind of work. The Library shows its parts." }),
+      grid,
+      hs && hs.stages.length ? [h("h3", { text: "The steps of a review" }), stagePipe(hs.stages)] : null,
+      h("h3", { text: "Agents installed on this computer" }),
+      h("div", { class: "chips" }, ov.runners.map(function (r) {
+        return h("span", { class: "pill " + (r.available ? "ok" : ""), title: r.program || (r.command + " is not on PATH"), text: r.name + (r.available ? "" : " (not installed)") });
+      })));
   }
 
-  // A short checklist for new users; it ticks itself off and can be hidden.
-  function getStarted(ov) {
-    if (store("indra.started") === "hidden") return h("div");
-    var avail = ov.runners.filter(function (r) { return r.available; });
+  // The first things to do. Each ticks itself off; all of it can be hidden
+  // (and brought back from Help).
+  function getStarted(f, redraw) {
+    if (store("indra.started") === "hidden") return null;
+    var ov = S.ov, avail = ov.runners.filter(function (r) { return r.available; });
+    var ran = function (re) { return ov.procs.some(function (p) { return re.test(p.prompt); }); };
+    var n = f ? f.total : 0, decided = f ? f.counts.confirmed + f.counts.fixing + f.counts.verify + f.counts.closed : 0;
     var steps = [
-      { done: avail.length > 0, title: "Have an agent installed", text: avail.length ? "Found: " + avail.map(function (r) { return r.name; }).join(", ") + "." : "Install Claude Code (or Codex, Gemini) on this computer, then reload this page.", href: null },
-      { done: ov.procs.length > 0, title: "Run your first agent", text: "Pick a folder, type what it should do, press Run. You watch it work and answer its questions.", href: "#/launch", go: "Run an agent" },
-      { done: ov.nodes.length > 1, title: "Add another machine (optional)", text: "One command on that machine, no SSH: agents can then run there too.", href: "#/nodes", go: "Add a machine" },
-      { done: store("indra.seen.workflows") === "1", title: "Try a workflow (optional)", text: "Steps in order, like review then fix then test. Start from a built-in one or describe it and let Claude build it.", href: "#/workflows", go: "See workflows" }
+      { done: avail.length > 0, title: "Install an agent", text: avail.length ? "Found " + avail.map(function (r) { return r.name; }).join(", ") + "." : "Install Claude Code (or Codex, Gemini) on this computer, then reload this page.", href: avail.length ? null : "https://claude.com/claude-code", go: "Get Claude Code" },
+      { done: n > 0 || ran(/dry-run/), title: "Do a practice run", text: "It makes a plan and changes nothing.", href: "#/welcome/practice", go: "Try it" },
+      { done: n > 0, title: "Check your code", text: n ? plural(n, "problem") + " found so far." : "A review looks for security problems and double-checks each one.", href: "#/welcome/review", go: "Check my code" },
+      { done: decided > 0, title: "Decide on your first finding", text: "Confirm it, or say why it is a false alarm.", href: n ? "#/findings/new" : null, go: "Open findings" },
+      { done: !!(f && f.connectors.length), title: "Connect a ticket tracker (optional)", text: "Send fixes to the team in Jira, GitHub, ClickUp, Linear or your own tool.", href: ov.is_admin ? "#/settings/connectors" : null, go: "Connect" }
     ];
-    var left = steps.filter(function (x) { return !x.done; }).length;
-    var box = h("div", { class: "card" },
-      h("div", { class: "row" }, h("h3", { text: left ? "Get started" : "You are all set" }),
-        h("button", { type: "button", class: "ghost", onclick: function () { store("indra.started", "hidden"); box.remove(); } }, "Hide")),
-      h("ol", { class: "steps" }, steps.map(function (x, i) {
-        return h("li", { class: x.done ? "done" : "" }, h("i", { text: x.done ? "ok" : String(i + 1) }),
-          h("div", null, h("b", { text: x.title }), h("div", { class: "muted small", text: x.text }),
-            !x.done && x.href ? h("a", { href: x.href, text: x.go + " ->" }) : null));
+    var done = steps.filter(function (x) { return x.done; }).length, next = steps.filter(function (x) { return !x.done && x.href; })[0];
+    if (done === steps.length && store("indra.started") !== "shown") return null;
+    var fill = h("i"); fill.style.width = Math.round(100 * done / steps.length) + "%";
+    return h("section", { class: "card", "aria-label": "Get started" },
+      h("div", { class: "headrow" }, h("h2", { text: done === steps.length ? "You are all set" : "Get started" }),
+        h("span", { class: "row" }, h("span", { class: "muted small", text: done + " of " + steps.length + " done" }),
+          h("button", { type: "button", class: "ghost small", title: "Help brings it back", onclick: function () { store("indra.started", "hidden"); redraw(); } }, "Hide"))),
+      h("div", { class: "progress", role: "img", "aria-label": done + " of " + steps.length + " done" }, fill),
+      h("ul", { class: "checklist" }, steps.map(function (x) {
+        return h("li", { class: x.done ? "done" : "" }, h("span", { class: "tick" }, x.done ? icon("M5 12l5 5 9-10") : null),
+          h("div", null, h("b", { text: x.title }), x.done ? h("span", { class: "muted small", text: " (done)" }) : null, h("div", { class: "muted small", text: x.text })),
+          !x.done && x.href ? h("a", { class: "btn" + (x === next ? " primary" : ""), href: x.href, target: /^http/.test(x.href) ? "_blank" : null, rel: /^http/.test(x.href) ? "noopener noreferrer" : null, text: x.go }) : null);
       })));
-    return box;
+  }
+
+  // ---- welcome: what do you want, where, go --------------------------------------------
+  // #/welcome[/<goal>]. Shown by itself on the first visit; Help opens it again.
+  function pageWelcome(m, goal) {
+    var ov = S.ov, hs = harness();
+    store("indra.welcomed", "1");
+    document.body.classList.add("bare");
+    S.cleanup.push(function () { document.body.classList.remove("bare"); });
+    var why = blocked("operator");
+    var GOALS = [
+      ["review", "Check my code for problems", "Agents read your code and give you a list of findings."],
+      ["pr", "Review a pull request", "Looks only at what the change adds."],
+      ["scan", "Sort scanner results", "Import SARIF, Semgrep, Trivy and others, and drop the noise."],
+      ["look", "Just look around", "Open the console. Start something later."]
+    ];
+    var st = { goal: goal === "practice" ? "review" : GOALS.some(function (g) { return g[0] === goal; }) ? goal : "review",
+      how: goal === "practice" ? "practice" : "quick", step: goal ? 1 : 0, target: 0 };
+    var box = h("div", { class: "welcome" }); m.appendChild(box);
+    function leave(to) { location.hash = to || "#/overview"; }
+    function choices(list, cur, pick) {
+      var out = h("div", { class: "choices", role: "radiogroup" });
+      function draw() {
+        out.textContent = "";
+        list.forEach(function (c, i) {
+          var b = h("button", { type: "button", class: "choice", role: "radio", "aria-checked": String(c[0] === cur), tabindex: c[0] === cur ? "0" : "-1",
+            onclick: function () { cur = c[0]; pick(cur); draw(); out.querySelector('[aria-checked="true"]').focus(); },
+            onkeydown: function (e) {
+              var d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+              if (!d) return;
+              e.preventDefault(); cur = list[(i + d + list.length) % list.length][0]; pick(cur); draw(); out.querySelector('[aria-checked="true"]').focus();
+            } }, h("b", { text: c[1] }), h("span", { text: c[2] }));
+          out.appendChild(b);
+        });
+      }
+      draw();
+      return out;
+    }
+    function frame(title, sub, body, next, go) {
+      box.textContent = "";
+      var nx = next ? h("button", { type: "button", class: "primary", onclick: function () { go(nx); } }, next) : null;
+      box.appendChild(h("div", { class: "bar" }, h("img", { src: "/favicon.svg", alt: "", width: "34", height: "34" }), h("span", { text: "Step " + (st.step + 1) + " of 3" }),
+        h("button", { type: "button", class: "ghost", onclick: function () { leave(); } }, "Skip")));
+      var h1 = h("h1", { text: title, tabindex: "-1" });
+      box.appendChild(h("div", null, h1, h("p", { text: sub })));
+      box.appendChild(h("div", { class: "stack" }, body));
+      box.appendChild(h("div", { class: "foot" }, st.step ? h("button", { type: "button", onclick: function () { st.step--; draw(); } }, "Back") : h("span"), nx));
+      if (drawn) h1.focus();
+      drawn = true;
+      return nx;
+    }
+    var drawn = false;
+    function draw() { [stepGoal, stepFolder, stepStart][st.step](); }
+
+    function stepGoal() {
+      frame("What do you want to do first?", "indra runs AI agents on your computer. They read your code, look for security problems and double-check each one.",
+        choices(GOALS, st.goal, function (g) { st.goal = g; }), "Next", function () {
+          if (st.goal === "look") return leave();
+          st.step = 1; draw();
+        });
+    }
+    function stepFolder() {
+      var list = h("div"), add = h("div");
+      var nx = frame("Which folder?", "Agents work only in the folders you choose.", [list, add], "Next", function () { st.step = 2; draw(); });
+      nx.disabled = true;
+      function load(pick) {
+        list.textContent = "";
+        busy(list, api("/api/targets" + hq()), function (ts) {
+          ts = ts || [];
+          var ok = ts.filter(function (t) { return t.exists; });
+          if (!ok.length) { list.appendChild(h("div", { class: "note warn", text: "No folder yet. Add the one that holds your code." })); return; }
+          var at = pick ? ok.filter(function (t) { return t.path === pick; })[0] : ok.filter(function (t) { return t.index === st.target; })[0];
+          st.target = (at || ok[0]).index;
+          list.appendChild(choices(ok.map(function (t) { return [t.index, t.name, t.path]; }), st.target, function (i) { st.target = i; }));
+          nx.disabled = false;
+        });
+      }
+      load();
+      if (ov.is_admin && !why) {
+        var typed = h("input", { type: "text", class: "grow", placeholder: "/home/me/code/my-app", "aria-label": "Folder path" });
+        add.appendChild(h("details", null, h("summary", { text: "Use another folder" }),
+          h("form", { class: "row", "data-nodirty": "", onsubmit: function (e) {
+            e.preventDefault();
+            var p = typed.value.trim(); if (!p) return;
+            loadNodes(false).then(function (ns) {
+              var me = ns.filter(function (n) { return n.kind === "local"; })[0], folders = (me ? me.targets : []).filter(function (x) { return x !== p; });
+              return api("/api/nodes/local/folders", { method: "PUT", body: { folders: folders.concat([p]) } });
+            }).then(function () { return refreshOverview(); }).then(function () { typed.value = ""; load(p); }).catch(function (x) { toast(x.message, true); });
+          } }, typed, h("button", { type: "submit" }, "Add"), h("a", { href: "#/nodes", class: "small", text: "Browse folders in Machines" }))));
+      }
+    }
+    function stepStart() {
+      if (why) { frame("Nearly there", why, h("p", { text: "Ask an admin of this console, or look around." }), "Look around", function () { leave(); }); return; }
+      if (!ov.runners.some(function (r) { return r.available; })) {
+        frame("Install an agent first", "indra tells an AI agent what to do, so you need one on this computer.", [
+          h("p", null, "Install ", h("a", { href: "https://claude.com/claude-code", target: "_blank", rel: "noopener noreferrer", text: "Claude Code" }), ", sign in to it once in a terminal, then press Look again.")
+        ], "Look again", function () { refreshOverview().then(draw); });
+        return;
+      }
+      if (st.goal === "scan") {
+        frame("Bring in the results", "Choose the files your scanners wrote. indra reads them on this computer, removes duplicates and lists them as findings. An agent can then check each one.",
+          h("p", { text: "SARIF works for most tools. Semgrep, Trivy, gitleaks, Nuclei and others have their own formats, and indra knows them." }), "Choose the files", function () { leave("#/checks/import"); });
+        return;
+      }
+      if (st.goal === "pr") {
+        var holder = h("div");
+        frame("Which pull request?", "With Dry run ticked, the review stays here and nothing is posted.", holder, null);
+        busy(holder, api("/api/workflows"), function (w) {
+          var d = (w.defs || []).filter(function (x) { return x.name === "pr-review"; })[0];
+          if (!d) { holder.appendChild(h("div", { class: "note warn", text: "This setup has no pr-review workflow. Use Run an agent instead." })); return; }
+          holder.appendChild(workflowForm(d));
+        });
+        return;
+      }
+      var HOW = [
+        ["practice", "Practice run", "Makes a plan and changes nothing. The cheapest way to see how it works."],
+        ["quick", "Quick check", "Looks for two kinds of problem: SQL injection and missing access checks."],
+        ["full", "Full review", "Looks for everything. On a big project this takes time and uses a lot of your AI plan."]
+      ];
+      frame("How thorough?", "You can watch the agent work, and it asks before it does anything risky.", [
+        choices(HOW, st.how, function (x) { st.how = x; }),
+        h("p", { class: "small", text: "This uses your AI plan or API credit. Only check code that is yours, or that you may check." })
+      ], "Start", function (btn) {
+        btn.disabled = true;
+        api("/api/targets" + hq()).then(function (ts) {
+          var t = ts.filter(function (x) { return x.index === st.target; })[0];
+          if (st.how === "practice" && /\s/.test(t.path)) throw new Error("A practice run needs a folder whose path has no spaces. Choose Quick check, or another folder.");
+          var prompt = { practice: "Use the sh-autopilot skill with exactly these arguments:\n\n" + t.path + " secure this repo dry-run",
+            quick: "/sh-security-review " + t.path + " classes:sqli,access-control", full: "/sh-security-review " + t.path }[st.how];
+          return startAgent({ prompt: prompt, target: st.target, confirm: false });
+        }).then(function (p) { if (!p) btn.disabled = false; }).catch(function (e) { toast(e.message, true); btn.disabled = false; });
+      });
+    }
+    if (!hs) { frame("No project yet", "Start indra in your project's folder (cd my-project, then indra serve), or pass --target with the folder.", [], "Look around", function () { leave(); }); return; }
+    draw();
   }
 
   function pageDefs(m, kind) {
@@ -565,8 +768,8 @@
               onkeydown: function (e) { if (e.key === "Enter") location.hash = "#/def/" + encodeURIComponent(d.id); } },
               h("td", null, h("b", { text: d.name }), h("div", { class: "muted", text: d.path })),
               kind === "agent" ? h("td", null, d.model ? h("span", { class: "pill", text: d.model }) : h("span", { class: "muted", text: "inherit" })) : null,
-              kind !== "prompt" ? h("td", null, h("div", { class: "chips" }, d.tools.slice(0, 8).map(function (t) { return h("span", { class: "pill", text: t }); }))) : null,
-              h("td", { class: "desc", text: d.description }),
+              kind !== "prompt" ? h("td", null, h("div", { class: "chips" }, d.tools.slice(0, 4).map(function (t) { return h("span", { class: "pill", text: t }); }), d.tools.length > 4 ? h("span", { class: "muted small", title: d.tools.join(", "), text: "+" + (d.tools.length - 4) }) : null)) : null,
+              h("td", { class: "desc", title: d.description }, h("div", { class: "clamp", text: d.description })),
               h("td", { class: "muted", text: ago(d.modified) }));
           }))));
       }
@@ -1024,8 +1227,8 @@
   function runWorkflowCard() {
     if (S.ov.read_only) return null;
     var box = h("div"), sel = h("select", { "aria-label": "Workflow" }), body = h("div");
-    var card = h("details", { class: "card prreview", open: true }, h("summary", { text: "Run a workflow" }),
-      h("p", { class: "muted small", text: "A pull request review, a full security review, or any workflow from Settings > Workflows. Each runs with the profile you pick (any runner and model, a local one included); its run appears below." }),
+    var card = h("details", { class: "card prreview" }, h("summary", { text: "Run a workflow" }),
+      h("p", { class: "muted small", text: "A pull request review, a full security review, or any workflow from Automate > Workflows. Each runs with the profile you pick (any runner and model, a local one included); its run appears below." }),
       h("div", { class: "row" }, sel), body);
     api("/api/workflows").then(function (w) {
       var defs = w.defs || [];
@@ -1046,14 +1249,14 @@
 
   function pageRuns(m) {
     var hs = harness();
-    m.appendChild(header("Results", hs && hs.has_runs ? "Run directories under " + hs.targets.join(", ") + ". Refreshes every 3 seconds." : "This harness does not define a runs directory."));
+    m.appendChild(header("Review runs", hs && hs.has_runs ? "Each time a review ran: how far it got and what it wrote. What it found is under Findings." : "This setup does not define a runs directory."));
     var rwc = runWorkflowCard(); if (rwc) m.appendChild(rwc);
     var holder = h("div", { class: "tablewrap" });
     m.appendChild(holder);
     function load() {
       api("/api/runs" + hq()).then(function (runs) {
         holder.textContent = "";
-        if (!runs.length) { holder.appendChild(empty("No results yet. They appear here when an agent or a review writes them: start one with Run an agent.")); return; }
+        if (!runs.length) { holder.appendChild(empty("A run appears here when a review starts writing its results.", { title: "No review has run yet", actions: [h("a", { class: "btn primary", href: "#/welcome/review", text: "Check my code" }), h("a", { class: "btn", href: "#/checks/import", text: "Import scanner results" })] })); return; }
         holder.appendChild(h("table", null,
           h("thead", null, h("tr", null, ["Run", "Progress", "Results", "By agent", "Updated"].map(function (t) { return h("th", { text: t }); }))),
           h("tbody", null, runs.map(function (r) {
@@ -1296,6 +1499,7 @@
               h("ul", null, r.findings.map(function (x) { return h("li", { class: "small", text: (x.id || "") + " " + (x.title || "") + ": " + (x.verified ? "verified" : x.why) }); }))));
           }).catch(function (e) { toast(e.message, true); });
         } }, "Check evidence (" + cited + ")") : null,
+        h("a", { class: "btn", href: "#/findings", title: "Owners, tickets and what is fixed: every run's findings in one list" , text: "Work on them in Findings" }),
         h("span", { class: "muted small", text: "Show" }), filter));
       card.appendChild(evOut);
       card.appendChild(h("div", { class: "tablewrap" }, h("table", null, h("thead", null, h("tr", null, ["", "Finding", "Status", ro ? null : "Change"].filter(function (x) { return x !== null; }).map(function (x) { return h("th", { text: x }); }))), tbody)));
@@ -1572,30 +1776,40 @@
   }
 
   function pageRun(m, key) {
-    var top = h("div"), body = h("div"), viewer = h("div"), panels = h("div", { class: "runpanels" });
-    m.appendChild(top); m.appendChild(panels);
-    // Panels pages add with ui.runPanel.
-    RUN_PANELS.forEach(function (fn) {
-      try { var el = fn(key); if (el) m.appendChild(el); } catch (e) { console.error("run panel failed", e); }
-    });
-    m.appendChild(body);
-    // The panels ask only for what this run has (an imported run has no map,
-    // threat model or verified findings: asking would only log 404s).
-    var panelsDone = false;
+    var top = h("div"), bar = h("div", { class: "seg", role: "tablist", "aria-label": "This run" }), body = h("div"), viewer = h("div"), files = h("div");
+    m.appendChild(top); m.appendChild(bar);
+    // One part of the run at a time. The tabs are only for what this run has
+    // (an imported run has no map or threat model: asking would only log 404s).
+    var tabsDone = false, panes = {}, want = S.runTab && S.runTab.key === key ? S.runTab.id : null;
+    function pane(id, label, kids) {
+      var el = h("div", { class: "stack runpanels", role: "tabpanel", "aria-label": label, hidden: true }, kids);
+      var b = h("button", { type: "button", role: "tab", "aria-selected": "false", onclick: function () { S.runTab = { key: key, id: id }; show(id); } }, label);
+      panes[id] = { el: el, b: b };
+      bar.appendChild(b); m.appendChild(el);
+    }
+    function show(id) {
+      Object.keys(panes).forEach(function (k) { panes[k].el.hidden = k !== id; panes[k].b.setAttribute("aria-selected", String(k === id)); });
+    }
     function addPanels(r) {
-      if (panelsDone) return;
-      panelsDone = true;
+      if (tabsDone) return;
+      tabsDone = true;
       var has = {}; (r.files || []).forEach(function (f) { has[f.rel.replace(/\\/g, "/")] = 1; });
-      panels.appendChild(runActions(key));
-      if (has["codebase-map.json"]) { panels.appendChild(runSurface(key)); panels.appendChild(runCoverage(key)); }
-      if (has["threat-model.json"]) panels.appendChild(runThreats(key));
-      if (has["verified.jsonl"]) panels.appendChild(runFindings(key));
-      else if (has["findings.jsonl"]) panels.appendChild(runCandidates(key, has, r.path));
+      if (has["verified.jsonl"]) pane("findings", "Findings", [runFindings(key)]);
+      else if (has["findings.jsonl"]) pane("findings", "Candidates", [runCandidates(key, has, r.path)]);
+      pane("overview", "Overview", [body]);
+      if (has["codebase-map.json"]) pane("surface", "Attack surface", [runSurface(key), runCoverage(key)]);
+      if (has["threat-model.json"]) pane("threats", "Threat model", [runThreats(key)]);
+      // Panels pages add with ui.runPanel.
+      var more = RUN_PANELS.map(function (fn) { try { return fn(key); } catch (e) { console.error("run panel failed", e); return null; } }).filter(Boolean);
+      if (more.length) pane("checks", "Checks", more);
+      pane("next", "Next steps", [runActions(key)]);
+      pane("files", "Files", [files]);
+      show(panes[want] ? want : Object.keys(panes)[0]);
     }
     var openRel = null, lastMod = 0;
     function showFile(rel) {
       openRel = rel;
-      Array.prototype.forEach.call(body.querySelectorAll(".files a"), function (a) { a.classList.toggle("on", a.dataset.rel === rel); });
+      Array.prototype.forEach.call(files.querySelectorAll(".files a"), function (a) { a.classList.toggle("on", a.dataset.rel === rel); });
       api("/api/run/file" + hq({ key: key, rel: rel })).then(function (f) {
         viewer.textContent = "";
         viewer.appendChild(h("div", { class: "row" }, h("b", { text: f.rel }), f.truncated ? h("span", { class: "pill warn", text: "showing the end of a large file" }) : null, h("span", { class: "muted", text: ago(f.modified) })));
@@ -1616,16 +1830,15 @@
         addPanels(r);
         if (r.modified === lastMod && body.childNodes.length) return;
         lastMod = r.modified;
-        body.textContent = "";
+        body.textContent = ""; files.textContent = "";
         var c = r.counts;
         body.appendChild(h("div", { class: "grid" },
           h("div", { class: "card" }, h("h3", { text: "Results by agent / class" + (c.source ? " (" + c.source + ")" : "") }), bars(c.by_group)),
           h("div", { class: "card" }, h("h3", { text: "By status" }), bars(c.by_status), h("h3", { text: "By severity" }), bars(c.by_severity))));
-        var files = h("div", { class: "files" }, (r.files || []).map(function (f) {
+        var list = h("div", { class: "files" }, (r.files || []).map(function (f) {
           return h("a", { href: "#", "data-rel": f.rel, onclick: function (e) { e.preventDefault(); showFile(f.rel); } }, f.rel, h("span", { text: bytes(f.size) + ", " + ago(f.modified) }));
         }));
-        body.appendChild(h("h2", { text: "Files" }));
-        body.appendChild(h("div", { class: "split" }, viewer, h("div", { class: "card" }, files)));
+        files.appendChild(h("div", { class: "split" }, viewer, h("div", { class: "card" }, list)));
         if (openRel) showFile(openRel);
         else if (r.files && r.files.length) {
           var pick = r.files.slice().sort(function (a, b) { return b.modified - a.modified; })[0];
@@ -1862,7 +2075,7 @@
     var admin = !!S.ov.is_admin, viewer = S.ov.role === "viewer";
     m.appendChild(header("Engagements", "Tests of live systems, inside a written scope: who authorized it, what may be tested, when, on which machine and how fast. Every tool call its agents make is checked against the scope, paced and written to a tamper-evident audit log."));
     var formBox = h("div"), list = h("div");
-    if (admin && !S.ov.read_only) m.appendChild(h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: function () { newForm(); } }, "+ New engagement")));
+    if (admin && !S.ov.read_only) m.querySelector(".head").appendChild(h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: function () { newForm(); } }, "New engagement")));
     m.appendChild(formBox); m.appendChild(list);
     function newForm() {
       formBox.textContent = "";
@@ -2250,7 +2463,7 @@
     m.appendChild(grid); m.appendChild(runsBox);
     function showRuns(n) {
       runsBox.textContent = "";
-      runsBox.appendChild(h("h2", { text: "Results on " + n.name }));
+      runsBox.appendChild(h("h2", { text: "Review runs on " + n.name }));
       var box = h("div", { class: "muted", text: "Loading..." }); runsBox.appendChild(box);
       api("/api/nodes/runs" + hq({ node: n.name })).then(function (runs) {
         box.textContent = ""; box.className = "tablewrap";
@@ -2357,7 +2570,7 @@
           n.targets.length ? h("div", { class: "files" }, n.targets.map(function (t) { return h("div", { class: "cmd", text: t }); })) : h("p", { class: "muted", text: "none yet" }),
           edBox,
           h("div", { class: "row" }, h("a", { class: "btn", href: "#/launch", text: "Run an agent here" }),
-            h("button", { type: "button", onclick: function () { showRuns(n); } }, "Results here"),
+            h("button", { type: "button", onclick: function () { showRuns(n); } }, "Review runs here"),
             n.kind !== "local" && canJoin() && (!n.ssh || canEdit()) ? h("button", { type: "button", class: "ghost", onclick: function () { remove(n); } }, "Remove") : null));
         grid.appendChild(card);
       });
@@ -2421,7 +2634,7 @@
       api("/api/workflows").then(function (w) {
         knownNames = w.defs.map(function (d) { return d.name; });
         runsBox.textContent = "";
-        if (!w.runs.length) runsBox.appendChild(empty("No workflow has run since the console started."));
+        if (!w.runs.length) runsBox.appendChild(empty("No workflow has run yet."));
         else runsBox.appendChild(h("div", { class: "tablewrap" }, h("table", null,
           h("thead", null, h("tr", null, ["#", "Workflow", "Status", "Tasks", "Started"].map(function (t) { return h("th", { text: t }); }))),
           h("tbody", null, w.runs.map(function (r) {
@@ -2750,7 +2963,7 @@
           ["Next due", a.enabled ? (a.next_due ? h("span", { title: new Date(a.next_due * 1000).toLocaleString(), text: (k === "watch" || k === "alerts" ? "next check " : "") + until(a.next_due) + " (" + clock(a.next_due) + ")" }) : (k === "webhook" ? "when it is called" : k === "after" ? "when that workflow finishes" : "-")) : "off: nothing is due"],
           ["This hour", a.max_per_hour != null ? a.fired_this_hour + " of at most " + a.max_per_hour + " runs" : String(a.fired_this_hour || 0) + " runs"],
           ["Last run", lr ? h("span", { class: "row wf-lastrun" }, h("a", { href: "#/workflow/" + lr.id, text: "#" + lr.id }), wfPill(lr.status),
-            h("span", { class: "muted small", text: (lr.trigger ? TRIGGER_CHIP[lr.trigger] || lr.trigger : "by hand") + ", " + ago(lr.started) })) : "none since the console started"],
+            h("span", { class: "muted small", text: (lr.trigger ? TRIGGER_CHIP[lr.trigger] || lr.trigger : "by hand") + ", " + ago(lr.started) })) : "never"],
           ["Budget", a.budget_usd != null ? money(a.budget_usd) + " per run" : "none"],
           ["Notify", a.notify ? "a webhook POST " + ({ always: "after every run", failure: "when a run fails", success: "when a run succeeds" }[a.notify] || "(" + a.notify + ")") : "none"],
           ["Saved in", a.source || "indra.toml"]
@@ -3694,7 +3907,7 @@
   }
 
   function pagePad(m) {
-    var head = header("Status", "Every session, the ones waiting for you first.",
+    var head = header("Live", "Every session, the ones waiting for you first.",
       [alertButtons(), h("a", { class: "btn primary", href: "#/launch", text: "Run an agent" })]);
     var sub = head.querySelector("p");
     m.appendChild(head);
@@ -3742,7 +3955,7 @@
         body.appendChild(h("section", { class: "pad-group", "aria-label": g[0] }, h("h2", null, g[0], h("span", { text: String(g[2]) })), list));
       });
       if (done.length > 15) body.appendChild(h("p", { class: "muted small" }, (done.length - 15) + " older in ", h("a", { href: "#/sessions", text: "Sessions" }), "."));
-      if (!chains.length) body.appendChild(empty("No sessions yet. Run an agent and it shows up here, with what it is doing and anything it asks you."));
+      if (!chains.length) body.appendChild(empty("Start one and it shows up here, with what it is doing and anything it asks you.", { title: "No agent has run yet", actions: [h("a", { class: "btn primary", href: "#/launch", text: "Run an agent" }), h("a", { class: "btn", href: "#/welcome", text: "Show me how to start" })] }));
       if (focused) { var f = body.querySelector('[data-sid="' + focused + '"]'); if (f) f.focus(); }
     }
     function refresh() {
@@ -5526,6 +5739,8 @@
     { label: "Splunk", v: { name: "splunk", kind: "splunk", category: "siem", url: "https://splunk:8089", token: "secret:splunk-ro" } },
     { label: "Log files", v: { name: "logs", kind: "files", category: "siem", paths: ["/var/log/auth.log"] } }
   ];
+  // Trackers indra also imports from and follows, and those it only sends to.
+  var TWO_WAY = ["jira", "github", "clickup", "linear"], ONE_WAY = ["custom", "mcp"];
   // Starting points for "Add profile".
   var PROFILE_TEMPLATES = [
     { label: "Planner (Opus, read-only)", v: { name: "planner", description: "Reads and plans; changes nothing", runner: "claude", model: "opus", permission_mode: "dontAsk", effort: "high",
@@ -5601,20 +5816,37 @@
       } },
     connector: { tab: "connectors", noun: "connector", fields: function (c) { return [
       { k: "name", label: "Name", req: true },
-      { k: "kind", label: "Tracker", type: "select", req: true, options: [["jira", "Jira (Cloud)"], ["github", "GitHub Issues"], ["clickup", "ClickUp"], ["linear", "Linear"]] },
-      { k: "url", label: "Site URL", placeholder: "https://acme.atlassian.net", help: "Jira: your site. GitHub, ClickUp and Linear: leave empty for the public API (set it for GitHub Enterprise)." },
-      { k: "project", label: "Project", req: true, help: "Jira project key (SEC), GitHub owner/repo, ClickUp list id, or Linear team key (ENG)." },
-      { k: "query", label: "Filter", help: "Jira: extra JQL (labels = agent). GitHub or Linear: a label. ClickUp: statuses, comma-separated. Imports follow the tracker's pages, up to 500 items." },
-      { k: "email", label: "Account email (Jira)" },
-      { k: "token", label: "Token", req: true, placeholder: "secret:jira", help: "A secret reference, never the token itself: add the token in the Secrets tab (scope it to connector:<this name>)." },
-      { k: "profile", label: "Run with profile", type: "select", options: opts(cfgProfileNames(c), "None") },
-      { k: "node", label: "Node", type: "select", options: opts(cfgNodeNames(c), "local") },
-      { k: "target", label: "Target", help: "The directory agents work in for these items (default: the harness's first target)." },
-      { k: "prompt", label: "Instructions", type: "textarea", help: "Optional. {title}, {key}, {url} and {body} are filled in." },
-      { k: "poll_minutes", label: "Import every N minutes", type: "number", placeholder: "only when asked" },
-      { k: "auto_run", label: "Start an agent on each new item (within the node's capacity)", type: "bool" },
-      { k: "states", label: "States in the tracker", type: "kv", help: "running=In Progress, review=In Review, done=Done, failed=... one per line (GitHub: a label, or open/closed)." }]; },
-      summary: function (x) { return x.kind + " " + x.project + (x.query ? " (" + x.query + ")" : "") + (x.auto_run ? ", auto-run" : ""); } },
+      { k: "kind", label: "Tracker", type: "select", req: true, options: [["jira", "Jira (Cloud)"], ["github", "GitHub Issues"], ["clickup", "ClickUp"], ["linear", "Linear"], ["mcp", "MCP: a tool of any MCP server"], ["custom", "Custom: any tool with a web address (webhook)"]] },
+      { k: "team", label: "Team", placeholder: "Payments", help: "Who fixes what is sent here. Findings show it when you create a ticket, and it becomes their owner." },
+      { k: "server", on: ["mcp"], label: "MCP server", type: "select", options: opts((c.config.tool || []).filter(function (t) { return t.kind === "mcp"; }).map(function (t) { return t.name; }), "Choose one"), help: "Add it under MCP & tools first. Its address, command and keys stay there." },
+      { k: "tool", on: ["mcp"], label: "Its tool that creates a ticket", placeholder: "create_issue", help: "Press Test beside the server in MCP & tools to see the names of its tools." },
+      { k: "url", on: ["jira"], label: "Site URL", placeholder: "https://acme.atlassian.net" },
+      { k: "url", on: ["custom"], label: "Address", placeholder: "https://desk.example.com/api/requests", help: "Each ticket is posted here." },
+      { k: "url", on: ["github", "clickup", "linear"], label: "API address", placeholder: "the public one", help: "Leave it empty, unless you have a server of your own (GitHub Enterprise)." },
+      { k: "project", on: ["jira"], label: "Project key", placeholder: "SEC" },
+      { k: "project", on: ["github"], label: "Repository", placeholder: "owner/repo" },
+      { k: "project", on: ["clickup"], label: "List id" },
+      { k: "project", on: ["linear"], label: "Team key", placeholder: "ENG" },
+      { k: "project", on: ["mcp", "custom"], label: "Project (optional)", help: "The tool's own name or id for it: a Jira project key, owner/repo, a list id." },
+      { k: "query", on: TWO_WAY, label: "Filter", help: "Jira: extra JQL (labels = agent). GitHub or Linear: a label. ClickUp: statuses, comma-separated. Imports follow the tracker's pages, up to 500 items." },
+      { k: "email", on: ["jira"], label: "Account email" },
+      { k: "token", on: TWO_WAY, label: "Token", placeholder: "secret:jira", help: "A secret reference, never the token itself: add the token in the Secrets tab (scope it to connector:<this name>)." },
+      { k: "token", on: ["custom"], label: "Token (optional)", placeholder: "secret:desk", help: "Sent as a bearer token. A secret reference: add the token in the Secrets tab (scope it to connector:<this name>)." },
+      { k: "issue_type", on: ["jira", "mcp"], label: "New tickets: issue type", placeholder: "Bug" },
+      { k: "labels", label: "New tickets: labels", type: "list", placeholder: "appsec", help: "One per line, on every ticket made from a finding." },
+      { k: "headers", on: ["custom"], label: "Headers", type: "kv", help: "Name=value per line, e.g. X-Api-Key=secret:desk. Write a key as a secret reference." },
+      { k: "body", on: ["custom"], label: "What to send (JSON)", type: "textarea", placeholder: '{"summary": "{title}", "description": "{body}", "priority": "{priority}"}', help: "Names in braces are filled in: {title}, {body}, {severity}, {priority}, {fingerprint}, {labels}, {project}, {team}, {finding}, {file}, {line}, {class}, {run}. Empty: all of them as one JSON object." },
+      { k: "body", on: ["mcp"], label: "More arguments (JSON, optional)", type: "textarea", placeholder: '{"cloudId": "acme.atlassian.net"}', help: "indra fills in the title, the text, the project and the labels by itself. Add what else the tool needs. Names in braces are filled in: {title}, {body}, {severity}, {priority}, {fingerprint}, {labels}, {project}, {team}, {finding}, {file}, {line}, {class}, {run}." },
+      { k: "key_path", on: ONE_WAY, label: "Where the answer has the ticket's number", placeholder: "/result/number", help: "A JSON pointer. MCP: leave it empty, unless the number is not found." },
+      { k: "url_path", on: ONE_WAY, label: "Where the answer has the ticket's address", placeholder: "/result/url" },
+      { k: "profile", on: TWO_WAY, label: "Run with profile", type: "select", options: opts(cfgProfileNames(c), "None") },
+      { k: "node", on: TWO_WAY, label: "Node", type: "select", options: opts(cfgNodeNames(c), "local") },
+      { k: "target", on: TWO_WAY, label: "Target", help: "The directory agents work in for these items (default: the harness's first target)." },
+      { k: "prompt", on: TWO_WAY, label: "Instructions", type: "textarea", help: "Optional. {title}, {key}, {url} and {body} are filled in." },
+      { k: "poll_minutes", on: TWO_WAY, label: "Import every N minutes", type: "number", placeholder: "only when asked" },
+      { k: "auto_run", on: TWO_WAY, label: "Start an agent on each new item (within the node's capacity)", type: "bool" },
+      { k: "states", on: TWO_WAY, label: "States in the tracker", type: "kv", help: "running=In Progress, review=In Review, done=Done, failed=... one per line (GitHub: a label, or open/closed)." }]; },
+      summary: function (x) { return (x.team ? x.team + ": " : "") + x.kind + " " + (x.server ? x.server + " " : "") + (x.project || x.url || "") + (x.query ? " (" + x.query + ")" : "") + (x.auto_run ? ", auto-run" : ""); } },
     profile: { tab: "profiles", noun: "profile", fields: function (c) { return [
       { k: "name", label: "Name", req: true, help: "Pick it on Run an agent, in presets, in workflow steps and on the board." },
       { k: "description", label: "Description" },
@@ -5818,12 +6050,17 @@
   }
 
   function itemForm(fields, item, title, onSave, onCancel) {
-    var ctl = fields.map(function (f) { return { k: f.k, c: control(f, item[f.k]) }; });
+    var ctl = fields.map(function (f) { return { k: f.k, on: f.on, c: control(f, item[f.k]) }; });
+    // A field with `on` belongs to those kinds only: the others neither show nor save it.
+    var kind = ctl.filter(function (x) { return x.k === "kind"; })[0];
+    function off(x) { return !!x.on && x.on.indexOf(kind.c.get()) < 0; }
+    function fit() { ctl.forEach(function (x) { if (x.on) x.c.el.hidden = off(x); }); }
+    if (kind) { kind.c.el.addEventListener("change", fit); fit(); }
     var err = h("div", { class: "note bad", hidden: true, role: "alert" });
     var save = h("button", { class: "primary", type: "submit" }, "Save");
     var form = h("form", { class: "form card cfgform", onsubmit: function (e) {
       e.preventDefault();
-      var o = keepUnshown(item, ctl); ctl.forEach(function (x) { var v = x.c.get(); if (v !== undefined) o[x.k] = v; });
+      var o = keepUnshown(item, ctl); ctl.forEach(function (x) { var v = off(x) ? undefined : x.c.get(); if (v !== undefined) o[x.k] = v; });
       save.disabled = true; err.hidden = true;
       onSave(o).catch(function (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; });
     } }, h("h2", { text: title }), ctl.map(function (x) { return x.c.el; }), err,
@@ -5839,11 +6076,19 @@
     else if ((mg.enforced || []).length) m.appendChild(h("div", { class: "note" }, h("b", { text: "Set by your organization: " }), mg.enforced.join(", "),
       h("span", { class: "muted small", text: ". These come from " + mg.dir + " (managed.toml) and override what you set here." })));
     else if (mg.defaults) m.appendChild(h("p", { class: "muted small", text: "Your organization's defaults (" + mg.dir + ", defaults.toml) apply where you set nothing else." }));
-    var tabs = h("nav", { class: "tabs", "aria-label": "Settings sections" }, TABS.map(function (t) {
-      return h("a", { href: "#/settings/" + t[0], class: t[0] === tab ? "on" : "", "aria-current": t[0] === tab ? "page" : null, text: t[1] });
+    // In groups, beside the form on a wide screen; above it on a small one.
+    var GROUPS = [["This console", ["general", "users", "secrets", "file"]], ["Agents", ["runners", "profiles", "accounts", "presets", "teams", "nodes"]],
+      ["Work", ["workflows", "components", "connectors", "tools"]], ["Library", ["harnesses", "marketplaces"]]];
+    var left = TABS.map(function (t) { return t[0]; }).filter(function (id) { return !GROUPS.some(function (g) { return g[1].indexOf(id) >= 0; }); });
+    if (left.length) GROUPS.push(["More", left]);
+    var tabs = h("nav", { class: "setnav", "aria-label": "Settings sections" }, GROUPS.map(function (g) {
+      return h("div", { role: "group", "aria-label": g[0] }, h("b", { text: g[0] }), g[1].map(function (id) {
+        var t = TABS.filter(function (x) { return x[0] === id; })[0];
+        return t ? h("a", { href: "#/settings/" + id, class: id === tab ? "on" : "", "aria-current": id === tab ? "page" : null, text: t[1] }) : null;
+      }));
     }));
     var info = h("div"), body = h("div");
-    m.appendChild(tabs); m.appendChild(info); m.appendChild(body);
+    m.appendChild(h("div", { class: "setwrap" }, tabs, h("div", null, info, body)));
     var c = null;
 
     function load() { return api("/api/config").then(function (x) { c = x; render(); }); }
@@ -6141,8 +6386,8 @@
   // variables in style.css so both themes work.
   //
   // Registry
-  //   ui.page(name, render(m, arg), {nav, role, title})  a page at #/name[/arg]; nav: the menu entry to mark
-  //                                     (default name); role: "operator" or "admin" hides its menu entry and
+  //   ui.page(name, render(m, arg), {nav, role, title})  a page at #/name[/arg]; nav: the tab to mark (SECTIONS)
+  //                                     (default name); role: "operator" or "admin" hides its tab and
   //                                     shows a note instead for lesser roles; title: for that note
   //   ui.runPanel(fn(key) -> Element|null)  an extra panel on the run page (#/run/<key>), after the findings
   // Helpers from app.js, as the built-in pages use them
@@ -6153,7 +6398,7 @@
   //   ui.q(params) -> "?a=1&b=2"        a query string (null and undefined left out)
   //   ui.hq(params) -> "?h=<harness>&..."  the same with the chosen harness
   //   ui.header(title, sub, actions)    the page heading block
-  //   ui.empty(msg)                     an empty state box (say what to do next)
+  //   ui.empty(msg, {title, actions})   an empty state box (say what to do next; actions: buttons or links)
   //   ui.toast(msg, bad)                a short note; bad: an error that stays until closed
   //   ui.toastAction(msg, label, fn)    a note with one button (Undo)
   //   ui.ask(title, fields, label, submit(values) -> promise)  a small form dialog
@@ -6188,6 +6433,8 @@
   //                                     for viewers and when read-only
   //   ui.agentButton(label, getOpts() -> opts|null, cls) -> Element  a button that calls ui.startAgent, shown
   //                                     disabled with the reason when this user may not start agents
+  //   ui.plural(n, one, many) -> "1 finding" | "3 findings"
+  //   ui.findingsBadge(true)            count the new findings again for the menu, after changing some
   //   ui.pills(items) -> Element        items: "text" or {text, cls ("ok", "warn", "bad", "run"), title}
   //   ui.kv(pairs) -> Element           [[label, value], ...] or {label: value}; value: string or Element
   //   ui.spark(values, {labels, label}) -> Element  a small bar chart drawn with elements
@@ -6203,13 +6450,6 @@
     if (roleBelow(need)) return need === "admin" ? "Only an admin can do this." : "You can look here, but starting or changing things needs an operator or admin.";
     if (need !== "viewer" && S.ov && S.ov.read_only) return "indra is running read-only, so starting and changing things is off.";
     return "";
-  }
-  // Menu entries of pages a role may not open.
-  function extNav() {
-    Object.keys(EXT).forEach(function (n) {
-      if (!EXT[n].role) return;
-      Array.prototype.forEach.call(document.querySelectorAll('#nav a[data-route="' + n + '"]'), function (a) { a.hidden = roleBelow(EXT[n].role); });
-    });
   }
   function extRender(x, m, arg) {
     if (x.role && roleBelow(x.role)) {
@@ -6329,6 +6569,7 @@
       list = (l || []).filter(function (t) { return t.transport === "source" && !t.disabled; });
       if (!list.length) {
         box.textContent = "";
+        box.appendChild(h("span", { class: "flabel", text: o.label || "Data source" }));
         box.appendChild(h("div", { class: "note warn", text: "No data source is set up. An admin adds one (Elasticsearch, Splunk, Wazuh, log files, ...) in Settings > MCP & tools, or in indra.toml." }));
         onChange(null, null);
         return;
@@ -6438,12 +6679,128 @@
     h: h, $: $, api: api, q: q, hq: hq, header: header, empty: empty, toast: toast, toastAction: toastAction, ask: ask, every: every,
     ago: ago, clock: clock, bytes: bytes, store: store, saveFile: saveFile, jsonFile: jsonFile, pickFiles: pickFiles, bars: bars,
     codeView: codeView, mdOrSource: mdOrSource, safeUrl: safeUrl, S: S, harness: harness,
-    blocked: blocked, tabs: tabs, table: table, targetPicker: targetPicker, sourcePicker: sourcePicker, startAgent: startAgent,
+    blocked: blocked, findingsBadge: findingsBadge, plural: plural, tabs: tabs, table: table, targetPicker: targetPicker, sourcePicker: sourcePicker, startAgent: startAgent,
     agentButton: agentButton, pills: pills, kv: kv, spark: spark, busy: busy, confirm: confirmDlg
   };
   (window.INDRA_EXT || []).forEach(function (reg) {
     try { reg(ui); } catch (e) { console.error("a page failed to register", e); }
   });
+
+  // ---- the menu ------------------------------------------------------------------
+  // Each section of the side bar, and the pages (tabs) in it. `admin`: only
+  // admins may open it. A page not listed here belongs to the one in BELONGS.
+  var SECTIONS = {
+    home: [["overview", "Home"]],
+    findings: [["findings", "Findings"], ["runs", "Review runs"], ["reports", "Reports"], ["checks", "Checks"]],
+    agents: [["pad", "Live"], ["sessions", "Sessions"], ["board", "Board"]],
+    automate: [["autopilot", "Autopilot"], ["workflows", "Workflows"]],
+    security: [["detections", "Detections"], ["soc", "SOC"], ["deps", "Dependencies"], ["engagements", "Engagements"]],
+    knowledge: [["knowledge", "Knowledge"]],
+    library: [["agents", "Agents"], ["skills", "Skills"], ["prompts", "Prompts"], ["graph", "Graph map"], ["market", "Marketplace"]],
+    settings: [["settings", "Settings", "admin"], ["nodes", "Machines"], ["accounts", "Accounts"], ["tools", "Tools"], ["terminal", "Terminal", "admin"]]
+  };
+  var BELONGS = { def: "agents", run: "runs", proc: "sessions", procs: "sessions", plan: "sessions", workflow: "workflows", wfedit: "workflows", memory: "knowledge", delegate: "launch" };
+  function tabOpen(t) { var x = EXT[t[0]]; return !(t[2] === "admin" && !S.ov.is_admin) && !(x && x.role && roleBelow(x.role)); }
+  function drawNav(page, arg) {
+    var key = (EXT[page] && EXT[page].nav) || BELONGS[page] || page;
+    if (page === "def" && arg) key = KIND_ROUTE[arg.split(":")[0]] || key;
+    var sec = Object.keys(SECTIONS).filter(function (s) { return SECTIONS[s].some(function (t) { return t[0] === key; }); })[0];
+    Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) {
+      var mine = SECTIONS[a.dataset.section].filter(tabOpen), on = a.dataset.section === sec;
+      a.hidden = !mine.length;
+      if (mine.length) a.setAttribute("href", "#/" + mine[0][0]);
+      a.classList.toggle("on", on);
+      if (on) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+    });
+    var bar = $("tabs"), list = sec ? SECTIONS[sec].filter(tabOpen) : [];
+    bar.textContent = ""; bar.hidden = list.length < 2;
+    list.forEach(function (t) {
+      bar.appendChild(h("a", { href: "#/" + t[0], class: t[0] === key ? "on" : "", "aria-current": t[0] === key ? "page" : null, text: t[1] }));
+    });
+    var cur = bar.querySelector(".on"); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function navOpen(on) {
+    document.body.classList.toggle("nav-open", on);
+    $("menu").setAttribute("aria-expanded", String(on));
+    if (on) { var a = document.querySelector("#nav a.on") || document.querySelector("#nav a"); if (a) a.focus(); }
+  }
+
+  // The findings nobody looked at yet, beside Findings in the menu. Reading
+  // every run is the work of a moment, but not one for every click.
+  var FB = { at: 0, h: null };
+  function findingsBadge(force) {
+    var hs = harness(), b = $("findings-badge");
+    if (!hs || !hs.has_runs) { b.hidden = true; return; }
+    if (!force && FB.h === S.h && Date.now() - FB.at < 30000) return;
+    FB.at = Date.now(); FB.h = S.h;
+    api("/api/findings" + hq({ counts: 1 })).then(function (r) {
+      var n = r.counts["new"];
+      b.hidden = !n; b.textContent = n > 999 ? "999+" : String(n); b.title = plural(n, "finding") + " to look at";
+    }).catch(function () { b.hidden = true; });
+  }
+
+  // Ctrl+K: every page, action, finding, session, agent and skill by name.
+  function palette() {
+    if (document.querySelector("dialog[open]")) return;
+    var items = [["Run an agent", "#/launch", "Action"], ["Plan and delegate", "#/delegate", "Action"], ["Import scanner results", "#/checks/import", "Action"], ["Welcome: start something new", "#/welcome", "Action"]];
+    Object.keys(SECTIONS).forEach(function (s) { SECTIONS[s].filter(tabOpen).forEach(function (t) { items.push([t[1], "#/" + t[0], "Page"]); }); });
+    if (S.ov.is_admin) TABS.forEach(function (t) { items.push(["Settings: " + t[1], "#/settings/" + t[0], "Page"]); });
+    sessionChains(S.ov.procs || []).forEach(function (c) { items.push([chainTitle(c), "#/sessions/" + c.last.id, "Session"]); });
+    var inp = h("input", { type: "search", placeholder: "Go to a page, finding, session or skill", "aria-label": "Search", role: "combobox", "aria-expanded": "true", "aria-controls": "pal-list", autocomplete: "off" });
+    var ul = h("ul", { id: "pal-list", role: "listbox", "aria-label": "Results" }), sel = 0, shown = [];
+    var dlg = h("dialog", { class: "palbox", "aria-label": "Search" }, inp, ul);
+    function close() { dlg.close(); dlg.remove(); }
+    function go(x) { close(); location.hash = x[1]; }
+    function mark(i) {
+      sel = i;
+      Array.prototype.forEach.call(ul.children, function (li, k) { li.setAttribute("aria-selected", String(k === i)); if (k === i) li.scrollIntoView({ block: "nearest" }); });
+      inp.setAttribute("aria-activedescendant", shown.length ? "pal-" + i : "");
+    }
+    function draw() {
+      var words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      shown = items.filter(function (x) { var t = (x[0] + " " + (x[3] || "")).toLowerCase(); return words.every(function (w) { return t.indexOf(w) >= 0; }); });
+      // What starts with the words first; without words, pages and actions only.
+      if (words.length) shown.sort(function (a, b) { return (b[0].toLowerCase().indexOf(words[0]) === 0) - (a[0].toLowerCase().indexOf(words[0]) === 0); });
+      else shown = shown.filter(function (x) { return x[2] === "Page" || x[2] === "Action"; });
+      shown = shown.slice(0, 40);
+      ul.textContent = "";
+      shown.forEach(function (x, i) {
+        ul.appendChild(h("li", { id: "pal-" + i, role: "option", onclick: function () { go(x); }, onmousemove: function () { if (sel !== i) mark(i); } },
+          h("span", { class: "clip1", text: x[0] }), h("span", { class: "k", text: x[2] })));
+      });
+      if (!shown.length) ul.appendChild(h("li", { class: "none", text: "Nothing found." })); else mark(0);
+    }
+    inp.addEventListener("input", draw);
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (shown.length) mark((sel + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length); }
+      else if (e.key === "Enter" && shown[sel]) { e.preventDefault(); go(shown[sel]); }
+    });
+    dlg.addEventListener("cancel", function () { dlg.remove(); });
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) close(); });
+    document.body.appendChild(dlg); dlg.showModal(); draw(); inp.focus();
+    var hs = harness();
+    if (hs && hs.has_runs) api("/api/findings" + hq()).then(function (r) { r.findings.forEach(function (f) { items.push([f.title || f.file, "#/findings/" + encodeURIComponent(f.id), "Finding", [f.finding, f.file, f.severity, f.class].join(" ")]); }); if (inp.value) draw(); }).catch(function () { /* without them */ });
+    api("/api/defs" + hq()).then(function (ds) { ds.forEach(function (d) { items.push([d.name, "#/def/" + encodeURIComponent(d.id), d.kind.charAt(0).toUpperCase() + d.kind.slice(1)]); }); if (inp.value) draw(); }).catch(function () { /* without them */ });
+  }
+
+  function helpDlg() {
+    var DOCS = "https://dmdhrumilmistry.github.io/indra/docs/";
+    var dlg = h("dialog", { class: "ask", "aria-label": "Help" });
+    function close() { dlg.close(); dlg.remove(); }
+    function doc(page, title, text) { return h("li", null, h("a", { href: DOCS + page, target: "_blank", rel: "noopener noreferrer", text: title }), h("div", { class: "muted small", text: text })); }
+    dlg.appendChild(h("div", { class: "stack" }, h("h3", { text: "Help" }),
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "primary", onclick: function () { close(); location.hash = "#/welcome"; } }, "Show me how to start"),
+        store("indra.started") === "hidden" ? h("button", { type: "button", onclick: function () { store("indra.started", "shown"); close(); if (curPage() === "overview") route(); else location.hash = "#/overview"; } }, "Show the Get started list") : null),
+      h("ul", { class: "links" },
+        doc("console-tour.html", "A tour of the console", "What each page is for."),
+        doc("glossary.html", "Words explained", "Finding, false positive, severity and more."),
+        doc("troubleshooting.html", "When something goes wrong", "Common problems and how to fix them.")),
+      h("div", { class: "muted small" }, h("kbd", { text: "Ctrl K" }), " search. On Agents > Live: ", h("kbd", { text: "1" }), " to ", h("kbd", { text: "9" }), " open a row, ", h("kbd", { text: "Enter" }), " answers the next request."),
+      h("div", { class: "row" }, h("button", { type: "button", onclick: close }, "Close"))));
+    dlg.addEventListener("cancel", function () { dlg.remove(); });
+    document.body.appendChild(dlg); dlg.showModal();
+  }
 
   // ---- router --------------------------------------------------------------------
   function setHarness(name) {
@@ -6457,6 +6814,7 @@
       S.ov = ov;
       if (!ov.harnesses.some(function (x) { return x.name === S.h; })) S.h = ov.harnesses.length ? ov.harnesses[0].name : "";
       var sel = $("harness"); sel.textContent = "";
+      sel.parentNode.classList.toggle("one", ov.harnesses.length < 2);
       ov.harnesses.forEach(function (x) { sel.appendChild(h("option", { value: x.name, text: x.name })); });
       sel.value = S.h;
       var ver = $("version"); ver.textContent = "v" + ov.version; ver.title = "";
@@ -6475,15 +6833,14 @@
         if (ov.user !== "token") who.appendChild(h("button", { type: "button", class: "ghost small", onclick: changeOwnPassword }, "Password"));
         who.appendChild(h("button", { type: "button", class: "ghost small", onclick: signOut }, ov.user === "token" ? "Forget" : "Sign out"));
       }
-      Array.prototype.forEach.call(document.querySelectorAll('#nav a[data-route="settings"], #nav a[data-route="terminal"]'), function (a) { a.hidden = !ov.is_admin; });
-      var b = $("running-badge"); b.hidden = !ov.running; b.textContent = String(ov.running);
       var a = $("approvals-badge"); a.hidden = !ov.approvals; a.textContent = String(ov.approvals || 0);
       // Agents waiting for an answer show in the tab's title too.
       document.title = (ov.approvals ? "(" + ov.approvals + ") " : "") + "indra";
-      a.title = ov.approvals ? ov.approvals + " agent request(s) wait for your answer" : "";
-      a.title = ov.approvals ? ov.approvals + " tool request(s) waiting for you" : "";
+      a.title = ov.approvals ? plural(ov.approvals, "request") + " waiting for your answer" : "";
+      var mw = $("mob-waiting"); mw.hidden = !ov.approvals; mw.textContent = ov.approvals + " waiting";
       var l = $("learnings-badge"); l.hidden = !ov.learnings; l.textContent = String(ov.learnings || 0);
-      l.title = ov.learnings ? ov.learnings + " learning(s) waiting for review" : "";
+      l.title = ov.learnings ? plural(ov.learnings, "learning") + " waiting for review" : "";
+      findingsBadge();
     });
   }
 
@@ -6493,26 +6850,18 @@
     var parts = (location.hash.replace(/^#\/?/, "") || "overview").split("/");
     var page = parts[0], arg = parts.length > 1 ? decodeURIComponent(parts.slice(1).join("/")) : undefined;
     var ext = EXT[page];
-    var navKey = (ext && ext.nav) || { def: "agents", run: "runs", proc: "sessions", procs: "sessions", workflow: "workflows", wfedit: "workflows", memory: "knowledge", delegate: "launch", plan: "sessions" }[page] || page;
-    Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) {
-      var on = a.dataset.route === navKey; a.classList.toggle("on", on);
-      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-    });
-    // The page is under a menu (More, Security): mark that menu.
-    Array.prototype.forEach.call(document.querySelectorAll("#nav details.navmenu"), function (d) {
-      d.open = false; d.classList.toggle("on", !!d.querySelector('a[data-route="' + navKey + '"]'));
-    });
-    var m = $("main"); m.textContent = ""; m.className = ext ? "pg-" + page : ""; window.scrollTo(0, 0);
+    navOpen(false);
+    var m = $("main"); m.textContent = ""; m.className = ext ? "pg-" + page : ""; m.scrollTop = 0;
     // A newer navigation wins: a slower, earlier one must not render too.
     var gen = S.gen = (S.gen || 0) + 1;
     refreshOverview().then(function () {
       if (gen !== S.gen) return;
-      if (page === "def" && arg) {
-        var kind = arg.split(":")[0];
-        Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) { a.classList.toggle("on", a.dataset.route === KIND_ROUTE[kind]); });
-      }
+      // The very first visit, with nothing done yet: say what this is.
+      if (page === "overview" && !location.hash && !store("indra.welcomed") && !S.ov.procs.length && !blocked("operator")) { location.replace("#/welcome"); return; }
+      drawNav(page, arg);
       var pages = {
         overview: function () { pageOverview(m); },
+        welcome: function () { pageWelcome(m, arg); },
         agents: function () { pageDefs(m, "agent"); },
         skills: function () { pageDefs(m, "skill"); },
         prompts: function () { pageDefs(m, "prompt"); },
@@ -6541,15 +6890,14 @@
         tools: function () { pageTools(m); },
         plan: function () { pagePlan(m, arg); }
       };
-      extNav();
       (pages[page] || (ext && function () { extRender(ext, m, arg); }) || pages.overview)();
     }).catch(function (e) { if (e.message !== "unauthorized") { m.appendChild(empty(e.message)); } });
   }
 
   $("harness").addEventListener("change", function (e) { setHarness(e.target.value); });
   $("theme").addEventListener("click", function () {
-    var dark = cssVar("--bg") === "#121214";
-    var t = dark ? "light" : "dark";
+    var now = document.documentElement.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    var t = now === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", t); store("indra.theme", t);
     // Only what draws with theme colors redraws: what you typed stays.
     window.dispatchEvent(new Event("indra-theme"));
@@ -6575,13 +6923,16 @@
     S.dirty = false; S.hash = location.hash;
     route();
   });
-  // The menus (More, Security) close on a click elsewhere, on one of their
-  // links (also the page already shown), or Escape.
-  function navMenus() { return Array.prototype.slice.call(document.querySelectorAll("#nav details.navmenu")); }
-  document.addEventListener("click", function (e) { navMenus().forEach(function (d) { if (d.open && (!d.contains(e.target) || e.target.closest(".menu a"))) d.open = false; }); });
+  $("find").addEventListener("click", function () { navOpen(false); palette(); });
+  $("help").addEventListener("click", function () { navOpen(false); helpDlg(); });
+  $("skip").addEventListener("click", function () { $("main").focus(); });
+  $("menu").addEventListener("click", function () { navOpen(!document.body.classList.contains("nav-open")); });
+  $("scrim").addEventListener("click", function () { navOpen(false); });
+  // A link to the page already shown changes no address: close the menu anyway.
+  $("side").addEventListener("click", function (e) { if (e.target.closest("a")) navOpen(false); });
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
-    navMenus().forEach(function (d) { if (d.open) { d.open = false; d.querySelector("summary").focus(); } });
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k" && S.ov && !document.body.classList.contains("walled")) { e.preventDefault(); palette(); }
+    if (e.key === "Escape" && document.body.classList.contains("nav-open")) { navOpen(false); $("menu").focus(); }
   });
   route();
   alertsStart();

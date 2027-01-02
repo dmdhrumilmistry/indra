@@ -28,6 +28,7 @@
 //! used up, the machine's own login takes over (`fallback_to_login`).
 
 use crate::deck::config::Shared;
+use crate::deck::db::Db;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -243,7 +244,7 @@ struct Store {
 
 pub struct Accounts {
     settings: Shared,
-    path: PathBuf,
+    db: std::sync::Arc<Db>,
     store: Mutex<Store>,
     /// Process id -> account key, for processes started by this console.
     procs: Mutex<BTreeMap<u64, String>>,
@@ -286,25 +287,18 @@ impl Usage {
 
 impl Accounts {
     pub fn new(settings: Shared, data_dir: PathBuf) -> Accounts {
-        let path = data_dir.join("accounts.json");
-        let store = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let db = Db::at(&data_dir);
         Accounts {
             settings,
-            path,
-            store: Mutex::new(store),
+            store: Mutex::new(db.load("accounts", "")),
+            db,
             procs: Mutex::new(BTreeMap::new()),
         }
     }
 
     fn save(&self, st: &Store) {
-        if let Some(d) = self.path.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Ok(text) = serde_json::to_string_pretty(st) {
-            let _ = crate::deck::confedit::write_atomic(&self.path, &text);
+        if let Err(e) = self.db.save("accounts", "", st) {
+            eprintln!("indra: cannot save the accounts' use: {}", e);
         }
     }
 

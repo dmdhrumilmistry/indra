@@ -8,6 +8,7 @@
 //! show which agents a run started and what each one is doing.
 
 use crate::deck::config::Runner;
+use crate::deck::db::Db;
 use crate::deck::nodes::{AgentOpts, Node, Resume};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -323,6 +324,8 @@ impl State {
 }
 
 pub struct Proc {
+    /// Where it is kept (none: nowhere).
+    db: Option<Arc<Db>>,
     id: u64,
     node: String,
     parent: Option<u64>,
@@ -421,17 +424,13 @@ struct Saved {
     links: Vec<String>,
 }
 
-/// Sessions kept on disk: the newest this many come back at start.
+/// The newest this many sessions come back at start.
 const KEEP_SESSIONS: usize = 300;
 
-fn sessions_dir(log_dir: &Path) -> PathBuf {
-    log_dir.join("sessions")
-}
-
 impl Proc {
-    /// Keep this finished session on disk (owner-only), next to its log.
+    /// Keep this session in the database: when it starts, and when it ended.
     fn save(&self) {
-        let Some(dir) = self.log.parent().map(sessions_dir) else {
+        let Some(db) = &self.db else {
             return;
         };
         let saved = {
@@ -478,21 +477,9 @@ impl Proc {
                 links: st.links.clone(),
             }
         };
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(format!("{}-{}.json", self.started, self.id));
-        let tmp = path.with_extension("json.tmp");
-        let Ok(text) = serde_json::to_string(&saved) else {
-            return;
-        };
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        if o.open(&tmp)
-            .and_then(|mut f| f.write_all(text.as_bytes()))
-            .is_ok()
-        {
-            let _ = std::fs::rename(&tmp, &path);
+        let id = format!("{}-{}", self.started, self.id);
+        if let Err(e) = db.put("session", &id, self.started, &saved) {
+            eprintln!("indra: cannot save session #{}: {}", self.id, e);
         }
     }
 
@@ -505,6 +492,17 @@ impl Proc {
         st.ended = sv.ended.or(Some(sv.started));
         st.seq = sv.events.last().map(|e| e.seq).unwrap_or(0);
         st.events = sv.events.into();
+        if st.status == "running" {
+            st.status = "failed".into();
+            st.seq += 1;
+            st.events.push_back(Event {
+                seq: st.seq,
+                ts: sv.started,
+                kind: "error".into(),
+                text: "indra stopped while this ran, so its end is not known. Its log has what it printed until then.".into(),
+                agent: None,
+            });
+        }
         st.tools = sv.tools;
         st.agents = sv
             .agents
@@ -566,6 +564,7 @@ impl Proc {
             reflect: false,
             account: sv.account,
             archived: true,
+            db: None,
         }
     }
 
@@ -1839,6 +1838,7 @@ fn result_text(c: &Value) -> String {
 }
 
 pub struct Procs {
+    db: Arc<Db>,
     procs: Mutex<BTreeMap<u64, Arc<Proc>>>,
     next: AtomicU64,
     log_dir: PathBuf,
@@ -1893,32 +1893,16 @@ impl Procs {
             .parent()
             .map(|d| d.join("secrets"))
             .unwrap_or_else(|| log_dir.join("secrets"));
-        // Sessions from earlier runs of the console, newest first.
-        let mut saved: Vec<(u64, PathBuf)> = std::fs::read_dir(sessions_dir(&log_dir))
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|x| x == "json"))
-                    .filter_map(|p| {
-                        let started = p.file_stem()?.to_str()?.split('-').next()?.parse().ok()?;
-                        Some((started, p))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        saved.sort_by_key(|x| std::cmp::Reverse(x.0));
-        let mut restored = BTreeMap::new();
-        for (_, p) in saved.into_iter().take(KEEP_SESSIONS) {
-            if let Some(sv) = std::fs::read_to_string(&p)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
-            {
-                let proc = Proc::restore(sv);
-                restored.insert(proc.id, Arc::new(proc));
-            }
-        }
+        // Sessions from earlier runs of the console.
+        let db = Db::at(log_dir.parent().unwrap_or(&log_dir));
+        let restored: BTreeMap<u64, Arc<Proc>> = db
+            .newest::<Saved>("session", KEEP_SESSIONS)
+            .into_iter()
+            .map(|sv| (sv.id, Arc::new(Proc::restore(sv))))
+            .collect();
         let next = restored.keys().max().map(|m| m + 1).unwrap_or(1);
         Arc::new(Procs {
+            db,
             procs: Mutex::new(restored),
             next: AtomicU64::new(next),
             log_dir,
@@ -2315,6 +2299,9 @@ impl Procs {
         std::fs::create_dir_all(&self.log_dir)
             .map_err(|e| format!("cannot create {}: {}", self.log_dir.display(), e))?;
         let id = self.next.fetch_add(1, Ordering::SeqCst);
+        // Another indra may have started one meanwhile.
+        let id = self.db.next_id("session", id - 1).unwrap_or(id);
+        self.next.fetch_max(id + 1, Ordering::SeqCst);
         let started = now();
         let log = self.log_dir.join(format!(
             "{}-{}-{}-{}.log",
@@ -2357,6 +2344,7 @@ impl Procs {
                 reflect: opts.reflect,
                 account: account.clone(),
                 archived: false,
+                db: Some(self.db.clone()),
             });
             let used: Vec<String> = redact.iter().map(|(_, n)| n.clone()).collect();
             self.vault
@@ -2370,6 +2358,7 @@ impl Procs {
                 ),
                 None,
             );
+            proc.save();
             self.drive_linked(proc, plan.node.clone(), job_id, lines, ctl_rx, stop_rx);
             return Ok(id);
         }
@@ -2431,6 +2420,7 @@ impl Procs {
             reflect: opts.reflect,
             account: account.clone(),
             archived: false,
+            db: Some(self.db.clone()),
         });
         let used: Vec<String> = redact.iter().map(|(_, n)| n.clone()).collect();
         self.vault
@@ -2460,6 +2450,7 @@ impl Procs {
             },
             None,
         );
+        proc.save();
 
         let logf = Arc::new(Mutex::new(std::fs::File::create(&log).ok()));
         let remote = plan.remote;
@@ -2899,6 +2890,7 @@ mod tests {
             reflect: false,
             account: None,
             archived: false,
+            db: None,
         }
     }
 
@@ -3175,6 +3167,7 @@ mod tests {
             reflect: false,
             account: None,
             archived: false,
+            db: Some(procs.db.clone()),
         };
         for l in [
             r#"{"type":"system","subtype":"init","model":"m1","session_id":"s-1"}"#,
@@ -3183,9 +3176,15 @@ mod tests {
         ] {
             p.claude_line(l);
         }
+        p.save();
+        let unended = procs.db.newest::<Value>("session", 1).remove(0);
+        assert_eq!(unended["status"], "running");
         p.state.lock().unwrap().status = "exited".into();
         p.save();
-        drop(procs);
+        // One that had no end when indra stopped.
+        let cut = Proc::restore(serde_json::from_value(unended).unwrap()).view();
+        assert!(cut.archived && !cut.open && cut.status == "failed");
+        drop((p, procs));
         let again = Procs::new(logs);
         let v = again.get(7).expect("restored").view();
         assert!(v.archived && !v.open);

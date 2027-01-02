@@ -69,6 +69,8 @@ pub struct App {
     pub learnings: Arc<crate::deck::knowledge::Learnings>,
     /// Plan-and-delegate runs: a planner's plan carried out by workers.
     pub delegations: crate::deck::delegate::Delegations,
+    /// `indra.db`: what the console keeps.
+    pub db: Arc<crate::deck::db::Db>,
     /// Plugin and skill marketplaces, and what was installed from them.
     pub market: crate::deck::market::Market,
     /// Console users and their sessions (none: the token is the key).
@@ -79,6 +81,8 @@ pub struct App {
     pub engagements: crate::deck::engage::Store,
     /// What earlier reviews proved, per codebase, from triage and retests.
     pub lessons: crate::deck::lessons::Lessons,
+    /// What people decided about each finding: state, owner, ticket.
+    pub findings: crate::deck::api_findings::Store,
     /// Workflows that start by themselves: what their triggers remember.
     pub triggers: Arc<crate::deck::triggers::Triggers>,
 }
@@ -113,17 +117,16 @@ impl App {
     ) -> Arc<App> {
         let procs = Procs::new(settings.data_dir.join("logs"));
         apply_link_settings(&procs, &settings);
-        let board = Arc::new(crate::deck::board::Board::open(
-            settings.data_dir.join("board.json"),
-        ));
-        let learnings = Arc::new(crate::deck::knowledge::Learnings::open(
-            settings.data_dir.join("learnings.json"),
-        ));
+        let db = crate::deck::db::Db::at(&settings.data_dir);
+        let board = Arc::new(crate::deck::board::Board::open(db.clone()));
+        let learnings = Arc::new(crate::deck::knowledge::Learnings::open(db.clone()));
         let market = crate::deck::market::Market::open(&settings.data_dir);
         let users = crate::deck::users::Users::open(&settings.data_dir);
         let enroll = crate::deck::enroll::Keys::open(&settings.data_dir);
         let engagements = crate::deck::engage::Store::open(&settings.data_dir);
         let lessons = crate::deck::lessons::Lessons::open(&settings.data_dir);
+        let findings =
+            crate::deck::api_findings::Store::open(db.clone(), settings.data_dir.clone());
         let triggers = Arc::new(crate::deck::triggers::Triggers::open(&settings.data_dir));
         let data_dir = settings.data_dir.clone();
         let shared = config::Shared::new(settings);
@@ -143,12 +146,14 @@ impl App {
             board,
             shell: std::sync::atomic::AtomicBool::new(false),
             learnings,
-            delegations: Default::default(),
+            delegations: crate::deck::delegate::Delegations::open(db.clone()),
+            db,
             market,
             users,
             enroll,
             engagements,
             lessons,
+            findings,
             triggers,
         })
     }
@@ -193,6 +198,8 @@ const PAGE_FILES: &[(&str, &str)] = &[
     ("reports.css", include_str!("../../ui/pages/reports.css")),
     ("checks.js", include_str!("../../ui/pages/checks.js")),
     ("checks.css", include_str!("../../ui/pages/checks.css")),
+    ("findings.js", include_str!("../../ui/pages/findings.js")),
+    ("findings.css", include_str!("../../ui/pages/findings.css")),
 ];
 const TERM_HTML: &str = include_str!("../../ui/term.html");
 const TERM_JS: &str = include_str!("../../ui/term.js");
@@ -4195,9 +4202,12 @@ async fn wf_generate(State(app): State<Arc<App>>, Json(r): Json<GenReq>) -> ApiR
          Do not run the workflow, and change no other file."
     );
     let agent = crate::deck::nodes::AgentOpts {
-        allowed_tools: ["mcp__indra", "Read", "Glob", "Grep"]
-            .map(String::from)
-            .to_vec(),
+        // Not the whole server: it also creates tickets.
+        allowed_tools: crate::deck::mcp::WORKFLOW_TOOLS
+            .iter()
+            .map(|t| format!("mcp__indra__{}", t))
+            .chain(["Read", "Glob", "Grep"].map(String::from))
+            .collect(),
         ..Default::default()
     };
     let pid = app
@@ -5096,6 +5106,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::deck::api_deps::routes())
         .merge(crate::deck::api_reports::routes())
         .merge(crate::deck::api_checks::routes())
+        .merge(crate::deck::api_findings::routes())
         // Templates and automations (Viewer to read, Admin to change).
         .merge(crate::deck::templates::routes())
         // Webhook triggers: outside /api, so no console token; each
@@ -9033,6 +9044,7 @@ while True:
             "deps",
             "reports",
             "checks",
+            "findings",
         ] {
             for ext in ["js", "css"] {
                 let f = format!("/pages/{}.{}", p, ext);

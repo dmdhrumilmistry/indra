@@ -77,6 +77,14 @@ file = "docs/guides/autopilot.md"
 
 [[page]]
 group = "Check and fix code"
+slug = "findings"
+title = "Track findings"
+description = "Every problem in one list, from new to closed: owners, due dates, fixes, retests and tickets for the team."
+[[page.source]]
+file = "docs/guides/findings.md"
+
+[[page]]
+group = "Check and fix code"
 slug = "pr-review"
 title = "Check a pull request"
 description = "Review one pull request, post inline comments, and re-review incrementally."
@@ -160,9 +168,25 @@ file = "docs/guides/workflows-and-automations.md"
 group = "Run agents"
 slug = "board"
 title = "The board"
-description = "Work items run by agents, synced with Jira, GitHub Issues and ClickUp."
+description = "Work items run by agents, and connectors for Jira, GitHub Issues, ClickUp, Linear or your own tool."
 [[page.source]]
 file = "docs/guides/board.md"
+
+[[page]]
+group = "Run agents"
+slug = "mcp"
+title = "indra and MCP"
+description = "Ask your own agent about findings and tickets, create tickets through an MCP server, and give agents more tools."
+[[page.source]]
+file = "docs/guides/mcp.md"
+
+[[page]]
+group = "Run agents"
+slug = "database"
+title = "Where indra keeps its data"
+description = "One file holds findings, boards, runs and sessions: back it up, export it, and what is kept elsewhere."
+[[page.source]]
+file = "docs/guides/database.md"
 
 [[page]]
 group = "Run agents"
